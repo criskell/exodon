@@ -326,6 +326,9 @@ fn read_unit(unit: &Unit, repo: &Path, out: &Path) -> Res<Vec<(String, u32, Stri
         let Some(&target) = reading.decls.get(to) else { continue };
         let Some((from, at)) = offset(&mut texts, *end) else { continue };
         let Some((text, _)) = texts.get(&from) else { continue };
+        if at as usize > text.len() {
+            continue;
+        }
         let line_start = text[..at as usize].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
         let window = &text[line_start..(at as usize + name.len()).min(text.len())];
         let Some(column) = memchr::memmem::rfind_iter(window, name.as_bytes()).find(|&i| {
