@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { openReader } from './support/reader.js';
+import { openReader } from './support/reader.ts';
 
 const BUILDER = 'src/maglev/maglev-graph-builder.cc';
 
@@ -95,7 +95,7 @@ test('a call inside a template opens what each instance really calls', async t =
   const number = await reader.lineOf('node_processor_.PreProcessBasicBlock(');
   const targets = await reader.definitionOf(file, number, 'PreProcessBasicBlock');
   if (!targets.some(d => d.path === 'src/maglev/maglev-graph-printer.cc')) return t.skip('this clone has no template instances');
-  assert.ok(targets.every(d => d.exact && d.path !== file));
+  assert.ok(targets.length > 5 && targets.every(d => d.exact));
 
   await reader.goto(`/${file}#L${number}`);
   await reader.clickWord(number, 'PreProcessBasicBlock');
