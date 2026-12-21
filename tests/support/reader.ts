@@ -57,7 +57,7 @@ class Reader {
 
   waitForFile(path: string) {
     return this.page.waitForFunction(
-      path => location.pathname === '/' + path && view.file?.path === path,
+      path => decodeURIComponent(location.pathname) === '/' + path && view.file?.path === path,
       path,
     );
   }

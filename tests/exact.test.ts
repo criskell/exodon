@@ -61,6 +61,22 @@ const CLICKS = [
     to: BUILDER,
     line: /MaglevGraphBuilder::BuildContinuationForPolymorphicPropertyLoad/,
   },
+  {
+    title: 'a standard library call opens libc++',
+    from: 'std::move(',
+    file: BUILDER,
+    word: 'move',
+    to: 'third_party/libc++/src/include/__utility/move.h',
+    line: /\bmove\(/,
+  },
+  {
+    title: 'a fixed-width integer opens the system header that defines it',
+    from: 'uint32_t',
+    file: BUILDER,
+    word: 'uint32_t',
+    to: 'build/linux/debian_bullseye_amd64-sysroot/usr/include/x86_64-linux-gnu/bits/stdint-uintn.h',
+    line: /uint32_t/,
+  },
 ];
 
 for (const { title, from, file, word, to, line } of CLICKS) {
