@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { openReader } from './support/reader.js';
+
+const BUILDER = 'src/maglev/maglev-graph-builder.cc';
+
+const CLICKS = [
+  {
+    title: 'a method call opens the body of the right class and overload',
+    from: 'printing_visitor_->Process(',
+    file: 'src/maglev/maglev-regalloc.cc',
+    word: 'Process',
+    to: 'src/maglev/maglev-graph-printer.cc',
+    line: /MaglevPrintingVisitor::Process\(Phi\*/,
+  },
+  {
+    title: 'a name created by a macro opens its entry in the list',
+    from: 'Operation::kEqual',
+    file: 'src/maglev/maglev-reducer-inl.h',
+    word: 'kEqual',
+    to: 'src/common/operation.h',
+    line: /V\(Equal\)/,
+  },
+  {
+    title: 'an accessor created by a macro opens the argument that named it',
+    from: 'ToRegister(IndexInput())',
+    file: 'src/maglev/maglev-ir.cc',
+    word: 'IndexInput',
+    to: 'src/maglev/maglev-ir.h',
+    line: /DECLARE_INPUTS\(.*\bIndex\b/,
+  },
+  {
+    title: 'arm64 code opens the arm64 version of a shared method',
+    from: 'Move(',
+    file: 'src/maglev/arm64/maglev-ir-arm64.cc',
+    word: 'Move',
+    to: 'src/maglev/arm64/maglev-assembler-arm64-inl.h',
+    line: /MaglevAssembler::Move\(/,
+  },
+  {
+    title: 'a Torque macro opens its definition in another file',
+    from: 'Cast<FastJSArray>(src)',
+    file: 'src/builtins/typed-array-set.tq',
+    word: 'FastJSArray',
+    to: 'src/objects/js-array.tq',
+    line: /type FastJSArray extends/,
+  },
+  {
+    title: 'a macro that Torque only declares opens the C++ behind it',
+    from: 'SmiUntag(length)',
+    file: 'src/builtins/array-flat.tq',
+    word: 'SmiUntag',
+    to: 'src/codegen/code-stub-assembler.cc',
+    line: /CodeStubAssembler::SmiUntag\(/,
+  },
+  {
+    title: 'a method declared in a header opens its body',
+    from: 'BuildContinuationForPolymorphicPropertyLoad(',
+    file: 'src/maglev/maglev-graph-builder.h',
+    word: 'BuildContinuationForPolymorphicPropertyLoad',
+    to: BUILDER,
+    line: /MaglevGraphBuilder::BuildContinuationForPolymorphicPropertyLoad/,
+  },
+];
+
+for (const { title, from, file, word, to, line } of CLICKS) {
+  test(title, async t => {
+    const reader = await openReader(t, '/' + file);
+    const number = await reader.lineOf(from);
+    assert.match(await reader.textOf(number), new RegExp(word));
+    const [target] = await reader.definitionOf(file, number, word);
+    if (!target?.exact) return t.skip('this clone has no exact index');
+
+    await reader.goto(`/${file}#L${number}`);
+    await reader.clickWord(number, word);
+    await reader.waitForFile(to);
+    assert.match(await reader.currentLine(), line);
+  });
+}
+
+test('a local variable opens its own declaration', async t => {
+  const reader = await openReader(t, '/' + BUILDER);
+  const start = await reader.lineOf('MaglevGraphBuilder::BuildContinuationForPolymorphicPropertyLoad(');
+  const [target] = await reader.definitionOf(BUILDER, start + 3, 'continuation');
+  if (!target?.exact) return t.skip('this clone has no exact index');
+
+  await reader.goto(`/${BUILDER}#L${start}`);
+  await reader.clickWord(start + 3, 'continuation');
+  await reader.page.waitForFunction(line => location.hash === `#L${line}`, start + 1);
+});

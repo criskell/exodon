@@ -1,6 +1,12 @@
+mod clang;
+mod exact;
 mod index;
+mod infer;
+mod instances;
 mod lexer;
+mod macros;
 mod search;
+mod torque;
 mod v8;
 
 use arc_swap::ArcSwap;
@@ -11,6 +17,7 @@ use axum::routing::get;
 use axum::serve::ListenerExt;
 use axum::{Json, Router};
 use index::{Index, Sym};
+use search::{Click, Place};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
@@ -50,11 +57,12 @@ struct SymOut<'a> {
     end: u32,
     decl: bool,
     arch: &'a str,
+    exact: bool,
 }
 
 fn sym_out<'a>(ix: &'a Index, s: &'a Sym) -> SymOut<'a> {
     let f = &ix.files[s.file as usize];
-    SymOut { name: &s.name, kind: s.kind, scope: &s.scope, sig: &s.sig, path: &f.path, line: s.line, end: s.end, decl: s.decl, arch: f.arch }
+    SymOut { name: &s.name, kind: s.kind, scope: &s.scope, sig: &s.sig, path: &f.path, line: s.line, end: s.end, decl: s.decl, arch: f.arch, exact: false }
 }
 
 async fn boot(State(app): State<App>) -> Response {
@@ -181,8 +189,20 @@ async fn symbol(State(app): State<App>, Query(w): Query<search::Where>) -> Respo
 
 async fn def(State(app): State<App>, Query(w): Query<search::Where>) -> Response {
     let ix = app.load();
-    let defs: Vec<_> = search::rank(&ix, &w).into_iter().take(2).map(|s| sym_out(&ix, s)).collect();
+    let defs = match search::click(&ix, &w) {
+        Click::Known(places) => places.iter().map(|p| place_out(&ix, &w.name, p)).collect(),
+        Click::Outside => vec![],
+        Click::Unknown => search::rank(&ix, &w).into_iter().take(2).map(|s| sym_out(&ix, s)).collect(),
+    };
     Json(defs).into_response()
+}
+
+fn place_out<'a>(ix: &'a Index, name: &'a str, p: &Place<'a>) -> SymOut<'a> {
+    let known = ix.file_syms(ix.by_path[p.path]).iter().filter(|s| s.line == p.line).max_by_key(|s| (&*s.name == name, s.end));
+    match known {
+        Some(s) => SymOut { name, exact: p.sure, ..sym_out(ix, s) },
+        None => SymOut { name, kind: "", scope: "", sig: "", path: p.path, line: p.line, end: p.line, decl: false, arch: "", exact: p.sure },
+    }
 }
 
 async fn symbols(State(app): State<App>, Query(q): Query<search::Query>) -> Response {
@@ -232,7 +252,18 @@ fn fail(msg: impl std::fmt::Display) -> ! {
 #[tokio::main]
 async fn main() {
     let mut args = std::env::args().skip(1);
-    let Some(repo) = args.next() else { fail("uso: exodon <clone do v8> [porta]") };
+    let usage = "uso: exodon <clone do v8> [porta]\n     exodon index <clone do v8> [pasta]\n     exodon templates <clone do v8> [pasta]";
+    let Some(repo) = args.next() else { fail(usage) };
+    if repo == "templates" {
+        let Some(repo) = args.next() else { fail(usage) };
+        let repo = Path::new(&repo).canonicalize().unwrap_or_else(|e| fail(format!("{repo}: {e}")));
+        return exact::templates(&repo, &args.next().unwrap_or("src/".into())).unwrap_or_else(|e| fail(e));
+    }
+    if repo == "index" {
+        let Some(repo) = args.next() else { fail(usage) };
+        let repo = Path::new(&repo).canonicalize().unwrap_or_else(|e| fail(format!("{repo}: {e}")));
+        return exact::build(&repo, &args.next().unwrap_or("src/".into())).unwrap_or_else(|e| fail(e));
+    }
     let port: u16 = args.next().map_or(Ok(4700), |p| p.parse()).unwrap_or_else(|_| fail("porta inválida"));
     let repo = Path::new(&repo).canonicalize().unwrap_or_else(|e| fail(format!("{repo}: {e}")));
     let app: App = Arc::new(ArcSwap::from_pointee(Index::build(&repo).unwrap_or_else(|e| fail(e))));

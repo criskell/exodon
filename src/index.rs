@@ -1,3 +1,5 @@
+use crate::exact::Exact;
+use crate::instances::Links;
 use crate::lexer::{self, Lang, lang_of, lex};
 use crate::v8;
 use rayon::prelude::*;
@@ -75,6 +77,8 @@ pub struct Index {
     names: Vec<(u32, u32)>,
     post_off: Vec<u32>,
     posts: Vec<u32>,
+    pub exact: Exact,
+    pub links: Links,
 }
 
 const MAX_FILE: u64 = 4 << 20;
@@ -110,10 +114,14 @@ impl Index {
             names: vec![],
             post_off: vec![],
             posts: vec![],
+            exact: Exact::default(),
+            links: Links::default(),
         };
         let ((names, post_off, posts), syms) = rayon::join(|| ix.postings(), || ix.symbols(repo));
         (ix.names, ix.post_off, ix.posts) = (names, post_off, posts);
         ix.set_symbols(syms?);
+        ix.exact = Exact::load(&ix, repo);
+        ix.links = Links::load(repo, |p, h| Exact::is_current(&ix, p, h));
         eprintln!(
             "{} arquivos, {} símbolos, {} referências em {:?}",
             ix.files.len(),

@@ -223,6 +223,39 @@ fn brace_end(src: &[u8], i: usize) -> usize {
     src.len()
 }
 
+const CONCEPTS: &[(&str, &[&str])] = &[
+    ("hidden class", &["Map"]),
+    ("shape", &["Map"]),
+    ("inline cache", &["IC", "AccessorAssembler", "InlineCacheState"]),
+    ("ignition", &["Interpreter", "BytecodeGenerator"]),
+    ("sparkplug", &["BaselineCompiler"]),
+    ("turbofan", &["PipelineImpl", "PipelineCompilationJob"]),
+    ("turbolev", &["GraphBuildingNodeProcessor"]),
+    ("liftoff", &["LiftoffCompiler"]),
+    ("irregexp", &["RegExpImpl", "IrregexpInterpreter"]),
+    ("dictionary mode", &["NameDictionary"]),
+    ("slow properties", &["NameDictionary"]),
+    ("young generation", &["Scavenger"]),
+    ("minor gc", &["Scavenger"]),
+    ("major gc", &["MarkCompactCollector"]),
+    ("garbage collector", &["Heap", "MarkCompactCollector", "Scavenger"]),
+    ("oilpan", &["HeapBase"]),
+    ("rope", &["ConsString"]),
+    ("tier up", &["TieringManager"]),
+    ("tiering", &["TieringManager"]),
+    ("deopt", &["Deoptimizer", "DeoptimizeReason"]),
+    ("deoptimization", &["Deoptimizer", "DeoptimizeReason"]),
+    ("inlining", &["JSInliner", "JSInliningHeuristic"]),
+    ("pointer tagging", &["Tagged", "Smi"]),
+    ("small integer", &["Smi"]),
+    ("event loop", &["MicrotaskQueue"]),
+    ("microtask", &["MicrotaskQueue"]),
+];
+
+pub fn concept(words: &str) -> &'static [&'static str] {
+    CONCEPTS.iter().find(|c| c.0 == words).map_or(&[], |c| c.1)
+}
+
 fn strip_k(name: &str) -> &str {
     match name.as_bytes() {
         [b'k', c, ..] if c.is_ascii_uppercase() => &name[1..],

@@ -1,4 +1,8 @@
+use crate::exact::{Answer, is_word, word_at};
 use crate::index::{Index, Sym, last_scope};
+use crate::infer::{Guess, infer};
+use crate::macros;
+use crate::torque;
 use crate::v8;
 use rayon::prelude::*;
 use regex::bytes::RegexBuilder;
@@ -12,6 +16,103 @@ pub struct Where {
     pub qual: String,
     pub path: String,
     pub line: u32,
+    pub col: Option<usize>,
+}
+
+pub struct Place<'a> {
+    pub path: &'a str,
+    pub line: u32,
+    pub sure: bool,
+}
+
+pub enum Click<'a> {
+    Known(Vec<Place<'a>>),
+    Outside,
+    Unknown,
+}
+
+pub fn click<'a>(ix: &'a Index, w: &Where) -> Click<'a> {
+    let Some(&file) = ix.by_path.get(&w.path) else { return Click::Unknown };
+    let f = &ix.files[file as usize];
+    if w.name.is_empty() || w.line == 0 || w.line as usize > f.lines.len() {
+        return Click::Unknown;
+    }
+    let line = ix.line(f, w.line);
+    let start = f.lines[w.line as usize - 1] as usize;
+    let mut places: Vec<usize> = memchr::memmem::find_iter(line, &w.name)
+        .filter(|&i| word_at(line, i).len() == w.name.len() && (i == 0 || !is_word(line[i - 1])))
+        .collect();
+    if let Some(col) = w.col {
+        places.sort_by_key(|i| i.abs_diff(col));
+        places.truncate(1);
+    }
+    let place = |(file, offset): macros::Spot, sure| {
+        let f = &ix.files[file as usize];
+        Place { path: &f.path, line: f.line_at(offset), sure }
+    };
+    let one = |place| Click::Known(vec![place]);
+    let mut linked: Vec<Place> = vec![];
+    let links = places.iter().map(|i| ix.links.at(&w.path, start + i)).find(|l| !l.is_empty()).unwrap_or_default();
+    let shown = |path: &str| ix.by_path.get(path).copied();
+    if !links.is_empty() && links.iter().all(|l| shown(l.0).is_none()) {
+        return Click::Outside;
+    }
+    for (path, at, _) in links {
+        let Some(file) = shown(path) else { continue };
+        let to = match ix.exact.resolve(path, at) {
+            Some(Answer::Found(t)) if word_at(ix.src(&ix.files[ix.by_path[t.path] as usize]), t.offset) == w.name.as_bytes() => (ix.by_path[t.path], t.offset),
+            _ => (file, at),
+        };
+        let p = place(to, true);
+        if !linked.iter().any(|l| l.path == p.path && l.line == p.line) {
+            linked.push(p);
+        }
+    }
+    if !linked.is_empty() {
+        return Click::Known(linked);
+    }
+    let Some(answer) = places.iter().find_map(|i| ix.exact.resolve(&w.path, start + i)) else {
+        let spot = places.first().and_then(|i| {
+            let at = start + i;
+            macros::parameter(ix, file, at, &w.name)
+                .or_else(|| macros::directive(ix, file, at, &w.name))
+                .or_else(|| ix.defs_of(&w.name).all(|s| s.kind == "macro").then(|| macros::definition(ix, &w.name, (file, at)))?)
+        });
+        if let Some(spot) = spot {
+            return one(place(spot, true));
+        }
+        let guess = places.first().and_then(|i| infer(ix, w, file, start + i));
+        return match guess {
+            Some(Guess::At(spot, sure, others)) => Click::Known(std::iter::once(place(spot, sure)).chain(others.into_iter().map(|o| place(o, false))).collect()),
+            Some(Guess::Outside) => Click::Outside,
+            None => Click::Unknown,
+        };
+    };
+    if let Some(s) = implementation(ix, w) {
+        return one(Place { path: ix.path(s), line: s.line, sure: true });
+    }
+    match answer {
+        Answer::Outside => Click::Outside,
+        Answer::Found(t) => {
+            if t.path.ends_with(".tq")
+                && let Some(s) = torque::native(ix, t.path, t.offset, &w.name)
+            {
+                return one(Place { path: ix.path(s), line: s.line, sure: true });
+            }
+            let to = ix.by_path[t.path];
+            let spot = if word_at(ix.src(&ix.files[to as usize]), t.offset) == w.name.as_bytes() { None } else { macros::origin(ix, to, t.offset, &w.name) };
+            one(place(spot.unwrap_or((to, t.offset)), t.sure))
+        }
+    }
+}
+
+fn implementation<'a>(ix: &'a Index, w: &Where) -> Option<&'a Sym> {
+    if w.qual.is_empty() {
+        return None;
+    }
+    let names = v8::aliases(&w.name, &w.qual);
+    let known = |s: &&Sym| names.iter().any(|(name, kind)| *name == *s.name && s.kind.contains(kind));
+    rank(ix, w).into_iter().find(known).filter(|s| !ix.files[s.file as usize].test)
 }
 
 pub fn rank<'a>(ix: &'a Index, w: &Where) -> Vec<&'a Sym> {
@@ -122,6 +223,9 @@ fn weight(ix: &Index, s: &Sym) -> i32 {
         "member" | "enumerator" | "variable" => -60,
         _ => 0,
     };
+    if s.is_type() {
+        n += (((s.end - s.line) / 20) as i32).min(60);
+    }
     if s.decl {
         n -= 30;
     }
@@ -137,46 +241,162 @@ fn weight(ix: &Index, s: &Sym) -> i32 {
     n
 }
 
-pub fn symbols<'a>(ix: &'a Index, q: &str, limit: usize) -> Vec<&'a Sym> {
-    let q = q.trim().to_ascii_lowercase();
-    let mut hits: Vec<(i32, &Sym)> = match q.rsplit_once("::") {
-        Some((scope, name)) => ix
-            .syms
-            .par_iter()
-            .filter(|s| {
-                let (a, b) = (s.scope.as_bytes(), scope.as_bytes());
-                a.len() >= b.len() && a[a.len() - b.len()..].eq_ignore_ascii_case(b)
-            })
-            .filter_map(|s| Some((fuzzy(name, &s.name, &s.name.to_ascii_lowercase())? + weight(ix, s), s)))
-            .collect(),
-        None if q.is_empty() => return vec![],
-        None => {
-            let mut names: Vec<(i32, usize)> = ix
-                .sym_lower
-                .par_iter()
-                .enumerate()
-                .with_min_len(4096)
-                .filter_map(|(i, low)| Some((fuzzy(&q, &ix.sym_names[i], low)?, i)))
-                .collect();
-            let by = |a: &(i32, usize)| (Reverse(a.0), a.1);
-            let keep = limit * 4;
-            if names.len() > keep {
-                names.select_nth_unstable_by_key(keep, by);
-                names.truncate(keep);
-            }
-            names.sort_unstable_by_key(by);
-            names
-                .iter()
-                .filter_map(|&(n, i)| {
-                    let s = ix.defs_of(&ix.sym_names[i]).max_by_key(|s| weight(ix, s))?;
-                    Some((n + weight(ix, s), s))
-                })
-                .collect()
+fn starts_word(name: &[u8], i: usize) -> bool {
+    let upper = |k: usize| name.get(k).is_some_and(u8::is_ascii_uppercase);
+    i == 0 || !name[i - 1].is_ascii_alphanumeric() || upper(i) && (!upper(i - 1) || name.get(i + 1).is_some_and(u8::is_ascii_lowercase)) || name[i].is_ascii_digit() != name[i - 1].is_ascii_digit()
+}
+
+fn term_in(term: &[u8], name: &[u8], lower: &[u8]) -> Option<(i32, usize)> {
+    let quality = |i: usize| {
+        let end = i + term.len();
+        match (starts_word(name, i), end == name.len() || starts_word(name, end)) {
+            (true, true) => 260,
+            (true, false) => 190,
+            _ => 50,
         }
     };
-    hits.sort_by_key(|h| Reverse(h.0));
-    hits.truncate(limit);
-    hits.into_iter().map(|h| h.1).collect()
+    memchr::memmem::find_iter(lower, term).map(|i| (quality(i), i)).max_by_key(|&(n, i)| (n, Reverse(i)))
+}
+
+const WEAK: i32 = 700;
+const CONCEPT: i32 = 10_000;
+const SAME_NAME: usize = 3;
+
+fn is_initials(q: &str, name: &str) -> bool {
+    let name = name.as_bytes();
+    let mut initials = (0..name.len()).filter(|&i| name[i].is_ascii_alphabetic() && starts_word(name, i)).map(|i| name[i].to_ascii_lowercase());
+    q.len() > 1 && q.bytes().all(|b| initials.next() == Some(b)) && initials.next().is_none()
+}
+
+fn popularity(ix: &Index, name: &str) -> i32 {
+    (ix.refs(name).len() as u32 + 1).ilog2() as i32 * 7
+}
+
+fn around(ix: &Index, s: &Sym, term: &str) -> Option<i32> {
+    let inside = |text: &str| term_in(term.as_bytes(), text.as_bytes(), text.to_ascii_lowercase().as_bytes()).map(|t| t.0);
+    let scope = last_scope(&s.scope);
+    let path = &ix.files[s.file as usize].path;
+    let owner = inside(scope).map(|n| if scope.eq_ignore_ascii_case(term) { 280 } else { n * 2 / 3 });
+    let space = s.scope.split("::").any(|part| part.eq_ignore_ascii_case(term)).then_some(150);
+    let kind = s.kind.split(' ').any(|k| k.eq_ignore_ascii_case(term)).then_some(150);
+    let place = inside(path).map(|n| n / 2);
+    [owner, space, kind, place].into_iter().flatten().max()
+}
+
+fn by_words<'a>(ix: &'a Index, words: &[&str]) -> Vec<(i32, &'a Sym)> {
+    let joined = words.concat();
+    let by_name = |(i, low): (usize, &Box<str>)| {
+        let name = &ix.sym_names[i];
+        let found: Vec<_> = words.iter().map(|w| term_in(w.as_bytes(), name.as_bytes(), low.as_bytes())).collect();
+        if found.iter().all(Option::is_none) {
+            return None;
+        }
+        let covered: usize = words.iter().zip(&found).filter(|(_, f)| f.is_some()).map(|(w, _)| w.len()).sum();
+        let mut n: i32 = found.iter().flatten().map(|f| f.0).sum::<i32>() + 300 * covered.min(name.len()) as i32 / name.len() as i32;
+        if found.iter().all(Option::is_some) {
+            n += 60 * words.len() as i32;
+            if found.windows(2).all(|w| w[0].unwrap().1 < w[1].unwrap().1) {
+                n += 60;
+            }
+            if low.len() >= joined.len() && low.bytes().filter(|&b| b != b'_').eq(joined.bytes()) {
+                n += 400;
+            }
+        }
+        Some((n + popularity(ix, name), i, found))
+    };
+    let names: Vec<_> = ix.sym_lower.par_iter().enumerate().with_min_len(4096).filter_map(by_name).collect();
+    names
+        .par_iter()
+        .flat_map_iter(|(n, i, found)| {
+            ix.defs_of(&ix.sym_names[*i]).filter_map(move |s| {
+                let missing = words.iter().zip(found).filter(|(_, f)| f.is_none());
+                let rest: Option<i32> = missing.map(|(w, _)| around(ix, s, w)).sum();
+                Some((n + rest? + weight(ix, s), s))
+            })
+        })
+        .collect()
+}
+
+fn typo_distance(q: &[u8], name: &[u8]) -> usize {
+    let mut before: Vec<usize> = vec![0; name.len() + 1];
+    let mut older = before.clone();
+    for (i, a) in q.iter().enumerate() {
+        let mut row = vec![i + 1; name.len() + 1];
+        for (j, b) in name.iter().enumerate() {
+            row[j + 1] = (before[j] + (a != b) as usize).min(before[j + 1] + 1).min(row[j] + 1);
+            if i > 0 && j > 0 && *a == name[j - 1] && q[i - 1] == *b {
+                row[j + 1] = row[j + 1].min(older[j - 1] + 1);
+            }
+        }
+        older = std::mem::replace(&mut before, row);
+    }
+    before.into_iter().min().unwrap_or(q.len())
+}
+
+fn by_typo<'a>(ix: &'a Index, q: &str) -> Vec<(i32, &'a Sym)> {
+    let allowed = match q.len() {
+        0..4 => return vec![],
+        4..8 => 1,
+        _ => 2,
+    };
+    let near = |(i, low): (usize, &Box<str>)| {
+        let far = typo_distance(q.as_bytes(), low.as_bytes());
+        (low.len() + allowed >= q.len() && far <= allowed).then(|| {
+            let s = ix.defs_of(&ix.sym_names[i]).max_by_key(|s| weight(ix, s))?;
+            Some((1000 - 200 * far as i32 - low.len().abs_diff(q.len()) as i32 * 8 + popularity(ix, &s.name) + weight(ix, s), s))
+        })?
+    };
+    ix.sym_lower.par_iter().enumerate().with_min_len(4096).filter_map(near).collect()
+}
+
+pub fn symbols<'a>(ix: &'a Index, q: &str, limit: usize) -> Vec<&'a Sym> {
+    let lower = q.trim().to_ascii_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| c.is_whitespace() || "/.:->(),;*&".contains(c)).filter(|w| !w.is_empty()).collect();
+    let mut hits = match words[..] {
+        [] => return vec![],
+        [word] => by_name(ix, word, limit),
+        _ => by_words(ix, &words),
+    };
+    if hits.is_empty() && words.len() > 2 {
+        let without = |skip: usize| words.iter().enumerate().filter(|w| w.0 != skip).map(|w| *w.1).collect::<Vec<_>>();
+        hits = (0..words.len()).flat_map(|skip| by_words(ix, &without(skip))).collect();
+    }
+    let best = hits.iter().map(|h| h.0).max().unwrap_or(0);
+    if best < WEAK {
+        hits.extend(by_typo(ix, &words.concat()));
+    }
+    for (i, name) in v8::concept(&words.join(" ")).iter().enumerate() {
+        let known = ix.defs_of(name).filter(|s| s.is_type() && !ix.files[s.file as usize].test).max_by_key(|s| weight(ix, s));
+        hits.extend(known.map(|s| (CONCEPT - i as i32, s)));
+    }
+    hits.par_sort_by_key(|h| (Reverse(h.0), h.1.decl, h.1.file, h.1.line));
+    let mut defined: rustc_hash::FxHashSet<(&str, &str)> = rustc_hash::FxHashSet::default();
+    let best = &hits[..hits.len().min(limit * 4)];
+    defined.extend(best.iter().filter(|h| !h.1.decl).map(|h| (&*h.1.scope, &*h.1.name)));
+    let mut shown: rustc_hash::FxHashSet<(u32, u32)> = rustc_hash::FxHashSet::default();
+    let fresh = |s: &&Sym| (!s.decl || !defined.contains(&(&*s.scope, &*s.name))) && shown.insert((s.file, s.line));
+    best.iter().map(|h| h.1).filter(fresh).take(limit).collect()
+}
+
+fn by_name<'a>(ix: &'a Index, q: &str, limit: usize) -> Vec<(i32, &'a Sym)> {
+    let score = |(i, low): (usize, &Box<str>)| {
+        let name = &ix.sym_names[i];
+        let n = if is_initials(q, name) { Some(1450 - name.len() as i32) } else { fuzzy(q, name, low) };
+        Some((n? + popularity(ix, name), i))
+    };
+    let mut names: Vec<(i32, usize)> = ix.sym_lower.par_iter().enumerate().with_min_len(4096).filter_map(score).collect();
+    let by = |a: &(i32, usize)| (Reverse(a.0), a.1);
+    let keep = limit * 8;
+    if names.len() > keep {
+        names.select_nth_unstable_by_key(keep, by);
+        names.truncate(keep);
+    }
+    let best = |&(n, i): &(i32, usize)| {
+        let mut same: Vec<(i32, &Sym)> = ix.defs_of(&ix.sym_names[i]).map(|s| (n + weight(ix, s), s)).collect();
+        same.sort_by_key(|s| Reverse(s.0));
+        same.into_iter().take(SAME_NAME)
+    };
+    names.iter().flat_map(best).collect()
 }
 
 #[derive(Deserialize, Default)]
@@ -287,4 +507,31 @@ pub fn text<'a>(ix: &'a Index, q: &Query) -> Result<Hits<'a>, String> {
         })
         .collect();
     Ok(present(ix, found))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_start_at_capitals_underscores_and_digits() {
+        let starts = |name: &str| (0..name.len()).filter(|&i| starts_word(name.as_bytes(), i)).collect::<Vec<_>>();
+        assert_eq!(starts("JSArrayBuffer"), [0, 2, 7]);
+        assert_eq!(starts("Runtime_LoadIC_Miss"), [0, 8, 12, 15]);
+        assert_eq!(starts("Float64Add"), [0, 5, 7]);
+    }
+
+    #[test]
+    fn initials_name_a_class() {
+        assert!(is_initials("mgb", "MaglevGraphBuilder"));
+        assert!(!is_initials("mg", "MaglevGraphBuilder"));
+        assert!(!is_initials("mgbx", "MaglevGraphBuilder"));
+    }
+
+    #[test]
+    fn typos_are_counted_once() {
+        assert_eq!(typo_distance(b"chekcmaps", b"checkmaps"), 1);
+        assert_eq!(typo_distance(b"scavnger", b"scavengerjob"), 1);
+        assert_eq!(typo_distance(b"heap", b"heap"), 0);
+    }
 }
