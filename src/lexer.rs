@@ -31,6 +31,7 @@ pub fn lang_of(path: &str) -> Lang {
         "js" | "mjs" | "ts" | "tsx" | "json" => Lang::Js,
         "py" | "gn" | "gni" | "sh" | "yml" | "yaml" | "bzl" | "bazel" | "toml" | "pyl" => Lang::Hash,
         "S" | "s" | "asm" => Lang::Asm,
+        _ if crate::v8::is_system(path) => Lang::Cpp,
         _ if base == "DEPS" || base == "OWNERS" => Lang::Hash,
         _ => Lang::Plain,
     }

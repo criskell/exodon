@@ -99,7 +99,8 @@ impl Index {
     pub fn build(repo: &Path) -> Res<Index> {
         let t = Instant::now();
         let head = head_of(repo)?;
-        let (blob, files) = load(repo)?;
+        let stored = Exact::read(repo);
+        let (blob, files) = load(repo, &stored.headers())?;
         let mut ix = Index {
             head,
             blob,
@@ -120,7 +121,7 @@ impl Index {
         let ((names, post_off, posts), syms) = rayon::join(|| ix.postings(), || ix.symbols(repo));
         (ix.names, ix.post_off, ix.posts) = (names, post_off, posts);
         ix.set_symbols(syms?);
-        ix.exact = Exact::load(&ix, repo);
+        ix.exact = Exact::load(&ix, stored);
         ix.links = Links::load(repo, |p, h| Exact::is_current(&ix, p, h));
         eprintln!(
             "{} arquivos, {} símbolos, {} referências em {:?}",
@@ -341,9 +342,21 @@ impl Index {
     }
 }
 
-fn load(repo: &Path) -> Res<(Vec<u8>, Vec<File>)> {
-    let out = git(repo, &["ls-files", "-z"])?;
-    let list = String::from_utf8_lossy(&out);
+fn load(repo: &Path, headers: &[String]) -> Res<(Vec<u8>, Vec<File>)> {
+    let mut list = String::from_utf8_lossy(&git(repo, &["ls-files", "-z"])?).into_owned();
+    for (dir, inside) in v8::VENDORED {
+        let Ok(more) = git(&repo.join(dir), &["ls-files", "-z", inside]) else { continue };
+        for p in String::from_utf8_lossy(&more).split('\0').filter(|p| !p.is_empty()) {
+            list.push('\0');
+            list.push_str(dir);
+            list.push('/');
+            list.push_str(p);
+        }
+    }
+    for p in headers {
+        list.push('\0');
+        list.push_str(p);
+    }
     let mut paths: Vec<(&str, usize)> = list
         .par_split('\0')
         .filter(|p| !p.is_empty())

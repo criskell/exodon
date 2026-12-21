@@ -40,6 +40,14 @@ const LAYERS: &[(&str, &str)] = &[
     ("test/", "Testes"),
 ];
 
+pub const VENDORED: &[(&str, &str)] = &[("third_party/libc++/src", "include/")];
+pub const LIBCXX: &str = "third_party/libc++/src/include/";
+const SYSTEM: &[&str] = &[LIBCXX, "third_party/libc++abi/src/include/", "build/linux/debian_bullseye_amd64-sysroot/usr/include/", "third_party/llvm-build/Release+Asserts/lib/clang/"];
+
+pub fn is_system(p: &str) -> bool {
+    SYSTEM.iter().any(|s| p.starts_with(s))
+}
+
 pub fn is_test(p: &str) -> bool {
     p.starts_with("test/") || p.starts_with("testing/")
 }

@@ -121,15 +121,20 @@ impl Exact {
         ix.by_path.get(path).is_some_and(|&n| fnv(ix.src(&ix.files[n as usize])) == hash)
     }
 
-    pub fn load(ix: &Index, repo: &Path) -> Exact {
+    pub fn read(repo: &Path) -> Exact {
+        fs::read(cache_file(repo)).ok().and_then(|b| Exact::decode(&b)).unwrap_or_default()
+    }
+
+    pub fn headers(&self) -> Vec<String> {
+        self.files.iter().filter(|f| f.unit == NONE && crate::v8::is_system(&f.path)).map(|f| f.path.clone()).collect()
+    }
+
+    pub fn load(ix: &Index, mut exact: Exact) -> Exact {
         let started = Instant::now();
-        let Some(mut exact) = fs::read(cache_file(repo)).ok().and_then(|b| Exact::decode(&b)) else {
-            return Exact::default();
-        };
         let mut current = 0;
         for (i, f) in exact.files.iter_mut().enumerate() {
             let Some(&n) = ix.by_path.get(&f.path) else { continue };
-            if fnv(ix.src(&ix.files[n as usize])) == f.hash {
+            if fnv(ix.src(&ix.files[n as usize])) == f.hash || f.hash == 0 && crate::v8::is_system(&f.path) {
                 exact.by_path.insert(f.path.clone(), i as u32);
                 current += !f.refs.is_empty() as usize;
             }
