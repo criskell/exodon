@@ -5,7 +5,7 @@ import { bytecodes } from './pages/bytecodes.tsx';
 import { directory } from './pages/folder.tsx';
 import { home } from './pages/home.tsx';
 import { symbol } from './pages/symbol.tsx';
-import { hideCard } from './reader/card.ts';
+import { hideCard } from './reader/card.tsx';
 import { code, repaintMarks, reveal, show } from './reader/code.ts';
 import { drawHeader } from './reader/Header.tsx';
 import { drawOutline, followOutline } from './reader/outline.ts';

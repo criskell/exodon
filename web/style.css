@@ -440,6 +440,12 @@ mark { background: var(--found); color: inherit; }
 #card a:hover { color: var(--accent); }
 #card p a + a { color: var(--accent); }
 #card p a + a:hover { color: var(--head); }
+#card.teaching { max-width: min(440px, calc(100vw - 24px)); }
+.lesson .lesson-head { justify-content: flex-start; gap: 10px; align-items: center; border-top: 0; padding: 14px 16px 0; }
+.lesson .lesson-head span { padding: 1px 7px; border-radius: 6px; background: var(--picked); color: var(--accent); font: 600 11px/18px var(--sans); letter-spacing: .04em; }
+.lesson .lesson-head code { font: 500 14px var(--mono); color: var(--head); }
+.lesson .lesson-text { display: block; border-top: 0; padding: 10px 16px 14px; font: 14px/1.55 var(--sans); color: var(--text); }
+.lesson p:last-child a { color: var(--accent); }
 
 #rail { view-transition-name: rail; }
 #side { view-transition-name: side; }

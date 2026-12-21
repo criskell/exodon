@@ -1,4 +1,4 @@
-import { hideCard } from '../reader/card.ts';
+import { hideCard } from '../reader/card.tsx';
 import { entriesOf } from '../reader/outline.ts';
 import { go } from '../router.tsx';
 import { toggleSide } from '../sidebar/toggle.ts';

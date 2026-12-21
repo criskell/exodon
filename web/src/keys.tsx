@@ -1,4 +1,4 @@
-import { hideCard } from './reader/card.ts';
+import { hideCard } from './reader/card.tsx';
 import { canvas, repaintMarks } from './reader/code.ts';
 import { closeFind, openFind } from './reader/find.ts';
 import { copyPlace } from './reader/Header.tsx';

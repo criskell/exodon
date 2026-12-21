@@ -202,6 +202,14 @@ export function reveal(line: number, col = 0) {
   draw();
 }
 
+export function pointAt(e: MouseEvent) {
+  const { file } = view, r = code.getBoundingClientRect();
+  const x = e.clientX - r.left, line = Math.floor((e.clientY - r.top) / LINE) + 1;
+  if (!file || x < view.gutter || line < 1 || line > file.lines.length) return null;
+  const s = lineText(file, line);
+  return { file, line, s, i: charAtColumn(s, Math.floor((x + code.scrollLeft - view.gutter) / view.char)) };
+}
+
 export function locate(e: MouseEvent): Spot | null {
   const { file } = view, r = code.getBoundingClientRect();
   const x = e.clientX - r.left, y = e.clientY - r.top;

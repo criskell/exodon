@@ -1,6 +1,8 @@
 import { getJSON } from '../model/api.ts';
 import { load } from '../model/source.ts';
-import { HEAD, LINE, code, columns, extent, lineText, locate, repaintMarks, snippet } from './code.ts';
+import { HEAD, LINE, code, columns, extent, lineText, locate, pointAt, repaintMarks, snippet } from './code.ts';
+import { LESSONS, type Lesson } from '../data/cpp.ts';
+import { LessonCard, lessonAt, teaches } from './lesson.tsx';
 import { columnOf, follow } from './follow.ts';
 import { reading, view } from '../state.ts';
 import type { Def, Named, Spot } from '../types.ts';
@@ -29,7 +31,7 @@ export function setLink(at: Spot | null) {
   code.classList.toggle('linking', !!next);
   repaintMarks();
 }
-export function hover(key: string, at?: Named, from?: string, rect?: () => Rect) {
+export function hover(key: string, show?: () => void) {
   if (key === hoverAt) return clearTimeout(leaveTimer);
   if (!key) {
     if (hoverAt) { hoverAt = ''; leaveCard(); }
@@ -38,7 +40,7 @@ export function hover(key: string, at?: Named, from?: string, rect?: () => Rect)
   clearTimeout(hoverTimer);
   clearTimeout(leaveTimer);
   hoverAt = key;
-  if (at && from && rect) hoverTimer = window.setTimeout(() => showCard(at, key, from, rect()), 260);
+  if (show) hoverTimer = window.setTimeout(show, 260);
 }
 
 export const inExcerpt = (el: EventTarget | null) => {
@@ -60,11 +62,35 @@ export async function showCard(at: Named, key: string, from: string, r: Rect) {
   const file = await load(d.path);
   if (hoverAt !== key) return;
   const others = defs.filter(x => x !== d && (x.path !== from || x.line !== at.line));
+  card.className = '';
   card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">${others.every(x => x.exact) ? 'Também chamado neste build:' : 'Também pode ser'} ${others.map(x => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split('::').pop() || baseName(x.path))}</a>`).join('')}</p>` : ''}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a><a href="${symbolURL(at.name, { qual: at.qual, path: from, line: at.line })}">Ver usos</a></p>`;
+  placeCard(r);
+}
+
+function placeCard(r: Rect) {
   card.hidden = false;
   card.style.left = Math.max(12, Math.min(r.left - 16, innerWidth - card.offsetWidth - 12)) + 'px';
   card.style.top = (r.bottom + 4 + card.offsetHeight < innerHeight ? r.bottom + 4 : Math.max(HEAD, r.top - card.offsetHeight - 4)) + 'px';
 }
+
+function showLesson(lesson: Lesson, key: string, r: Rect) {
+  if (hoverAt !== key) return;
+  card.className = 'teaching';
+  card.replaceChildren(<LessonCard lesson={lesson} />);
+  placeCard(r);
+}
+
+const columnRect = (line: number, col: number): Rect => {
+  const r = code.getBoundingClientRect(), y = r.top + (line - 1) * LINE;
+  return { left: r.left + view.gutter + columns(lineText(reading(), line), col) * view.char - code.scrollLeft, top: y, bottom: y + LINE };
+};
+
+const lessonInExcerpt = (el: EventTarget | null) => {
+  const token = closest(el instanceof Element ? el : null, '#page figure i:is(.t1, .t5)'), path = token?.closest<HTMLElement>('figure')?.dataset.path;
+  if (!token || !path || !teaches(path)) return null;
+  const lesson = LESSONS[(token.textContent ?? '').replace(/\s+/g, '')];
+  return lesson ? { token, path, lesson } : null;
+};
 
 export function listenForCards() {
   card.addEventListener('pointerenter', () => clearTimeout(leaveTimer));
@@ -73,11 +99,17 @@ export function listenForCards() {
     if (view.selecting) return;
     const at = locate(e);
     setLink(at);
-    const named = at?.link && at.name !== undefined ? { ...at, name: at.name } : undefined;
-    hover(named ? `${named.line}:${named.col}` : '', named, view.file?.path, () => {
-      const r = code.getBoundingClientRect(), y = r.top + named!.line * LINE - LINE;
-      return { left: r.left + view.gutter + columns(lineText(reading(), named!.line), named!.col ?? 0) * view.char - code.scrollLeft, top: y, bottom: y + LINE };
-    });
+    const p = pointAt(e), taught = p && lessonAt(p.file, p.line, p.s, p.i);
+    if (p && taught) {
+      const key = `lesson:${p.line}:${taught.col}`;
+      return hover(key, () => showLesson(taught.lesson, key, columnRect(p.line, taught.col)));
+    }
+    const named = at?.link && at.name !== undefined ? { ...at, name: at.name } : undefined, from = view.file?.path;
+    if (named && from) {
+      const key = `${named.line}:${named.col}`;
+      return hover(key, () => showCard(named, key, from, columnRect(named.line, named.col ?? 0)));
+    }
+    hover('');
   }, { passive: true });
   code.addEventListener('pointerleave', () => { setLink(null); hover(''); });
   $('page').addEventListener('click', e => {
@@ -86,6 +118,13 @@ export function listenForCards() {
   });
   $('page').addEventListener('pointerover', e => {
     const x = inExcerpt(e.target);
-    hover(x ? `${x.path}:${x.at.line}:${x.at.name}` : '', x?.at, x?.path, () => x!.token.getBoundingClientRect());
+    if (x) {
+      const key = `${x.path}:${x.at.line}:${x.at.name}`;
+      return hover(key, () => showCard(x.at, key, x.path, x.token.getBoundingClientRect()));
+    }
+    const y = lessonInExcerpt(e.target);
+    if (!y) return hover('');
+    const key = `lesson:${y.path}:${y.token.textContent}:${y.token.getBoundingClientRect().top}`;
+    hover(key, () => showLesson(y.lesson, key, y.token.getBoundingClientRect()));
   });
 }

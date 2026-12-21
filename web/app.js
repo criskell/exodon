@@ -215,6 +215,449 @@
   }
   var loaded = (path) => Promise.resolve(load(path));
 
+  // src/data/cpp.ts
+  var CPP = "https://en.cppreference.com/w/cpp/";
+  var lesson = (title2, ref, text) => ({ title: title2, text, ref: CPP + ref });
+  var CONDITIONAL = lesson(
+    "#if, #ifdef, #ifndef, #else, #endif",
+    "preprocessor/conditional",
+    "Compila ou descarta um trecho conforme uma condição que o pré-processador avalia antes do compilador. #ifdef X e #ifndef X só testam se a macro X existe. O V8 usa isso para separar código por arquitetura, como em #if V8_TARGET_ARCH_X64, e nas guardas de header (#ifndef V8_OBJECTS_MAP_H_), que evitam incluir o mesmo arquivo duas vezes."
+  );
+  var ACCESS = lesson(
+    "public, protected, private",
+    "language/access",
+    "Dizem quem pode usar os membros declarados abaixo: public, qualquer um; protected, a própria classe e as derivadas; private, só a própria classe (e quem ela declarar friend). Na herança, como em class A : public B, dizem como os membros de B aparecem em A."
+  );
+  var CLASS = lesson(
+    "class e struct",
+    "language/class",
+    "As duas definem um tipo com dados e métodos. A única diferença é o acesso padrão: em struct tudo começa public, em class começa private, e o mesmo vale para a herança. Por convenção, struct costuma ser usado para agrupar dados simples."
+  );
+  var ENUM_CLASS = lesson(
+    "enum class",
+    "language/enum",
+    "Enum com escopo: os valores ficam dentro do nome do tipo (Kind::kFoo) e não viram int sozinhos; para converter é preciso static_cast. Também dá para escolher o inteiro por baixo, como em enum class Foo : uint8_t, o que o V8 usa para economizar memória."
+  );
+  var CASTS = "Os casts com nome deixam claro o tipo de conversão e são fáceis de procurar no código, ao contrário do cast no estilo C, (T)x.";
+  var LESSONS = {
+    namespace: lesson(
+      "namespace",
+      "language/namespace",
+      "Agrupa nomes para que não colidam com os de outras bibliotecas. Quase todo o V8 fica em v8::internal, por isso um Map daqui não briga com std::map. Um namespace sem nome (namespace {) deixa o que está dentro visível só neste arquivo .cc."
+    ),
+    template: lesson(
+      "template",
+      "language/templates",
+      "Escreve o código uma vez para vários tipos; o compilador gera uma versão para cada tipo usado, o que se chama instanciação. É assim que Handle<Map> e Handle<String> saem de uma classe só. template<> antes de uma definição é uma especialização: a versão escrita à mão para um tipo específico."
+    ),
+    typename: lesson(
+      "typename",
+      "keyword/typename",
+      "Dentro de um template, avisa que um nome que depende do parâmetro é um tipo, como em typename T::value_type; sem isso o compilador assume que é um valor. Em template<typename T> é só outra forma de escrever template<class T>."
+    ),
+    constexpr: lesson(
+      "constexpr",
+      "language/constexpr",
+      "Diz que a variável ou a função pode ser calculada em tempo de compilação. Constantes do V8 como kSystemPointerSize são constexpr, então viram números fixos no binário e podem ser usadas em tamanhos de array e em static_assert. Uma função constexpr também pode rodar normalmente, em tempo de execução."
+    ),
+    consteval: lesson(
+      "consteval",
+      "language/consteval",
+      "Como constexpr, mas obriga a função a ser avaliada em tempo de compilação. Chamá-la com um valor que só se conhece em execução é erro de compilação."
+    ),
+    constinit: lesson(
+      "constinit",
+      "language/constinit",
+      "Garante que uma variável estática é inicializada em tempo de compilação, sem depender da ordem em que os arquivos são inicializados. Ao contrário de constexpr, a variável pode mudar depois."
+    ),
+    virtual: lesson(
+      "virtual",
+      "language/virtual",
+      "Faz a chamada do método ser decidida em tempo de execução, pelo tipo real do objeto, através de uma tabela de funções (vtable). Com = 0 no fim, a função é pura e a classe vira abstrata, servindo só de base. Os objetos do heap do JavaScript no V8 não usam virtual: são layouts de memória, e o tipo deles vem do Map."
+    ),
+    override: lesson(
+      "override",
+      "language/override",
+      "Marca um método que substitui um virtual da classe base. Se a assinatura não bater com nenhum virtual da base, o compilador dá erro, em vez de criar sem querer um método novo que nunca é chamado."
+    ),
+    final: lesson(
+      "final",
+      "language/final",
+      "Numa classe, impede que alguém herde dela; num método virtual, impede que as classes derivadas o substituam. Também ajuda o compilador a trocar a chamada virtual por uma chamada direta."
+    ),
+    explicit: lesson(
+      "explicit",
+      "language/explicit",
+      "Impede que um construtor ou operador de conversão seja usado em conversões implícitas. Se Foo(int) é explicit, Foo f = 3; não compila; é preciso escrever Foo f(3). Evita conversões que acontecem sem ninguém perceber."
+    ),
+    inline: lesson(
+      "inline",
+      "language/inline",
+      "Hoje significa principalmente que a definição pode aparecer em vários arquivos .cc sem dar erro de definição duplicada; por isso funções definidas em headers são inline. Se a função é expandida no lugar da chamada é o compilador que decide. No V8, os arquivos -inl.h reúnem essas definições."
+    ),
+    static: lesson(
+      "static",
+      "keyword/static",
+      "O sentido depende do lugar. Num membro de classe: pertence à classe, não a cada objeto. Numa variável dentro de função: é criada uma vez e dura o programa inteiro. Numa função ou variável fora de classe: só é visível neste arquivo."
+    ),
+    const: lesson(
+      "const",
+      "language/cv",
+      "Promete não modificar. Numa variável, o valor não muda. Depois dos parâmetros de um método, como em int size() const, o método não altera o objeto. Num parâmetro const T&, o valor chega por referência, sem cópia e sem poder ser alterado."
+    ),
+    mutable: lesson(
+      "mutable",
+      "language/cv",
+      "Deixa um campo ser alterado mesmo dentro de um método const. Serve para coisas que não mudam o valor lógico do objeto, como um cache ou um mutex. Numa lambda, [x]() mutable permite alterar a cópia capturada de x."
+    ),
+    auto: lesson(
+      "auto",
+      "language/auto",
+      "O compilador deduz o tipo pela expressão à direita, como em auto it = map.find(key). O tipo continua fixo em tempo de compilação; só não precisa ser escrito. Como tipo de retorno, deixa a função deduzir o que devolve."
+    ),
+    decltype: lesson(
+      "decltype",
+      "language/decltype",
+      "Dá o tipo de uma expressão sem avaliá-la. decltype(x) é o tipo com que x foi declarado; é útil em templates para repetir um tipo difícil de escrever."
+    ),
+    using: lesson(
+      "using",
+      "keyword/using",
+      "Tem alguns usos. using Alias = Tipo; cria um apelido de tipo, como typedef, só que mais legível. using std::swap; traz um nome para o escopo atual, e using namespace X; traz todos os nomes de X. Dentro de uma classe, using Base::Base; herda os construtores da base."
+    ),
+    typedef: lesson(
+      "typedef",
+      "language/typedef",
+      "Cria um apelido para um tipo, como em typedef int Foo;. É a forma antiga de using Foo = int;."
+    ),
+    friend: lesson(
+      "friend",
+      "language/friend",
+      "Dá a outra classe ou função acesso aos membros private e protected desta classe. A amizade não é herdada e não vale nos dois sentidos."
+    ),
+    operator: lesson(
+      "operator",
+      "language/operators",
+      "Define o que um operador faz com o seu tipo, como operator== ou operator[]. Também aparece em conversões: operator bool() deixa o objeto ser usado direto num if."
+    ),
+    nullptr: lesson(
+      "nullptr",
+      "language/nullptr",
+      "O ponteiro nulo, com um tipo próprio (std::nullptr_t). Substitui NULL e 0, que são inteiros e podem fazer o compilador escolher a sobrecarga errada de uma função."
+    ),
+    noexcept: lesson(
+      "noexcept",
+      "language/noexcept_spec",
+      "Promete que a função não lança exceção; se lançar, o programa termina. O V8 é compilado sem exceções de C++, então ali o noexcept serve mais para documentar e para que contêineres como std::vector movam os elementos em vez de copiá-los."
+    ),
+    enum: lesson(
+      "enum",
+      "language/enum",
+      "Um tipo com uma lista de valores com nome. No enum simples, sem class, os valores ficam visíveis no escopo de fora e viram int sozinhos; enum class evita as duas coisas."
+    ),
+    "enum class": ENUM_CLASS,
+    class: CLASS,
+    struct: CLASS,
+    public: ACCESS,
+    protected: ACCESS,
+    private: ACCESS,
+    this: lesson(
+      "this",
+      "language/this",
+      "Ponteiro para o objeto em que o método foi chamado. this->x é o mesmo que x, a não ser que um parâmetro ou variável local tenha o mesmo nome."
+    ),
+    new: lesson(
+      "new",
+      "language/new",
+      "Aloca memória e chama o construtor; o que é criado com new precisa de um delete depois. Objetos do JavaScript não são criados assim no V8: eles vivem no heap do próprio V8 e são criados pela Factory, como em factory->NewJSObject(...)."
+    ),
+    delete: lesson(
+      "delete",
+      "language/delete",
+      "Destrói um objeto criado com new e libera a memória. Depois de uma declaração, como em Foo(const Foo&) = delete;, proíbe aquela função; é o jeito comum de impedir cópias."
+    ),
+    default: lesson(
+      "default",
+      "keyword/default",
+      "Num switch, é o caso que roda quando nenhum outro bate. Depois de uma declaração, como em Foo() = default;, pede a versão que o compilador gera sozinho."
+    ),
+    sizeof: lesson(
+      "sizeof",
+      "language/sizeof",
+      "Tamanho em bytes de um tipo ou de um objeto, calculado em tempo de compilação."
+    ),
+    static_assert: lesson(
+      "static_assert",
+      "language/static_assert",
+      "Checagem em tempo de compilação: se a condição for falsa, o build falha com a mensagem dada. O V8 usa para garantir tamanhos e alinhamentos dos seus layouts de memória."
+    ),
+    static_cast: lesson(
+      "static_cast",
+      "language/static_cast",
+      "Conversão checada em tempo de compilação entre tipos relacionados: números, enum para inteiro, ponteiro da base para a derivada (este último sem verificação em execução). " + CASTS
+    ),
+    reinterpret_cast: lesson(
+      "reinterpret_cast",
+      "language/reinterpret_cast",
+      "Trata os mesmos bits como outro tipo, por exemplo um endereço inteiro como ponteiro. Não converte nada: quem escreve garante que faz sentido. " + CASTS
+    ),
+    const_cast: lesson(
+      "const_cast",
+      "language/const_cast",
+      "Tira ou põe const num ponteiro ou referência. Modificar algo que foi criado como const continua sendo comportamento indefinido. " + CASTS
+    ),
+    dynamic_cast: lesson(
+      "dynamic_cast",
+      "language/dynamic_cast",
+      "Converte entre classes com métodos virtuais checando o tipo em execução; com ponteiro, devolve nullptr se o objeto não for daquele tipo. O V8 é compilado sem essa informação de tipo (RTTI), então usa as próprias checagens, como IsMap(x) e Cast<Map>(x)."
+    ),
+    union: lesson(
+      "union",
+      "language/union",
+      "Vários campos que dividem a mesma memória; só um deles vale por vez, e o tamanho é o do maior."
+    ),
+    volatile: lesson(
+      "volatile",
+      "language/cv",
+      "Diz que a variável pode mudar por fora do programa, como um registrador de hardware, então o compilador não pode eliminar leituras e escritas. Não serve para sincronizar threads; para isso existe std::atomic."
+    ),
+    thread_local: lesson(
+      "thread_local",
+      "language/storage_duration",
+      "Cada thread tem a sua própria cópia da variável."
+    ),
+    extern: lesson(
+      "extern",
+      "language/storage_duration",
+      'Declara algo que está definido em outro arquivo. extern "C" desliga a decoração de nomes do C++, para que a função possa ser chamada a partir de C ou de assembly.'
+    ),
+    concept: lesson(
+      "concept",
+      "language/constraints",
+      "Dá nome a um requisito para parâmetros de template, como std::integral (C++20). Se o tipo não cumprir, o erro aparece no ponto da chamada, e não no meio do template."
+    ),
+    requires: lesson(
+      "requires",
+      "language/constraints",
+      "Lista as condições que os parâmetros de um template precisam cumprir (C++20). Se não cumprirem, aquela versão nem é considerada, e o erro fica mais claro."
+    ),
+    alignas: lesson(
+      "alignas",
+      "language/alignas",
+      "Pede que uma variável ou tipo fique em um endereço múltiplo de um certo número de bytes."
+    ),
+    alignof: lesson(
+      "alignof",
+      "language/alignof",
+      "Diz o alinhamento em bytes que um tipo exige."
+    ),
+    throw: lesson(
+      "throw",
+      "language/throw",
+      "Lança uma exceção de C++. O V8 é compilado sem exceções de C++, então quase não aparece; as exceções do JavaScript são outra coisa, tratadas pelo próprio V8, como em isolate->Throw(...)."
+    ),
+    try: lesson(
+      "try",
+      "language/try",
+      "Começa um bloco cujas exceções de C++ podem ser tratadas por um catch. O V8 é compilado sem exceções de C++; os erros do JavaScript passam por outro mecanismo."
+    ),
+    catch: lesson(
+      "catch",
+      "language/try",
+      "Trata uma exceção de C++ lançada dentro do try. O V8 é compilado sem exceções de C++; os erros do JavaScript passam por outro mecanismo."
+    ),
+    "#include": lesson(
+      "#include",
+      "preprocessor/include",
+      'Cola aqui o conteúdo de outro arquivo antes de compilar. Com aspas, o compilador procura primeiro perto do arquivo atual e depois nos diretórios configurados; com <>, só nos diretórios do sistema e da biblioteca padrão. No V8 os caminhos partem da raiz do projeto, como "src/objects/map.h".'
+    ),
+    "#define": lesson(
+      "#define",
+      "preprocessor/replace",
+      "Cria uma macro: o pré-processador troca o texto antes de o compilador ver o código, sem tipos e sem escopo. O V8 usa muito para gerar listas, as chamadas macros X, como BYTECODE_LIST, e para checagens como DCHECK."
+    ),
+    "#undef": lesson(
+      "#undef",
+      "preprocessor/replace",
+      "Remove uma macro criada antes com #define. É comum depois de uma macro X: define, usa a lista e desfaz."
+    ),
+    "#pragma": lesson(
+      "#pragma",
+      "preprocessor/impl",
+      "Instrução específica do compilador; o que ele não reconhece é ignorado. #pragma once impede que o mesmo header seja incluído duas vezes."
+    ),
+    "#if": CONDITIONAL,
+    "#ifdef": CONDITIONAL,
+    "#ifndef": CONDITIONAL,
+    "#elif": CONDITIONAL,
+    "#else": CONDITIONAL,
+    "#endif": CONDITIONAL,
+    "std::move": lesson(
+      "std::move",
+      "utility/move",
+      "Não move nada sozinho: só converte o valor para uma referência rvalue (T&&), sinalizando que ele pode ser esvaziado. Quem move de fato é o construtor ou a atribuição de movimento do tipo. Depois de std::move(x), x continua válido, mas com um valor que não se deve usar."
+    ),
+    "std::forward": lesson(
+      "std::forward",
+      "utility/forward",
+      "Repassa um argumento para outra função mantendo o que ele era: se chegou como temporário, continua temporário. Usado junto com T&& em templates."
+    ),
+    "&&": lesson(
+      "&&",
+      "language/reference",
+      "Depende do lugar. Num tipo, como em Foo(Foo&& other), é uma referência rvalue: aceita temporários e permite mover. Num template com T deduzido, T&& aceita qualquer coisa e é chamado de referência de encaminhamento. Numa expressão, a && b é o E lógico, que só avalia b se a for verdadeiro."
+    ),
+    "::": lesson(
+      "::",
+      "language/qualified_lookup",
+      "Operador de escopo: Classe::membro ou namespace::nome. Na definição Map::Foo() { ... }, diz que Foo pertence à classe Map. Começando com ::, como em ::foo, procura o nome no escopo global."
+    ),
+    "->": lesson(
+      "->",
+      "language/operator_member_access",
+      "Acessa um membro através de um ponteiro: p->x é o mesmo que (*p).x. Tipos do V8 como Handle definem operator-> para se comportarem como ponteiros. Depois dos parâmetros, como em auto f() -> int, indica o tipo de retorno."
+    ),
+    lambda: lesson(
+      "lambda",
+      "language/lambda",
+      "Uma função sem nome escrita no lugar. Os colchetes dizem o que ela pega de fora: [&] tudo por referência, [=] tudo por cópia, [this] o objeto atual, [x, &y] só x por cópia e y por referência. Cuidado ao guardar uma lambda com [&] para depois: as referências podem apontar para variáveis que já deixaram de existir."
+    )
+  };
+
+  // src/ui/jsx-runtime.ts
+  var SVG = "http://www.w3.org/2000/svg";
+  var DRAWN = /* @__PURE__ */ new Set(["svg", "path", "circle", "rect", "line", "polyline", "g"]);
+  var live = (fn) => fn instanceof Signal || typeof fn === "function";
+  var read = (v) => v instanceof Signal ? v.value : v();
+  function bind(node, fn) {
+    let seen = false;
+    effect((stop) => {
+      if (node.isConnected) seen = true;
+      else if (seen) return stop();
+      fn();
+    });
+  }
+  function setAttribute(el, key, value) {
+    if (key === "html") el.innerHTML = String(value ?? "");
+    else if (key === "hidden" && el instanceof HTMLElement) el.hidden = !!value;
+    else if (key.startsWith("aria-") && value !== null && value !== void 0) el.setAttribute(key, String(value));
+    else if (value === null || value === void 0 || value === false) el.removeAttribute(key);
+    else el.setAttribute(key, value === true ? "" : String(value));
+  }
+  function nodesOf(child, out = []) {
+    if (child === null || child === void 0 || child === false || child === true) return out;
+    if (Array.isArray(child)) for (const c of child) nodesOf(c, out);
+    else if (live(child)) {
+      const start = document.createComment(""), end = document.createComment("");
+      let first = [], initial = true;
+      bind(start, () => {
+        const nodes = nodesOf(read(child));
+        if (initial) {
+          initial = false;
+          first = nodes;
+          return;
+        }
+        const parent = end.parentNode;
+        if (!parent) return;
+        while (start.nextSibling && start.nextSibling !== end) start.nextSibling.remove();
+        for (const n of nodes) parent.insertBefore(n, end);
+      });
+      out.push(start, ...first, end);
+    } else out.push(child instanceof Node ? child : document.createTextNode(String(child)));
+    return out;
+  }
+  function append(parent, child) {
+    for (const n of nodesOf(child)) parent.appendChild(n);
+  }
+  function jsx(type, props) {
+    if (typeof type === "function") return type(props);
+    const el = DRAWN.has(type) ? document.createElementNS(SVG, type) : document.createElement(type);
+    for (const key in props) {
+      const value = props[key];
+      if (key === "children") continue;
+      if (key === "ref") value(el);
+      else if (key[0] === "o" && key[1] === "n" && typeof value === "function") el.addEventListener(key.slice(2).toLowerCase(), value);
+      else if (live(value)) bind(el, () => setAttribute(el, key, read(value)));
+      else setAttribute(el, key, value);
+    }
+    if (props.html === void 0) append(el, props.children);
+    return el;
+  }
+  var jsxs = jsx;
+  function Fragment({ children }) {
+    const fragment = document.createDocumentFragment();
+    append(fragment, children);
+    return fragment;
+  }
+  function raw(html) {
+    const t = document.createElement("template");
+    t.innerHTML = html;
+    return t.content;
+  }
+  function mount(host, node) {
+    host.replaceChildren(node);
+  }
+
+  // src/reader/lesson.tsx
+  var KEYWORD = 1;
+  var STRING = 2;
+  var COMMENT = 3;
+  var PREPROC = 5;
+  var CPP_FILE = /\.(cc|cpp|cxx|c|h|hh|hpp|inc)$/;
+  var teaches = (path) => CPP_FILE.test(path) || path.startsWith("third_party/libc++/");
+  function tokenAt(file, offset) {
+    const t = firstToken(file, offset) * 2, start = file.tokens[t];
+    if (t >= file.tokens.length || start > offset) return null;
+    const end = start + (file.tokens[t + 1] >>> 4);
+    return offset < end ? { start, end, cls: file.tokens[t + 1] & 15 } : null;
+  }
+  var taught = (key, col, len) => LESSONS[key] ? { lesson: LESSONS[key], col, len } : null;
+  function lambdaAt(s, i) {
+    const open2 = s.lastIndexOf("[", s[i] === "[" ? i : i - 1), close = s.indexOf("]", open2);
+    if (open2 < 0 || close < i) return null;
+    if (!/^[\s\w&=,*.]*$/.test(s.slice(open2 + 1, close))) return null;
+    if (/[\w)\]>]\s*$/.test(s.slice(0, open2))) return null;
+    if (!/^\s*(\(|\{|mutable\b|->|noexcept\b|constexpr\b)/.test(s.slice(close + 1))) return null;
+    return taught("lambda", open2, close - open2 + 1);
+  }
+  function lessonAt(file, line, s, i) {
+    if (!teaches(file.path) || i >= s.length) return null;
+    const base = lineStart(file, line), token = tokenAt(file, base + i);
+    if (token?.cls === STRING || token?.cls === COMMENT) return null;
+    if (token?.cls === PREPROC) {
+      const text = file.text.slice(token.start, token.end).replace(/\s+/g, "");
+      return taught(text, token.start - base, token.end - token.start);
+    }
+    if (isWord(s[i])) {
+      let a = i, b = i;
+      while (isWord(s[a - 1])) a--;
+      while (isWord(s[b])) b++;
+      const word = s.slice(a, b);
+      if (token?.cls === KEYWORD) {
+        if (word === "enum" && /^\s+(class|struct)\b/.test(s.slice(b))) return taught("enum class", a, b - a);
+        if ((word === "class" || word === "struct") && /\benum\s+$/.test(s.slice(0, a))) return taught("enum class", a, b - a);
+        return taught(word, a, b - a);
+      }
+      if ((word === "move" || word === "forward") && /(^|[^\w:])std::$/.test(s.slice(0, a))) return taught("std::" + word, a - 5, b - a + 5);
+      return null;
+    }
+    for (const op of ["::", "->", "&&"]) {
+      for (const at2 of [i, i - 1]) {
+        if (at2 >= 0 && s.startsWith(op, at2) && !(op === "&&" && (s[at2 - 1] === "&" || s[at2 + 2] === "&"))) return taught(op, at2, 2);
+      }
+    }
+    if (s[i] === "[" || s[i] === "]" || s[i] === "&" || s[i] === "=") return lambdaAt(s, i);
+    return null;
+  }
+  var LessonCard = ({ lesson: lesson2 }) => /* @__PURE__ */ jsxs("div", { class: "lesson", children: [
+    /* @__PURE__ */ jsxs("p", { class: "lesson-head", children: [
+      /* @__PURE__ */ jsx("span", { children: "C++" }),
+      /* @__PURE__ */ jsx("code", { children: lesson2.title })
+    ] }),
+    /* @__PURE__ */ jsx("p", { class: "lesson-text", children: lesson2.text }),
+    /* @__PURE__ */ jsx("p", { children: /* @__PURE__ */ jsx("a", { href: lesson2.ref, target: "_blank", rel: "noreferrer", children: "cppreference" }) })
+  ] });
+
   // src/data/stages.ts
   var STAGES = [
     ["Parsing", "Do texto à AST e aos escopos", ["src/parsing/scanner.h", "src/parsing/preparser.h", "src/parsing/parser-base.h", "src/parsing/parser.cc", "src/ast/ast.h", "src/ast/scopes.cc"]],
@@ -466,80 +909,6 @@
     const parts = path.split("/").filter(Boolean);
     return ["v8", ...parts.slice(0, -1)].map((p, i) => `<a href="/${i ? escapeHTML(parts.slice(0, i).join("/")) + "/" : ""}">${escapeHTML(p)}</a>`).join("<s>/</s>");
   };
-
-  // src/ui/jsx-runtime.ts
-  var SVG = "http://www.w3.org/2000/svg";
-  var DRAWN = /* @__PURE__ */ new Set(["svg", "path", "circle", "rect", "line", "polyline", "g"]);
-  var live = (fn) => fn instanceof Signal || typeof fn === "function";
-  var read = (v) => v instanceof Signal ? v.value : v();
-  function bind(node, fn) {
-    let seen = false;
-    effect((stop) => {
-      if (node.isConnected) seen = true;
-      else if (seen) return stop();
-      fn();
-    });
-  }
-  function setAttribute(el, key, value) {
-    if (key === "html") el.innerHTML = String(value ?? "");
-    else if (key === "hidden" && el instanceof HTMLElement) el.hidden = !!value;
-    else if (key.startsWith("aria-") && value !== null && value !== void 0) el.setAttribute(key, String(value));
-    else if (value === null || value === void 0 || value === false) el.removeAttribute(key);
-    else el.setAttribute(key, value === true ? "" : String(value));
-  }
-  function nodesOf(child, out = []) {
-    if (child === null || child === void 0 || child === false || child === true) return out;
-    if (Array.isArray(child)) for (const c of child) nodesOf(c, out);
-    else if (live(child)) {
-      const start = document.createComment(""), end = document.createComment("");
-      let first = [], initial = true;
-      bind(start, () => {
-        const nodes = nodesOf(read(child));
-        if (initial) {
-          initial = false;
-          first = nodes;
-          return;
-        }
-        const parent = end.parentNode;
-        if (!parent) return;
-        while (start.nextSibling && start.nextSibling !== end) start.nextSibling.remove();
-        for (const n of nodes) parent.insertBefore(n, end);
-      });
-      out.push(start, ...first, end);
-    } else out.push(child instanceof Node ? child : document.createTextNode(String(child)));
-    return out;
-  }
-  function append(parent, child) {
-    for (const n of nodesOf(child)) parent.appendChild(n);
-  }
-  function jsx(type, props) {
-    if (typeof type === "function") return type(props);
-    const el = DRAWN.has(type) ? document.createElementNS(SVG, type) : document.createElement(type);
-    for (const key in props) {
-      const value = props[key];
-      if (key === "children") continue;
-      if (key === "ref") value(el);
-      else if (key[0] === "o" && key[1] === "n" && typeof value === "function") el.addEventListener(key.slice(2).toLowerCase(), value);
-      else if (live(value)) bind(el, () => setAttribute(el, key, read(value)));
-      else setAttribute(el, key, value);
-    }
-    if (props.html === void 0) append(el, props.children);
-    return el;
-  }
-  var jsxs = jsx;
-  function Fragment({ children }) {
-    const fragment = document.createDocumentFragment();
-    append(fragment, children);
-    return fragment;
-  }
-  function raw(html) {
-    const t = document.createElement("template");
-    t.innerHTML = html;
-    return t.content;
-  }
-  function mount(host, node) {
-    host.replaceChildren(node);
-  }
 
   // src/ui/icons.tsx
   var ICONS = {
@@ -1989,7 +2358,7 @@
   async function follow(at2, from, apart) {
     let target;
     if (at2.include) {
-      const path = [at2.name, "include/" + at2.name, dirName(from) + at2.name, "src/" + at2.name].find((p) => repo.set.has(p));
+      const path = [at2.name, "include/" + at2.name, dirName(from) + at2.name, "src/" + at2.name, "third_party/libc++/src/include/" + at2.name].find((p) => repo.set.has(p));
       if (!path) return;
       target = urlOf(path);
     } else {
@@ -2037,7 +2406,7 @@
     });
   }
 
-  // src/reader/card.ts
+  // src/reader/card.tsx
   var hoverTimer = 0;
   var leaveTimer = 0;
   var hoverAt = "";
@@ -2060,7 +2429,7 @@
     code.classList.toggle("linking", !!next);
     repaintMarks();
   }
-  function hover(key, at2, from, rect) {
+  function hover(key, show2) {
     if (key === hoverAt) return clearTimeout(leaveTimer);
     if (!key) {
       if (hoverAt) {
@@ -2072,7 +2441,7 @@
     clearTimeout(hoverTimer);
     clearTimeout(leaveTimer);
     hoverAt = key;
-    if (at2 && from && rect) hoverTimer = window.setTimeout(() => showCard(at2, key, from, rect()), 260);
+    if (show2) hoverTimer = window.setTimeout(show2, 260);
   }
   var inExcerpt = (el) => {
     const token = closest(el instanceof Element ? el : null, "#page figure i:is(.t6, .t7, .t8, .t9)"), figure = token?.closest("figure"), pre = token?.closest("pre");
@@ -2092,11 +2461,31 @@
     const file = await load(d.path);
     if (hoverAt !== key) return;
     const others = defs.filter((x) => x !== d && (x.path !== from || x.line !== at2.line));
+    card.className = "";
     card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">${others.every((x) => x.exact) ? "Também chamado neste build:" : "Também pode ser"} ${others.map((x) => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split("::").pop() || baseName(x.path))}</a>`).join("")}</p>` : ""}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a><a href="${symbolURL(at2.name, { qual: at2.qual, path: from, line: at2.line })}">Ver usos</a></p>`;
+    placeCard(r);
+  }
+  function placeCard(r) {
     card.hidden = false;
     card.style.left = Math.max(12, Math.min(r.left - 16, innerWidth - card.offsetWidth - 12)) + "px";
     card.style.top = (r.bottom + 4 + card.offsetHeight < innerHeight ? r.bottom + 4 : Math.max(HEAD, r.top - card.offsetHeight - 4)) + "px";
   }
+  function showLesson(lesson2, key, r) {
+    if (hoverAt !== key) return;
+    card.className = "teaching";
+    card.replaceChildren(/* @__PURE__ */ jsx(LessonCard, { lesson: lesson2 }));
+    placeCard(r);
+  }
+  var columnRect = (line, col) => {
+    const r = code.getBoundingClientRect(), y = r.top + (line - 1) * LINE;
+    return { left: r.left + view.gutter + columns(lineText(reading(), line), col) * view.char - code.scrollLeft, top: y, bottom: y + LINE };
+  };
+  var lessonInExcerpt = (el) => {
+    const token = closest(el instanceof Element ? el : null, "#page figure i:is(.t1, .t5)"), path = token?.closest("figure")?.dataset.path;
+    if (!token || !path || !teaches(path)) return null;
+    const lesson2 = LESSONS[(token.textContent ?? "").replace(/\s+/g, "")];
+    return lesson2 ? { token, path, lesson: lesson2 } : null;
+  };
   function listenForCards() {
     card.addEventListener("pointerenter", () => clearTimeout(leaveTimer));
     card.addEventListener("pointerleave", leaveCard);
@@ -2104,11 +2493,17 @@
       if (view.selecting) return;
       const at2 = locate(e);
       setLink(at2);
-      const named = at2?.link && at2.name !== void 0 ? { ...at2, name: at2.name } : void 0;
-      hover(named ? `${named.line}:${named.col}` : "", named, view.file?.path, () => {
-        const r = code.getBoundingClientRect(), y = r.top + named.line * LINE - LINE;
-        return { left: r.left + view.gutter + columns(lineText(reading(), named.line), named.col ?? 0) * view.char - code.scrollLeft, top: y, bottom: y + LINE };
-      });
+      const p = pointAt(e), taught2 = p && lessonAt(p.file, p.line, p.s, p.i);
+      if (p && taught2) {
+        const key = `lesson:${p.line}:${taught2.col}`;
+        return hover(key, () => showLesson(taught2.lesson, key, columnRect(p.line, taught2.col)));
+      }
+      const named = at2?.link && at2.name !== void 0 ? { ...at2, name: at2.name } : void 0, from = view.file?.path;
+      if (named && from) {
+        const key = `${named.line}:${named.col}`;
+        return hover(key, () => showCard(named, key, from, columnRect(named.line, named.col ?? 0)));
+      }
+      hover("");
     }, { passive: true });
     code.addEventListener("pointerleave", () => {
       setLink(null);
@@ -2120,7 +2515,14 @@
     });
     $("page").addEventListener("pointerover", (e) => {
       const x = inExcerpt(e.target);
-      hover(x ? `${x.path}:${x.at.line}:${x.at.name}` : "", x?.at, x?.path, () => x.token.getBoundingClientRect());
+      if (x) {
+        const key2 = `${x.path}:${x.at.line}:${x.at.name}`;
+        return hover(key2, () => showCard(x.at, key2, x.path, x.token.getBoundingClientRect()));
+      }
+      const y = lessonInExcerpt(e.target);
+      if (!y) return hover("");
+      const key = `lesson:${y.path}:${y.token.textContent}:${y.token.getBoundingClientRect().top}`;
+      hover(key, () => showLesson(y.lesson, key, y.token.getBoundingClientRect()));
     });
   }
 
@@ -2428,6 +2830,13 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
     const x = col * view.char + view.gutter;
     if (x > code.scrollLeft + code.clientWidth - 40 || x < code.scrollLeft + view.gutter) code.scrollLeft = x < code.clientWidth - 40 ? 0 : x - code.clientWidth / 2;
     draw();
+  }
+  function pointAt(e) {
+    const { file } = view, r = code.getBoundingClientRect();
+    const x = e.clientX - r.left, line = Math.floor((e.clientY - r.top) / LINE) + 1;
+    if (!file || x < view.gutter || line < 1 || line > file.lines.length) return null;
+    const s = lineText(file, line);
+    return { file, line, s, i: charAtColumn(s, Math.floor((x + code.scrollLeft - view.gutter) / view.char)) };
   }
   function locate(e) {
     const { file } = view, r = code.getBoundingClientRect();

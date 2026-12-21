@@ -1,4 +1,4 @@
-import { listenForCards } from './card.ts';
+import { listenForCards } from './card.tsx';
 import { listenToCode } from './code.ts';
 import { listenToFind } from './find.ts';
 import { listenForLinks } from './follow.ts';
