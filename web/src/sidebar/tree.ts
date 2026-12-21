@@ -131,7 +131,7 @@ export function markTiers(name: string) {
   if (name === asking) return;
   asking = name;
   clearTimeout(tierTimer);
-  tierTimer = setTimeout(async () => {
+  tierTimer = window.setTimeout(async () => {
     const steps = !name ? [] : trails.get(name) || await getJSON<Symbol>('symbol', { name }).then(s => s.trail?.steps || []).catch((): Step[] => []);
     if (name) trails.set(name, steps);
     if (asking !== name) return;

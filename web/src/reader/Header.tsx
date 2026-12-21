@@ -39,7 +39,7 @@ export async function copyPlace() {
   await navigator.clipboard.writeText(reading().path + rangeText(view.range, ':', '-'));
   copied.value = true;
   clearTimeout(copiedTimer);
-  copiedTimer = setTimeout(() => { copied.value = false; }, 1400);
+  copiedTimer = window.setTimeout(() => { copied.value = false; }, 1400);
 }
 
 export function markPlace() {

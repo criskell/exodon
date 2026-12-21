@@ -124,7 +124,7 @@ export function listenToNavigation() {
   history.scrollRestoration = 'manual';
   addEventListener('scroll', () => {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(remember, 200);
+    saveTimer = window.setTimeout(remember, 200);
     hideCard();
     followOutline();
     drawProgress();

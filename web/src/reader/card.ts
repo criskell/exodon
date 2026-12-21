@@ -20,7 +20,7 @@ export function hideCard() {
 export function leaveCard() {
   clearTimeout(hoverTimer);
   clearTimeout(leaveTimer);
-  leaveTimer = setTimeout(hideCard, 160);
+  leaveTimer = window.setTimeout(hideCard, 160);
 }
 export function setLink(at: Spot | null) {
   const next = (at?.link || at?.include) && at.name !== undefined ? { ...at, name: at.name } : null;
@@ -38,7 +38,7 @@ export function hover(key: string, at?: Named, from?: string, rect?: () => Rect)
   clearTimeout(hoverTimer);
   clearTimeout(leaveTimer);
   hoverAt = key;
-  if (at && from && rect) hoverTimer = setTimeout(() => showCard(at, key, from, rect()), 260);
+  if (at && from && rect) hoverTimer = window.setTimeout(() => showCard(at, key, from, rect()), 260);
 }
 
 export const inExcerpt = (el: EventTarget | null) => {

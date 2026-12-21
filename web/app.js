@@ -1404,7 +1404,7 @@
     if (name === asking) return;
     asking = name;
     clearTimeout(tierTimer);
-    tierTimer = setTimeout(async () => {
+    tierTimer = window.setTimeout(async () => {
       const steps = !name ? [] : trails.get(name) || await getJSON("symbol", { name }).then((s) => s.trail?.steps || []).catch(() => []);
       if (name) trails.set(name, steps);
       if (asking !== name) return;
@@ -1965,7 +1965,7 @@
     history.scrollRestoration = "manual";
     addEventListener("scroll", () => {
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(remember, 200);
+      saveTimer = window.setTimeout(remember, 200);
       hideCard();
       followOutline();
       drawProgress();
@@ -2051,7 +2051,7 @@
   function leaveCard() {
     clearTimeout(hoverTimer);
     clearTimeout(leaveTimer);
-    leaveTimer = setTimeout(hideCard, 160);
+    leaveTimer = window.setTimeout(hideCard, 160);
   }
   function setLink(at2) {
     const next = (at2?.link || at2?.include) && at2.name !== void 0 ? { ...at2, name: at2.name } : null;
@@ -2072,7 +2072,7 @@
     clearTimeout(hoverTimer);
     clearTimeout(leaveTimer);
     hoverAt = key;
-    if (at2 && from && rect) hoverTimer = setTimeout(() => showCard(at2, key, from, rect()), 260);
+    if (at2 && from && rect) hoverTimer = window.setTimeout(() => showCard(at2, key, from, rect()), 260);
   }
   var inExcerpt = (el) => {
     const token = closest(el instanceof Element ? el : null, "#page figure i:is(.t6, .t7, .t8, .t9)"), figure = token?.closest("figure"), pre = token?.closest("pre");
@@ -2165,7 +2165,7 @@
     await navigator.clipboard.writeText(reading().path + rangeText(view.range, ":", "-"));
     copied.value = true;
     clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => {
+    copiedTimer = window.setTimeout(() => {
       copied.value = false;
     }, 1400);
   }
