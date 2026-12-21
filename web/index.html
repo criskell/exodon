@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>exodon</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M2 3h6l4 11 4-11h6l-8 18h-4z' fill='%23888'/></svg>">
+<link rel="preload" href="/_/mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/_/sans.woff2" as="font" type="font/woff2" crossorigin>
+<script>
+document.documentElement.dataset.theme = localStorage.look || 'dark';
+document.documentElement.classList.toggle('side', innerWidth > 900 && localStorage.side !== '0');
+window.early = (() => {
+  const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/)?(blob\/[^/]+\/)?/, '');
+  return path && !/^(search|bytecodes|symbol\/.*|.*\/)$/.test(path) ? { path, response: fetch('/api/file?path=' + encodeURIComponent(path)) } : null;
+})();
+</script>
+<style>/*style*/</style>
+</head>
+<body>
+<nav id="side" aria-label="Navegação">
+  <div id="brand">
+  <a id="home" href="/"><svg viewBox="0 0 16 16"><path d="M0 1h4v5H0zM12 1h4v5h-4zM2 6h4v4H2zM10 6h4v4h-4z"/><path class="tip" d="M5 10h6v5H5z"/></svg><span>exodon</span></a>
+  <form id="top" role="search">
+    <input id="q" placeholder="Buscar" aria-label="Buscar arquivo, símbolo ou texto" autocomplete="off" spellcheck="false">
+    <kbd>/</kbd>
+  </form>
+  </div>
+  <div id="tree" aria-label="Arquivos do V8"></div>
+  <p id="tracked" hidden></p>
+</nav>
+<div id="shade"></div>
+<div id="main">
+  <header>
+    <button id="toggle" aria-label="Mostrar ou esconder a barra lateral" title="Barra lateral (Ctrl B)"><svg viewBox="0 0 16 16"><path d="M1.75 2.5h12.5v11H1.75zM6 2.5v11"/></svg></button>
+    <nav id="crumbs" aria-label="Caminho"></nav>
+    <div id="variants"></div>
+    <i id="read"></i>
+  </header>
+  <main id="page" hidden></main>
+  <main id="file" hidden>
+    <div id="column">
+      <div id="pin"><div id="sticky" hidden></div></div>
+      <div id="code" tabindex="0"><div id="canvas"></div></div>
+    </div>
+    <aside aria-label="Neste arquivo">
+      <input id="outline-filter" placeholder="Filtrar neste arquivo" aria-label="Filtrar as funções deste arquivo" autocomplete="off" spellcheck="false">
+      <div id="outline"></div>
+    </aside>
+  </main>
+</div>
+<form id="find" hidden>
+  <input id="find-input" placeholder="Buscar neste arquivo" aria-label="Buscar neste arquivo" autocomplete="off" spellcheck="false">
+  <span id="find-count"></span>
+  <button type="button" id="find-prev">Anterior</button>
+  <button>Próxima</button>
+  <button type="button" id="find-close">Fechar</button>
+</form>
+<div id="card" hidden></div>
+<footer id="bar">
+  <span><kbd>/</kbd>busca</span><span id="swap" hidden><kbd>o</kbd>.h .cc</span><span><kbd>ctrl b</kbd>barra lateral</span>
+  <a id="all-bytecodes" href="/bytecodes">bytecodes</a>
+  <output id="percent"></output>
+  <span id="head"></span>
+  <button id="theme"><svg viewBox="0 0 16 16"><path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12z"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg></button>
+</footer>
+<script>/*script*/</script>
+</body>
+</html>

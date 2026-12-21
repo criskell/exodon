@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { openReader } from './support/reader.js';
+
+const VISIT_LINE = 6509;
+const VISIT_URL = `/src/maglev/maglev-graph-builder.cc#L${VISIT_LINE}`;
+const SPARKPLUG_URL = '/src/baseline/baseline-compiler.cc#L1453';
+
+test('clicking a definition opens its page, and back restores the line', async t => {
+  const reader = await openReader(t, VISIT_URL);
+  const { page } = reader;
+
+  await reader.clickWord(VISIT_LINE, 'VisitGetNamedProperty');
+  await reader.waitForPath('/symbol/');
+  await page.waitForSelector('#page figure');
+  assert.equal(await page.textContent('#page h1'), 'VisitGetNamedProperty');
+  assert.equal(await page.locator('#page figure').count(), 6);
+
+  await page.click('figure:has(figcaption b:text-is("Sparkplug")) a.source');
+  await reader.waitForFile('src/baseline/baseline-compiler.cc');
+  assert.equal(await reader.location(), SPARKPLUG_URL);
+
+  await page.goBack();
+  await page.goBack();
+  await reader.waitForFile('src/maglev/maglev-graph-builder.cc');
+  assert.equal(await reader.location(), VISIT_URL);
+  assert.ok(await page.evaluate(line => scrollY > (line - 100) * LINE, VISIT_LINE));
+});
+
+test('hovering a name shows a card that stays while the pointer is on it', async t => {
+  const reader = await openReader(t, '/src/builtins/array-at.tq');
+  const { page } = reader;
+  const { x, y } = await reader.positionOf(await reader.lineOf('ToObject_Inline'), 'ToObject_Inline');
+
+  await page.mouse.move(x, y);
+  await page.waitForSelector('#card:not([hidden])');
+  assert.match(await page.textContent('#card'), /ToObject_Inline/);
+
+  const card = await page.locator('#card').boundingBox();
+  await page.mouse.move(x, card.y + 20, { steps: 4 });
+  await page.waitForTimeout(300);
+  assert.ok(await page.isVisible('#card'));
+
+  await page.mouse.move(1400, 850);
+  await page.waitForSelector('#card', { state: 'hidden' });
+});
+
+test('clicking a use opens the definition and marks the name', async t => {
+  const reader = await openReader(t, '/src/builtins/array-at.tq');
+  await reader.clickWord(await reader.lineOf('ToObject_Inline'), 'ToObject_Inline');
+  await reader.waitForFile('src/codegen/code-stub-assembler.cc');
+  await reader.page.waitForSelector('.body u:not(.line)');
+});
+
+test('clicking an include opens the header', async t => {
+  const reader = await openReader(t, '/src/maglev/maglev-ir.cc');
+  await reader.clickWord(await reader.lineOf('#include "src/maglev/maglev-ir.h"'), 'src/maglev');
+  await reader.waitForFile('src/maglev/maglev-ir.h');
+});
+
+test('companion files are listed and O cycles through them', async t => {
+  const reader = await openReader(t, '/src/maglev/maglev-ir.h');
+  const { page } = reader;
+  assert.deepEqual(await page.locator('#variants .seg > *').allTextContents(), ['.h', '-inl.h', '.cc']);
+  await page.keyboard.press('o');
+  await reader.waitForFile('src/maglev/maglev-ir-inl.h');
+});
+
+test('architecture variants are listed', async t => {
+  const { page } = await openReader(t, '/src/compiler/backend/x64/code-generator-x64.cc');
+  assert.ok(await page.locator('#arch option').count() >= 8);
+});
+
+test('GitHub paths open the same file', async t => {
+  const reader = await openReader(t, '/v8/v8/blob/main/src/objects/map.cc');
+  assert.equal(await reader.location(), '/src/objects/map.cc');
+});

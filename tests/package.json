@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "perf": "node performance.js"
+  },
+  "dependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

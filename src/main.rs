@@ -1,0 +1,258 @@
+mod index;
+mod lexer;
+mod search;
+mod v8;
+
+use arc_swap::ArcSwap;
+use axum::extract::{Query, State};
+use axum::http::{StatusCode, Uri, header};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::get;
+use axum::serve::ListenerExt;
+use axum::{Json, Router};
+use index::{Index, Sym};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+type App = Arc<ArcSwap<Index>>;
+
+static PAGE: LazyLock<String> = LazyLock::new(|| {
+    assemble([
+        include_str!("../web/index.html").into(),
+        include_str!("../web/style.css").into(),
+        include_str!("../web/lib.js").into(),
+        include_str!("../web/code.js").into(),
+        include_str!("../web/app.js").into(),
+    ])
+});
+
+fn assemble([html, css, lib, code, app]: [String; 5]) -> String {
+    html.replace("/*style*/", &css).replace("/*script*/", &(lib + &code + &app))
+}
+
+async fn page() -> Html<String> {
+    Html(match std::env::var("EXODON_WEB") {
+        Ok(dir) => assemble(["index.html", "style.css", "lib.js", "code.js", "app.js"].map(|f| std::fs::read_to_string(Path::new(&dir).join(f)).unwrap_or_default())),
+        Err(_) => PAGE.clone(),
+    })
+}
+
+#[derive(Serialize)]
+struct SymOut<'a> {
+    name: &'a str,
+    kind: &'a str,
+    scope: &'a str,
+    sig: &'a str,
+    path: &'a str,
+    line: u32,
+    end: u32,
+    decl: bool,
+    arch: &'a str,
+}
+
+fn sym_out<'a>(ix: &'a Index, s: &'a Sym) -> SymOut<'a> {
+    let f = &ix.files[s.file as usize];
+    SymOut { name: &s.name, kind: s.kind, scope: &s.scope, sig: &s.sig, path: &f.path, line: s.line, end: s.end, decl: s.decl, arch: f.arch }
+}
+
+async fn boot(State(app): State<App>) -> Response {
+    let ix = app.load();
+    let files: Vec<&str> = ix.files.iter().map(|f| f.path.as_str()).collect();
+    Json(serde_json::json!({ "head": ix.head, "files": files, "bytecodes": v8::bytecodes(&ix) })).into_response()
+}
+
+async fn head(State(app): State<App>) -> String {
+    app.load().head.clone()
+}
+
+#[derive(Deserialize)]
+struct FileQuery {
+    path: String,
+}
+
+async fn file(State(app): State<App>, Query(q): Query<FileQuery>) -> Response {
+    let ix = app.load();
+    match ix.by_path.get(&q.path) {
+        Some(&i) => ([(header::CONTENT_TYPE, "application/octet-stream")], file_payload(&ix, i)).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+fn file_payload(ix: &Index, i: u32) -> Vec<u8> {
+    let f = &ix.files[i as usize];
+    let raw = ix.src(f);
+    let text = String::from_utf8_lossy(raw);
+    let src = text.as_bytes();
+    let outline: Vec<_> = ix
+        .file_syms(i)
+        .iter()
+        .filter(|s| !matches!(s.kind, "member" | "enumerator" | "variable" | "torque const" | "bytecode"))
+        .map(|s| (&s.name, s.kind, &s.scope, s.line, s.end, s.decl as u8))
+        .collect();
+    let mut meta = serde_json::to_vec(&serde_json::json!({
+        "outline": outline,
+        "companions": v8::companions(ix, &f.path),
+        "arches": v8::arch_siblings(ix, f),
+        "arch": f.arch,
+        "layer": f.layer,
+    }))
+    .unwrap();
+    meta.resize(meta.len().next_multiple_of(4), b' ');
+
+    let mut tokens: Vec<u8> = Vec::with_capacity(src.len());
+    let ascii = src.is_ascii();
+    let (mut byte, mut unit) = (0, 0);
+    let mut to_unit = |b: usize| {
+        if ascii {
+            return b as u32;
+        }
+        unit += text[byte..b].encode_utf16().count() as u32;
+        byte = b;
+        unit
+    };
+    let mut count = 0u32;
+    lexer::lex(src, f.lang, |a, b, class| {
+        let class = if class == lexer::IDENT { classify(ix, src, a, b) } else { class };
+        if class != lexer::IDENT {
+            let (a, b) = (to_unit(a), to_unit(b));
+            tokens.extend_from_slice(&a.to_le_bytes());
+            tokens.extend_from_slice(&((b - a) << 4 | class).to_le_bytes());
+            count += 1;
+        }
+    });
+    let mut out = Vec::with_capacity(8 + meta.len() + tokens.len() + src.len());
+    out.extend_from_slice(&(meta.len() as u32).to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&meta);
+    out.extend_from_slice(&tokens);
+    out.extend_from_slice(src);
+    out
+}
+
+fn classify(ix: &Index, src: &[u8], a: usize, b: usize) -> u32 {
+    let word = &src[a..b];
+    if index::is_macro_name(word) {
+        return lexer::MACRO;
+    }
+    if word.len() > 1 && word[0] == b'k' && word[1].is_ascii_uppercase() {
+        return lexer::CONST;
+    }
+    if src.get(b) == Some(&b'(') {
+        return lexer::FUNC;
+    }
+    let looks_like_type = word[0].is_ascii_uppercase() || word.ends_with(b"_t");
+    match std::str::from_utf8(word) {
+        Ok(w) if looks_like_type && ix.types.contains(w) => lexer::TYPE,
+        _ if is_template_call(&src[b..]) => lexer::FUNC,
+        _ => lexer::IDENT,
+    }
+}
+
+fn is_template_call(rest: &[u8]) -> bool {
+    if rest.first() != Some(&b'<') {
+        return false;
+    }
+    let mut depth = 0;
+    for (i, c) in rest.iter().take(120).enumerate() {
+        match c {
+            b'<' => depth += 1,
+            b'>' if depth == 1 => return rest.get(i + 1) == Some(&b'('),
+            b'>' => depth -= 1,
+            b';' | b'{' | b'}' | b'\n' | b'&' | b'|' => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+async fn symbol(State(app): State<App>, Query(w): Query<search::Where>) -> Response {
+    let ix = app.load();
+    let defs: Vec<_> = search::rank(&ix, &w).into_iter().take(200).map(|s| sym_out(&ix, s)).collect();
+    Json(serde_json::json!({
+        "name": w.name,
+        "defs": defs,
+        "trail": v8::trail(&ix, &w.name),
+        "refs": search::references(&ix, &w.name),
+    }))
+    .into_response()
+}
+
+async fn def(State(app): State<App>, Query(w): Query<search::Where>) -> Response {
+    let ix = app.load();
+    let defs: Vec<_> = search::rank(&ix, &w).into_iter().take(2).map(|s| sym_out(&ix, s)).collect();
+    Json(defs).into_response()
+}
+
+async fn symbols(State(app): State<App>, Query(q): Query<search::Query>) -> Response {
+    let ix = app.load();
+    Json(search::symbols(&ix, &q.q, 40).into_iter().map(|s| sym_out(&ix, s)).collect::<Vec<_>>()).into_response()
+}
+
+async fn text_search(State(app): State<App>, Query(q): Query<search::Query>) -> Response {
+    tokio::task::spawn_blocking(move || match search::text(&app.load(), &q) {
+        Ok(hits) => Json(hits).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
+    })
+    .await
+    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn asset(uri: Uri) -> Response {
+    let (kind, data): (&str, &'static [u8]) = match uri.path() {
+        "/_/mono.woff2" => ("font/woff2", include_bytes!("../web/fonts/GeistMono-Variable.woff2")),
+        "/_/sans.woff2" => ("font/woff2", include_bytes!("../web/fonts/Geist-Variable.woff2")),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "public, max-age=604800")], data).into_response()
+}
+
+async fn follow_head(app: App, repo: PathBuf) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let (app, repo) = (app.clone(), repo.clone());
+        let _ = tokio::task::spawn_blocking(move || {
+            if index::head_of(&repo).is_ok_and(|h| h != app.load().head) {
+                match Index::build(&repo) {
+                    Ok(ix) => app.store(Arc::new(ix)),
+                    Err(e) => eprintln!("não consegui reindexar: {e}"),
+                }
+            }
+        })
+        .await;
+    }
+}
+
+fn fail(msg: impl std::fmt::Display) -> ! {
+    eprintln!("exodon: {msg}");
+    std::process::exit(1)
+}
+
+#[tokio::main]
+async fn main() {
+    let mut args = std::env::args().skip(1);
+    let Some(repo) = args.next() else { fail("uso: exodon <clone do v8> [porta]") };
+    let port: u16 = args.next().map_or(Ok(4700), |p| p.parse()).unwrap_or_else(|_| fail("porta inválida"));
+    let repo = Path::new(&repo).canonicalize().unwrap_or_else(|e| fail(format!("{repo}: {e}")));
+    let app: App = Arc::new(ArcSwap::from_pointee(Index::build(&repo).unwrap_or_else(|e| fail(e))));
+    tokio::spawn(follow_head(app.clone(), repo));
+
+    let router = Router::new()
+        .route("/api/boot", get(boot))
+        .route("/api/head", get(head))
+        .route("/api/file", get(file))
+        .route("/api/symbol", get(symbol))
+        .route("/api/def", get(def))
+        .route("/api/symbols", get(symbols))
+        .route("/api/search", get(text_search))
+        .route("/_/{asset}", get(asset))
+        .fallback(page)
+        .with_state(app);
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap_or_else(|e| fail(format!("porta {port}: {e}")));
+    eprintln!("http://localhost:{port}");
+    let listener = listener.tap_io(|s| {
+        let _ = s.set_nodelay(true);
+    });
+    axum::serve(listener, router).await.unwrap_or_else(|e| fail(e));
+}

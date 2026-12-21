@@ -1,0 +1,393 @@
+use crate::lexer::{self, Lang, lang_of, lex};
+use crate::v8;
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::fs;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::Instant;
+
+pub type Res<T> = Result<T, String>;
+
+pub struct File {
+    pub path: String,
+    pub start: u32,
+    pub len: u32,
+    pub lines: Box<[u32]>,
+    pub lang: Lang,
+    pub indexed: bool,
+    pub arch: &'static str,
+    pub test: bool,
+    pub layer: String,
+}
+
+impl File {
+    pub fn line_at(&self, off: usize) -> u32 {
+        self.lines.partition_point(|&l| l as usize <= off) as u32
+    }
+
+    pub fn rank(&self) -> u8 {
+        match () {
+            _ if self.test => 2,
+            _ if self.foreign() => 1,
+            _ => 0,
+        }
+    }
+
+    pub fn foreign(&self) -> bool {
+        !self.arch.is_empty() && self.arch != v8::MAIN_ARCH
+    }
+}
+
+#[derive(Default)]
+pub struct Sym {
+    pub name: Box<str>,
+    pub kind: &'static str,
+    pub scope: Box<str>,
+    pub sig: Box<str>,
+    pub file: u32,
+    pub line: u32,
+    pub end: u32,
+    pub decl: bool,
+}
+
+impl Sym {
+    pub fn is_type(&self) -> bool {
+        matches!(
+            self.kind,
+            "class" | "struct" | "union" | "enum" | "typedef" | "torque class" | "torque shape" | "torque struct" | "torque type" | "torque enum"
+        )
+    }
+}
+
+pub struct Index {
+    pub head: String,
+    blob: Vec<u8>,
+    pub files: Vec<File>,
+    pub by_path: FxHashMap<String, u32>,
+    pub syms: Vec<Sym>,
+    pub defs: FxHashMap<Box<str>, Vec<u32>>,
+    pub types: FxHashSet<Box<str>>,
+    in_file: Vec<(u32, u32)>,
+    pub sym_names: Vec<Box<str>>,
+    pub sym_lower: Vec<Box<str>>,
+    names: Vec<(u32, u32)>,
+    post_off: Vec<u32>,
+    posts: Vec<u32>,
+}
+
+const MAX_FILE: u64 = 4 << 20;
+
+pub fn git(repo: &Path, args: &[&str]) -> Res<Vec<u8>> {
+    let out = Command::new("git").arg("-C").arg(repo).args(args).output().map_err(|e| format!("git: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(out.stdout)
+}
+
+pub fn head_of(repo: &Path) -> Res<String> {
+    Ok(String::from_utf8_lossy(&git(repo, &["rev-parse", "HEAD"])?).trim().to_string())
+}
+
+impl Index {
+    pub fn build(repo: &Path) -> Res<Index> {
+        let t = Instant::now();
+        let head = head_of(repo)?;
+        let (blob, files) = load(repo)?;
+        let mut ix = Index {
+            head,
+            blob,
+            by_path: files.iter().enumerate().map(|(i, f)| (f.path.clone(), i as u32)).collect(),
+            files,
+            syms: vec![],
+            defs: FxHashMap::default(),
+            types: FxHashSet::default(),
+            in_file: vec![],
+            sym_names: vec![],
+            sym_lower: vec![],
+            names: vec![],
+            post_off: vec![],
+            posts: vec![],
+        };
+        let ((names, post_off, posts), syms) = rayon::join(|| ix.postings(), || ix.symbols(repo));
+        (ix.names, ix.post_off, ix.posts) = (names, post_off, posts);
+        ix.set_symbols(syms?);
+        eprintln!(
+            "{} arquivos, {} símbolos, {} referências em {:?}",
+            ix.files.len(),
+            ix.syms.len(),
+            ix.posts.len(),
+            t.elapsed()
+        );
+        Ok(ix)
+    }
+
+    pub fn src(&self, f: &File) -> &[u8] {
+        &self.blob[f.start as usize..(f.start + f.len) as usize]
+    }
+
+    pub fn line<'a>(&'a self, f: &File, n: u32) -> &'a [u8] {
+        let src = self.src(f);
+        let a = f.lines[n as usize - 1] as usize;
+        &src[a..lexer::line_end(src, a)]
+    }
+
+    pub fn path(&self, s: &Sym) -> &str {
+        &self.files[s.file as usize].path
+    }
+
+    pub fn file_syms(&self, file: u32) -> &[Sym] {
+        let (a, b) = self.in_file[file as usize];
+        &self.syms[a as usize..b as usize]
+    }
+
+    pub fn defs_of<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a Sym> + use<'a> {
+        self.defs.get(name).into_iter().flatten().map(|&i| &self.syms[i as usize])
+    }
+
+    pub fn refs(&self, name: &str) -> &[u32] {
+        let text = |&(a, n): &(u32, u32)| &self.blob[a as usize..(a + n) as usize];
+        match self.names.binary_search_by(|p| text(p).cmp(name.as_bytes())) {
+            Ok(i) => &self.posts[self.post_off[i] as usize..self.post_off[i + 1] as usize],
+            Err(_) => &[],
+        }
+    }
+
+    pub fn locate(&self, pos: u32) -> (usize, usize) {
+        let i = self.files.partition_point(|f| f.start <= pos) - 1;
+        (i, (pos - self.files[i].start) as usize)
+    }
+
+    pub fn first_ref(&self, name: &str, prefix: &str) -> Option<(&str, u32)> {
+        self.refs(name).iter().find_map(|&p| {
+            let (i, off) = self.locate(p);
+            let f = &self.files[i];
+            f.path.starts_with(prefix).then(|| (f.path.as_str(), f.line_at(off)))
+        })
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn postings(&self) -> (Vec<(u32, u32)>, Vec<u32>, Vec<u32>) {
+        struct Part<'a> {
+            names: Vec<&'a [u8]>,
+            occs: Vec<(u32, u32)>,
+        }
+        let code: Vec<&File> = self.files.iter().filter(|f| f.indexed && matches!(f.lang, Lang::Cpp | Lang::Torque)).collect();
+        let parts: Vec<Part> = code
+            .par_chunks(code.len() / (rayon::current_num_threads() * 4) + 1)
+            .map(|chunk| {
+                let mut ids: FxHashMap<&[u8], u32> = FxHashMap::default();
+                let mut part = Part { names: vec![], occs: vec![] };
+                for f in chunk {
+                    let src = self.src(f);
+                    lex(src, f.lang, |a, b, class| {
+                        if class == lexer::IDENT {
+                            let id = *ids.entry(&src[a..b]).or_insert_with(|| {
+                                part.names.push(&src[a..b]);
+                                part.names.len() as u32 - 1
+                            });
+                            part.occs.push((id, f.start + a as u32));
+                        }
+                    });
+                }
+                part
+            })
+            .collect();
+        let mut names: Vec<&[u8]> = parts.iter().flat_map(|p| p.names.iter().copied()).collect();
+        names.par_sort_unstable();
+        names.dedup();
+        let maps: Vec<Vec<u32>> =
+            parts.par_iter().map(|p| p.names.iter().map(|n| names.binary_search(n).unwrap() as u32).collect()).collect();
+        let mut off = vec![0u32; names.len() + 1];
+        for (p, map) in parts.iter().zip(&maps) {
+            for &(id, _) in &p.occs {
+                off[map[id as usize] as usize + 1] += 1;
+            }
+        }
+        for i in 1..off.len() {
+            off[i] += off[i - 1];
+        }
+        let mut posts = vec![0u32; off[names.len()] as usize];
+        let mut next = off.clone();
+        for (p, map) in parts.iter().zip(&maps) {
+            for &(id, pos) in &p.occs {
+                let slot = &mut next[map[id as usize] as usize];
+                posts[*slot as usize] = pos;
+                *slot += 1;
+            }
+        }
+        let base = self.blob.as_ptr() as usize;
+        let spans = names.iter().map(|n| ((n.as_ptr() as usize - base) as u32, n.len() as u32)).collect();
+        (spans, off, posts)
+    }
+
+    fn symbols(&self, repo: &Path) -> Res<Vec<Sym>> {
+        let mut cpp: Vec<&File> = self.files.iter().filter(|f| f.indexed && f.lang == Lang::Cpp).collect();
+        cpp.sort_by_key(|f| std::cmp::Reverse(f.len));
+        let batches = rayon::current_num_threads() * 4;
+        let (tags, special) = rayon::join(
+            || {
+                (0..batches)
+                    .into_par_iter()
+                    .map(|b| self.ctags(repo, cpp.iter().skip(b).step_by(batches).map(|f| f.path.as_str())))
+                    .collect::<Res<Vec<_>>>()
+            },
+            || {
+                self.files
+                    .par_iter()
+                    .enumerate()
+                    .filter(|(_, f)| f.indexed)
+                    .flat_map_iter(|(i, f)| {
+                        v8::symbols(f, self.src(f)).into_iter().map(move |mut s| {
+                            s.file = i as u32;
+                            s.end = s.end.max(s.line);
+                            s
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            },
+        );
+        let mut syms: Vec<Sym> = tags?.into_iter().flatten().chain(special).collect();
+        syms.par_sort_by_key(|s| (s.file, s.line, u32::MAX - s.end));
+        Ok(syms)
+    }
+
+    fn set_symbols(&mut self, syms: Vec<Sym>) {
+        self.in_file = vec![(0, 0); self.files.len()];
+        for (i, s) in syms.iter().enumerate() {
+            self.defs.entry(s.name.clone()).or_default().push(i as u32);
+            if s.is_type() && !self.types.contains(&s.name) {
+                self.types.insert(s.name.clone());
+            }
+            let r = &mut self.in_file[s.file as usize];
+            if r.1 == 0 {
+                r.0 = i as u32;
+            }
+            r.1 = i as u32 + 1;
+        }
+        self.sym_names = self.defs.keys().cloned().collect();
+        self.sym_names.par_sort_unstable_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+        self.sym_lower = self.sym_names.iter().map(|s| s.to_ascii_lowercase().into()).collect();
+        self.syms = syms;
+    }
+
+    fn ctags<'a>(&self, repo: &Path, paths: impl Iterator<Item = &'a str>) -> Res<Vec<Sym>> {
+        let list = paths.fold(String::new(), |s, p| s + p + "\n");
+        if list.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut child = Command::new("ctags")
+            .args(["--options=NONE", "--language-force=C++", "--kinds-C++=+p", "--fields=+neS", "--sort=no"])
+            .args(["-I", v8::CTAGS_IGNORE, "-x", "--_xformat=%N\t%K\t%n\t%{end}\t%s\t%{signature}\t%F", "-L", "-"])
+            .current_dir(repo)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("não consegui rodar o ctags (instale o Universal Ctags): {e}"))?;
+        let mut stdin = child.stdin.take().unwrap();
+        let writer = std::thread::spawn(move || stdin.write_all(list.as_bytes()));
+        let out = child.wait_with_output().map_err(|e| format!("ctags: {e}"))?;
+        let _ = writer.join();
+        if !out.status.success() {
+            return Err("o ctags falhou; é preciso o Universal Ctags".into());
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        Ok(text.lines().filter_map(|l| self.parse_tag(l)).collect())
+    }
+
+    fn parse_tag(&self, line: &str) -> Option<Sym> {
+        let mut p = line.split('\t');
+        let (name, kind, ln, end, scope, sig) = (p.next()?, p.next()?, p.next()?, p.next()?, p.next()?, p.next()?);
+        let file = *self.by_path.get(p.next_back()?)?;
+        let (kind, callable) = match kind {
+            "function" | "prototype" => ("function", true),
+            "class" => ("class", false),
+            "struct" => ("struct", false),
+            "union" => ("union", false),
+            "enum" => ("enum", false),
+            "enumerator" => ("enumerator", false),
+            "typedef" => ("typedef", false),
+            "member" => ("member", false),
+            "variable" => ("variable", false),
+            "macro" => ("macro", false),
+            "namespace" => ("namespace", false),
+            _ => return None,
+        };
+        if name.starts_with("__anon") || callable && is_macro_name(name.as_bytes()) {
+            return None;
+        }
+        let ln = ln.parse().ok()?;
+        Some(Sym {
+            name: name.into(),
+            kind,
+            scope: if scope == "-" { "".into() } else { scope.into() },
+            sig: if callable { sig.into() } else { "".into() },
+            file,
+            line: ln,
+            end: end.parse().unwrap_or(ln).max(ln),
+            decl: line.contains("\tprototype\t"),
+        })
+    }
+}
+
+fn load(repo: &Path) -> Res<(Vec<u8>, Vec<File>)> {
+    let out = git(repo, &["ls-files", "-z"])?;
+    let list = String::from_utf8_lossy(&out);
+    let mut paths: Vec<(&str, usize)> = list
+        .par_split('\0')
+        .filter(|p| !p.is_empty())
+        .filter_map(|p| {
+            let m = fs::symlink_metadata(repo.join(p)).ok()?;
+            (m.is_file() && m.len() <= MAX_FILE).then_some((p, m.len() as usize))
+        })
+        .collect();
+    paths.par_sort_unstable();
+    paths.dedup();
+    let total: usize = paths.iter().map(|p| p.1).sum();
+    if total > u32::MAX as usize {
+        return Err("o repositório passa de 4 GB de código".into());
+    }
+    let mut blob = vec![0u8; total];
+    let mut slots = Vec::with_capacity(paths.len());
+    let (mut rest, mut start) = (&mut blob[..], 0u32);
+    for (p, len) in paths {
+        let (slot, tail) = rest.split_at_mut(len);
+        slots.push((p, start, slot));
+        start += len as u32;
+        rest = tail;
+    }
+    let files = slots
+        .into_par_iter()
+        .filter_map(|(p, start, slot)| {
+            fs::File::open(repo.join(p)).ok()?.read_exact(slot).ok()?;
+            if slot.is_empty() || slot[..slot.len().min(8000)].contains(&0) {
+                return None;
+            }
+            let end = slot.len() - 1;
+            let lines = std::iter::once(0).chain(memchr::memchr_iter(b'\n', &slot[..end]).map(|i| i as u32 + 1)).collect();
+            Some(File {
+                path: p.to_string(),
+                start,
+                len: slot.len() as u32,
+                lines,
+                lang: lang_of(p),
+                indexed: v8::is_indexed(p),
+                arch: v8::arch_of(p),
+                test: v8::is_test(p),
+                layer: v8::layer_of(p),
+            })
+        })
+        .collect();
+    Ok((blob, files))
+}
+
+pub fn is_macro_name(s: &[u8]) -> bool {
+    s.len() > 2 && s.iter().any(u8::is_ascii_uppercase) && !s.iter().any(u8::is_ascii_lowercase)
+}
+
+pub fn last_scope(s: &str) -> &str {
+    s.rsplit("::").find(|p| !p.starts_with("__anon")).unwrap_or("")
+}

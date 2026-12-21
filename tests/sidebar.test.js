@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { openReader } from './support/reader.js';
+
+const HEAP = '/src/heap/heap.cc';
+const SPARKPLUG_URL = '/src/baseline/baseline-compiler.cc#L1453';
+
+const folderRow = name => `#tree .row.dir:has(span:text-is("${name}"))`;
+
+test('the tree reveals the open file', async t => {
+  const reader = await openReader(t, HEAP);
+  assert.equal(await reader.page.textContent('#tree .on a'), 'heap.cc');
+  assert.ok(await reader.isFolderOpen('src/heap'));
+  assert.ok(!await reader.isFolderOpen('src/maglev'));
+  for (const name of ['heap-inl.h', 'heap.cc', 'heap.h']) {
+    assert.ok(await reader.hasTreeItem('src/heap/' + name), name);
+  }
+
+  await reader.page.evaluate(() => go('src/objects/map.cc'));
+  await reader.waitForFile('src/objects/map.cc');
+  assert.equal(await reader.selectedTreePath(), 'src/objects/map.cc');
+});
+
+test('src comes first and the other folders are there', async t => {
+  const reader = await openReader(t, HEAP);
+  assert.equal(await reader.page.evaluate(() => tree.items[0].path), 'src');
+  assert.ok(await reader.hasTreeItem('test'));
+});
+
+test('clicking a file opens it', async t => {
+  const reader = await openReader(t, HEAP);
+  await reader.page.click('#tree .row a:text-is("heap.h")');
+  await reader.waitForFile('src/heap/heap.h');
+  assert.equal(await reader.page.textContent('#tree .on a'), 'heap.h');
+});
+
+test('parent folders stay pinned while scrolling', async t => {
+  const { page } = await openReader(t, HEAP);
+  assert.deepEqual(await page.locator('#trunk .row span').allTextContents(), ['src', 'heap']);
+});
+
+test('folders open and close with the mouse and the arrow keys', async t => {
+  const reader = await openReader(t, HEAP);
+  const { page } = reader;
+
+  await page.focus('#tree');
+  await page.evaluate(() => tree.activate(tree.items.findIndex(item => item.path === 'src/heap')));
+  await page.keyboard.press('ArrowLeft');
+  assert.ok(!await reader.isFolderOpen('src/heap'));
+  await page.keyboard.press('ArrowRight');
+  assert.ok(await reader.hasTreeItem('src/heap/heap.cc'));
+
+  await reader.scrollTreeTo('src');
+  await page.locator(folderRow('src')).first().click();
+  assert.ok(!await reader.hasTreeItem('src/heap'));
+});
+
+test('architectures are folded until one of their files is open', async t => {
+  const reader = await openReader(t, '/src/maglev/maglev-ir.h');
+  assert.ok(await reader.hasTreeItem('src/maglev/*'));
+  assert.ok(!await reader.hasTreeItem('src/maglev/arm64'));
+
+  await reader.goto('/src/maglev/arm64/maglev-ir-arm64.cc');
+  assert.ok(await reader.isFolderOpen('src/maglev/*'));
+  assert.equal(await reader.selectedTreePath(), 'src/maglev/arm64/maglev-ir-arm64.cc');
+});
+
+test('the bytecode being read is marked in every tier', async t => {
+  const reader = await openReader(t, SPARKPLUG_URL);
+  const { page } = reader;
+  await page.waitForSelector('#tracked:not([hidden])');
+  assert.equal(await page.textContent('#tracked'), 'GetNamedProperty');
+
+  const marked = await page.evaluate(() => app.marks.map(mark => mark.path.split('/')[1]));
+  for (const folder of ['interpreter', 'baseline', 'maglev', 'compiler']) {
+    assert.ok(marked.includes(folder), folder);
+  }
+
+  await reader.scrollTreeTo('src/maglev');
+  await page.click(`${folderRow('maglev')} .mark`);
+  await reader.waitForFile('src/maglev/maglev-graph-builder.cc');
+  assert.equal(await reader.location(), '/src/maglev/maglev-graph-builder.cc#L6509');
+
+  await page.click('#tracked a');
+  await reader.waitForPath('/symbol/GetNamedProperty');
+});
+
+test('a hidden sidebar stays hidden after reloading', async t => {
+  const reader = await openReader(t, HEAP);
+  await reader.page.keyboard.press('Control+b');
+  assert.ok(!await reader.page.isVisible('#side'));
+  await reader.goto(HEAP);
+  assert.ok(!await reader.page.isVisible('#side'));
+});
