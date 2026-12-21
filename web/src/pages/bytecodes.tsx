@@ -1,6 +1,6 @@
+import { begin, stale, repo } from '../state.ts';
 import { booted } from '../boot.ts';
 import { FAMILIES } from '../data/stages.ts';
-import { app } from '../state.ts';
 import { symbolURL } from '../ui/format.ts';
 import { page, swap } from '../ui/page.ts';
 
@@ -14,10 +14,10 @@ const Bytecodes = ({ groups }: { groups: Map<string, string[]> }) => <>
 </>;
 
 export async function bytecodes(top?: number) {
-  const visit = ++app.visit;
+  const visit = begin();
   await booted;
-  if (visit !== app.visit) return;
-  const usual = app.bytecodes.map(b => b[0]).filter(n => !/^(Star\d|DebugBreak|Wide|ExtraWide|Illegal)/.test(n));
+  if (stale(visit)) return;
+  const usual = repo.bytecodes.map(b => b[0]).filter(n => !/^(Star\d|DebugBreak|Wide|ExtraWide|Illegal)/.test(n));
   const groups = Map.groupBy(usual, n => FAMILIES.find(([, re]) => re.test(n))![0]);
-  return swap(() => visit === app.visit && page(<Bytecodes groups={groups} />, 'Bytecodes', top));
+  return swap(() => !stale(visit) && page(<Bytecodes groups={groups} />, 'Bytecodes', top));
 }

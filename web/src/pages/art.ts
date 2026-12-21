@@ -1,5 +1,5 @@
+import { repo } from '../state.ts';
 import { measure } from '../reader/code.ts';
-import { app } from '../state.ts';
 
 export const SHADES: Record<string, string[]> = { dark: ['#16306f', '#1f4bb8', '#2f6bff', '#6fa6ff', '#b8d6ff', '#f2f8ff'], light: ['#d3e0fb', '#a9c3fa', '#7ba4f8', '#4a80f6', '#1c59f5', '#0b2f94'] };
 export const solid = (() => {
@@ -23,14 +23,14 @@ export const solid = (() => {
   return new Float32Array(out);
 })();
 
-export function start() {
+export function defineArt() {
   customElements.define('v8-art', class extends HTMLElement {
     words = '';
     stop = () => {};
     connectedCallback() {
       const canvas = this.firstElementChild as HTMLCanvasElement, g = canvas.getContext('2d')!, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
       let cols = 0, rows = 0, cw = 0, ch = 0, W = 0, H = 0, raf = 0, last = 0, seen = false, depth = new Float32Array(0), light = new Int8Array(0), tx = 0, ty = 0, gx = 0, gy = 0;
-      const text = () => app.bytecodes.length ? app.bytecodes.map(b => b[0]).join(' ') + ' ' : 'Ldar Star Add Return ';
+      const text = () => repo.bytecodes.length ? repo.bytecodes.map(b => b[0]).join(' ') + ' ' : 'Ldar Star Add Return ';
       const draw = (ms: number) => {
         raf = seen && !still ? requestAnimationFrame(draw) : 0;
         if (ms - last < 32 && !still) return;

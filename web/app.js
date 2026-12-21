@@ -1,5 +1,267 @@
 "use strict";
 (() => {
+  // src/model/api.ts
+  var query = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v !== "" && v !== void 0 && v !== false).map(([k, v]) => [k, String(v)]));
+  async function getJSON(route2, params, signal2) {
+    const r = await fetch(`/api/${route2}?${query(params)}`, { signal: signal2 });
+    if (!r.ok) throw new Error(await r.text());
+    return r.json();
+  }
+
+  // src/ui/signal.ts
+  var current = null;
+  var depth = 0;
+  var pending = /* @__PURE__ */ new Set();
+  var Signal = class {
+    #value;
+    #subscribers = /* @__PURE__ */ new Set();
+    constructor(value) {
+      this.#value = value;
+    }
+    get value() {
+      if (current) {
+        this.#subscribers.add(current);
+        current.deps.add(this.#subscribers);
+      }
+      return this.#value;
+    }
+    set value(next) {
+      if (Object.is(next, this.#value)) return;
+      this.#value = next;
+      for (const e of [...this.#subscribers]) {
+        if (depth) pending.add(e);
+        else e.run();
+      }
+    }
+    peek() {
+      return this.#value;
+    }
+    update(change) {
+      this.value = change(this.#value);
+    }
+  };
+  var signal = (value) => new Signal(value);
+  var forget = (e) => {
+    for (const d of e.deps) d.delete(e);
+    e.deps.clear();
+  };
+  function effect(fn) {
+    const e = {
+      deps: /* @__PURE__ */ new Set(),
+      run() {
+        forget(e);
+        const outer = current;
+        current = e;
+        try {
+          fn(stop);
+        } finally {
+          current = outer;
+        }
+      }
+    };
+    const stop = () => forget(e);
+    e.run();
+    return stop;
+  }
+  function untrack(fn) {
+    const outer = current;
+    current = null;
+    try {
+      return fn();
+    } finally {
+      current = outer;
+    }
+  }
+  function watch(source, react) {
+    let first = true;
+    return effect(() => {
+      const value = source instanceof Signal ? source.value : source();
+      if (first) first = false;
+      else untrack(() => react(value));
+    });
+  }
+  function batch(fn) {
+    depth++;
+    try {
+      fn();
+    } finally {
+      if (!--depth) {
+        const list = [...pending];
+        pending.clear();
+        for (const e of list) e.run();
+      }
+    }
+  }
+
+  // src/state.ts
+  var view = { file: null, char: 7.8, gutter: 60, word: "", range: null, found: [], foundLines: null, foundNow: -1, link: null, selecting: false, origin: 0 };
+  var repo = {
+    files: [],
+    lower: [],
+    set: /* @__PURE__ */ new Set(),
+    dirs: null,
+    bytecodes: []
+  };
+  var head = signal("");
+  var order = signal(localStorage.order === "name" ? "name" : "weight");
+  var theme = signal(document.documentElement.dataset.theme === "light" ? "light" : "dark");
+  var sideOpen = signal(document.documentElement.classList.contains("side"));
+  var at = signal("");
+  var marked = signal({ name: "", steps: [] });
+  var enclosing = signal(void 0);
+  var progress = signal("");
+  var visits = 0;
+  var begin = () => ++visits;
+  var visiting = () => visits;
+  var stale = (visit2) => visit2 !== visits;
+  var byName = () => order.value === "name";
+  var reading = () => {
+    if (!view.file) throw new Error("no file");
+    return view.file;
+  };
+  var dirs = () => repo.dirs ?? /* @__PURE__ */ new Map();
+
+  // src/ui/dom.ts
+  function $(id) {
+    return document.getElementById(id);
+  }
+  var closest = (e, selector) => {
+    const node = e instanceof Event ? e.target : e;
+    return node instanceof Element ? node.closest(selector) : null;
+  };
+  var escapeHTML = (s) => s.replace(/[&<>"]/g, (c) => c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&quot;");
+  var baseName = (p) => p.slice(p.lastIndexOf("/") + 1);
+  var dirName = (p) => p.slice(0, p.lastIndexOf("/") + 1);
+  var urlOf = (path, line) => "/" + path.split("/").map(encodeURIComponent).join("/") + (line ? "#L" + line : "");
+
+  // src/model/files.ts
+  var LIFTED = "src/compiler/turboshaft";
+  var inside = (path, dir) => path === dir || path.startsWith(dir + "/");
+  var within = (path, dir) => inside(path, dir) && (dir !== dirName(LIFTED).slice(0, -1) || !inside(path, LIFTED));
+  var HOUSEKEEPING = /^(OWNERS|DEPS|DIR_METADATA|COMMON_OWNERS)$/;
+  var FAMILY = /^(.+?)(-inl\.h|\.(?:cc|h|tq|c|cpp))$/;
+  var RANK = [".cc", ".cpp", ".c", ".tq", ".h", "-inl.h"];
+  function familiesOf(paths) {
+    const groups = /* @__PURE__ */ new Map();
+    for (const p of paths) {
+      const [, stem, ext] = FAMILY.exec(baseName(p)) || ["", baseName(p), ""], key = dirName(p) + (ext ? "" : "/") + stem;
+      const group = groups.get(key);
+      if (group) group.push([ext, p]);
+      else groups.set(key, [[ext, p]]);
+    }
+    return [...groups].map(([key, files]) => {
+      files.sort((a, b) => RANK.indexOf(a[0]) - RANK.indexOf(b[0]));
+      return { path: files[0][1], files, label: files.length > 1 ? baseName(key) : baseName(files[0][1]) };
+    });
+  }
+  var stemOf = (path) => FAMILY.exec(baseName(path))?.[1] || baseName(path);
+  function buildDirs() {
+    const all = repo.dirs = /* @__PURE__ */ new Map([["", { dirs: [], files: [] }]]);
+    const dirOf = (path) => {
+      let d = all.get(path);
+      if (!d) {
+        all.set(path, d = { dirs: [], files: [] });
+        dirOf(path.slice(0, Math.max(0, path.lastIndexOf("/")))).dirs.push(path);
+      }
+      return d;
+    };
+    for (const f of repo.files) dirOf(f.slice(0, Math.max(0, f.lastIndexOf("/")))).files.push(f);
+  }
+  var sizeOf = (path) => {
+    const d = dirs().get(path);
+    if (!d) return 0;
+    return d.size ??= d.files.length + d.dirs.reduce((n, p) => n + sizeOf(p), 0);
+  };
+
+  // src/model/source.ts
+  var cache = /* @__PURE__ */ new Map();
+  function decode(path, buffer) {
+    const head2 = new Uint32Array(buffer, 0, 2);
+    const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 8, head2[0])));
+    const tokens = new Uint32Array(buffer, 8 + head2[0], head2[1] * 2);
+    const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(new Uint8Array(buffer, 8 + head2[0] + head2[1] * 8));
+    const lines = [0];
+    let widest = 0;
+    for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) {
+      widest = Math.max(widest, i - lines[lines.length - 1]);
+      if (i + 1 < text.length) lines.push(i + 1);
+    }
+    widest = Math.max(widest, text.length - lines[lines.length - 1]);
+    const outline2 = meta.outline.map(([name, kind, scope, line, end, decl]) => ({ name, kind, scope, line, end, decl: !!decl }));
+    if (text.includes("	")) widest *= 2;
+    const names = new Set(outline2.map((s) => text.indexOf(s.name, lines[s.line - 1])));
+    return { ...meta, path, text, tokens, lines, widest, outline: outline2, names };
+  }
+  function load(path, response) {
+    const hit = cache.get(path);
+    if (hit) {
+      cache.delete(path);
+      cache.set(path, hit);
+      return hit.file ?? hit.promise;
+    }
+    const promise = (response || fetch("/api/file?path=" + encodeURIComponent(path))).then(async (r) => {
+      if (!r.ok) throw new Error("missing");
+      return entry.file = decode(path, await r.arrayBuffer());
+    }).catch((e) => {
+      cache.delete(path);
+      throw e;
+    });
+    const entry = { promise };
+    cache.set(path, entry);
+    if (cache.size > 48) cache.delete(cache.keys().next().value);
+    promise.catch(() => {
+    });
+    return promise;
+  }
+  var loaded = (path) => Promise.resolve(load(path));
+
+  // src/data/stages.ts
+  var STAGES = [
+    ["Parsing", "Do texto à AST e aos escopos", ["src/parsing/scanner.h", "src/parsing/preparser.h", "src/parsing/parser-base.h", "src/parsing/parser.cc", "src/ast/ast.h", "src/ast/scopes.cc"]],
+    ["Ignition", "Gera e interpreta bytecode", ["src/interpreter/bytecodes.h", "src/interpreter/bytecode-generator.cc", "src/interpreter/bytecode-array-builder.cc", "src/interpreter/interpreter-generator.cc"]],
+    ["Sparkplug", "Código nativo direto do bytecode", ["src/baseline/baseline-compiler.cc", "src/baseline/baseline-batch-compiler.cc", "src/baseline/baseline.cc", "src/baseline/bytecode-offset-iterator.cc"]],
+    ["Maglev", "SSA rápido, guiado por feedback", ["src/maglev/maglev-graph-builder.cc", "src/maglev/maglev-ir.h", "src/maglev/maglev-ir.cc", "src/maglev/maglev-compiler.cc", "src/maglev/maglev-regalloc.cc", "src/maglev/maglev-code-generator.cc"]],
+    ["TurboFan", "Otimização pesada, com Turboshaft", ["src/compiler/pipeline.cc", "src/compiler/js-call-reducer.cc", "src/compiler/js-native-context-specialization.cc", "src/compiler/turboshaft/operations.h", "src/compiler/turboshaft/assembler.h", "src/compiler/turboshaft/turbolev-graph-builder.cc"]],
+    ["Objetos", "Maps, propriedades e elementos", ["src/objects/map.h", "src/objects/js-objects.h", "src/objects/js-function.h", "src/objects/shared-function-info.h", "src/objects/elements.cc"]],
+    ["Feedback e ICs", "O que o código aprende rodando", ["src/objects/feedback-vector.h", "src/ic/ic.cc", "src/ic/accessor-assembler.cc", "src/execution/tiering-manager.cc"]],
+    ["Builtins", "Torque, CSA e runtime em C++", ["src/builtins/base.tq", "src/builtins/builtins-definitions.h", "src/builtins/array-map.tq", "src/codegen/code-stub-assembler.cc", "src/runtime/runtime.h"]],
+    ["Heap", "Alocação e coleta de lixo", ["src/heap/heap.cc", "src/heap/scavenger.cc", "src/heap/mark-compact.cc", "src/heap/concurrent-marking.cc"]],
+    ["Deoptimizer", "A volta para o bytecode", ["src/deoptimizer/deoptimizer.cc", "src/deoptimizer/translated-state.cc", "src/deoptimizer/deoptimize-reason.h"]]
+  ];
+  var FAMILIES = [
+    ["Saltos e controle", /^(Jump|Switch|Return|Throw|ReThrow|Suspend|Resume|Abort|ForIn|ForOf|SetPendingMessage|GetIterator)/],
+    ["Chamadas", /^(Call|Construct|Invoke|TailCall|FindNonDefault|GetSuper)/],
+    ["Criação", /^(Create|Clone|GetTemplate|PushContext|PopContext)/],
+    ["Propriedades", /Property|Keyed|Named|Global|Lookup|InArrayLiteral|Element/],
+    ["Carregar e guardar", /^(Lda|Sta|Ldar|Star|Mov|LdaModule|StaModule)/],
+    ["Testes e conversões", /^(Test|To[A-Z]|TypeOf|LogicalNot)/],
+    ["Aritmética e bits", /^(Add|Sub|Mul|Div|Mod|Exp|Bitwise|Shift|Inc|Dec|Negate)/],
+    ["Outros", /./]
+  ];
+  var KNOWN_AS = { "src/interpreter": "Ignition", "src/baseline": "Sparkplug", "src/compiler": "TurboFan", "src/ic": "inline caches", "src/heap": "coleta de lixo" };
+  var JOURNEYS = [
+    ["pessoa.nome", "GetNamedProperty"],
+    ["lista[i]", "GetKeyedProperty"],
+    ["a + b", "Add"],
+    ["a === b", "TestEqualStrict"],
+    ["fn(x)", "CallUndefinedReceiver1"],
+    ["{ x: 1 }", "CreateObjectLiteral"]
+  ];
+  var TIERS = {
+    "Declaração": "O bytecode e os operandos que ele recebe.",
+    "Emissão": "Onde a árvore de sintaxe vira este bytecode.",
+    Ignition: "O interpretador, a primeira vez que o código roda.",
+    Sparkplug: "Traduz o bytecode direto para código de máquina, sem otimizar.",
+    Maglev: "Otimiza rápido, usando os tipos já observados.",
+    TurboFan: "Otimiza a fundo o código mais quente."
+  };
+  var SECTIONS = [
+    ["Compilação", ["parsing", "ast", "interpreter", "baseline", "maglev", "compiler", "compiler/turboshaft", "codegen", "compiler-dispatcher", "deoptimizer"]],
+    ["Execução e memória", ["execution", "objects", "ic", "builtins", "runtime", "heap", "handles", "roots", "snapshot"]],
+    ["Recursos da linguagem", ["regexp", "strings", "numbers", "bigint", "date", "json", "wasm", "torque"]]
+  ];
+  var RAIL = [["scan", "Parsing", "src/parsing"], ["flame", "Ignition", "src/interpreter"], ["plug", "Sparkplug", "src/baseline"], ["train", "Maglev", "src/maglev"], ["fan", "TurboFan", "src/compiler"], ["shaft", "Turboshaft", "src/compiler/turboshaft"], ["back", "Deoptimizer", "src/deoptimizer"], ["cube", "Objetos", "src/objects"], ["slots", "Inline caches", "src/ic"], ["nut", "Builtins", "src/builtins"], ["heap", "Heap", "src/heap"]];
+
   // src/data/essentials.ts
   var ESSENTIALS = {
     "src/parsing": [
@@ -196,303 +458,70 @@
     ]
   };
 
-  // src/data/stages.ts
-  var STAGES = [
-    ["Parsing", "Do texto à AST e aos escopos", ["src/parsing/scanner.h", "src/parsing/preparser.h", "src/parsing/parser-base.h", "src/parsing/parser.cc", "src/ast/ast.h", "src/ast/scopes.cc"]],
-    ["Ignition", "Gera e interpreta bytecode", ["src/interpreter/bytecodes.h", "src/interpreter/bytecode-generator.cc", "src/interpreter/bytecode-array-builder.cc", "src/interpreter/interpreter-generator.cc"]],
-    ["Sparkplug", "Código nativo direto do bytecode", ["src/baseline/baseline-compiler.cc", "src/baseline/baseline-batch-compiler.cc", "src/baseline/baseline.cc", "src/baseline/bytecode-offset-iterator.cc"]],
-    ["Maglev", "SSA rápido, guiado por feedback", ["src/maglev/maglev-graph-builder.cc", "src/maglev/maglev-ir.h", "src/maglev/maglev-ir.cc", "src/maglev/maglev-compiler.cc", "src/maglev/maglev-regalloc.cc", "src/maglev/maglev-code-generator.cc"]],
-    ["TurboFan", "Otimização pesada, com Turboshaft", ["src/compiler/pipeline.cc", "src/compiler/js-call-reducer.cc", "src/compiler/js-native-context-specialization.cc", "src/compiler/turboshaft/operations.h", "src/compiler/turboshaft/assembler.h", "src/compiler/turboshaft/turbolev-graph-builder.cc"]],
-    ["Objetos", "Maps, propriedades e elementos", ["src/objects/map.h", "src/objects/js-objects.h", "src/objects/js-function.h", "src/objects/shared-function-info.h", "src/objects/elements.cc"]],
-    ["Feedback e ICs", "O que o código aprende rodando", ["src/objects/feedback-vector.h", "src/ic/ic.cc", "src/ic/accessor-assembler.cc", "src/execution/tiering-manager.cc"]],
-    ["Builtins", "Torque, CSA e runtime em C++", ["src/builtins/base.tq", "src/builtins/builtins-definitions.h", "src/builtins/array-map.tq", "src/codegen/code-stub-assembler.cc", "src/runtime/runtime.h"]],
-    ["Heap", "Alocação e coleta de lixo", ["src/heap/heap.cc", "src/heap/scavenger.cc", "src/heap/mark-compact.cc", "src/heap/concurrent-marking.cc"]],
-    ["Deoptimizer", "A volta para o bytecode", ["src/deoptimizer/deoptimizer.cc", "src/deoptimizer/translated-state.cc", "src/deoptimizer/deoptimize-reason.h"]]
-  ];
-  var FAMILIES = [
-    ["Saltos e controle", /^(Jump|Switch|Return|Throw|ReThrow|Suspend|Resume|Abort|ForIn|ForOf|SetPendingMessage|GetIterator)/],
-    ["Chamadas", /^(Call|Construct|Invoke|TailCall|FindNonDefault|GetSuper)/],
-    ["Criação", /^(Create|Clone|GetTemplate|PushContext|PopContext)/],
-    ["Propriedades", /Property|Keyed|Named|Global|Lookup|InArrayLiteral|Element/],
-    ["Carregar e guardar", /^(Lda|Sta|Ldar|Star|Mov|LdaModule|StaModule)/],
-    ["Testes e conversões", /^(Test|To[A-Z]|TypeOf|LogicalNot)/],
-    ["Aritmética e bits", /^(Add|Sub|Mul|Div|Mod|Exp|Bitwise|Shift|Inc|Dec|Negate)/],
-    ["Outros", /./]
-  ];
-  var KNOWN_AS = { "src/interpreter": "Ignition", "src/baseline": "Sparkplug", "src/compiler": "TurboFan", "src/ic": "inline caches", "src/heap": "coleta de lixo" };
-  var JOURNEYS = [
-    ["pessoa.nome", "GetNamedProperty"],
-    ["lista[i]", "GetKeyedProperty"],
-    ["a + b", "Add"],
-    ["a === b", "TestEqualStrict"],
-    ["fn(x)", "CallUndefinedReceiver1"],
-    ["{ x: 1 }", "CreateObjectLiteral"]
-  ];
-  var TIERS = {
-    "Declaração": "O bytecode e os operandos que ele recebe.",
-    "Emissão": "Onde a árvore de sintaxe vira este bytecode.",
-    Ignition: "O interpretador, a primeira vez que o código roda.",
-    Sparkplug: "Traduz o bytecode direto para código de máquina, sem otimizar.",
-    Maglev: "Otimiza rápido, usando os tipos já observados.",
-    TurboFan: "Otimiza a fundo o código mais quente."
-  };
-  var SECTIONS = [
-    ["Compilação", ["parsing", "ast", "interpreter", "baseline", "maglev", "compiler", "compiler/turboshaft", "codegen", "compiler-dispatcher", "deoptimizer"]],
-    ["Execução e memória", ["execution", "objects", "ic", "builtins", "runtime", "heap", "handles", "roots", "snapshot"]],
-    ["Recursos da linguagem", ["regexp", "strings", "numbers", "bigint", "date", "json", "wasm", "torque"]]
-  ];
-  var RAIL = [["scan", "Parsing", "src/parsing"], ["flame", "Ignition", "src/interpreter"], ["plug", "Sparkplug", "src/baseline"], ["train", "Maglev", "src/maglev"], ["fan", "TurboFan", "src/compiler"], ["shaft", "Turboshaft", "src/compiler/turboshaft"], ["back", "Deoptimizer", "src/deoptimizer"], ["cube", "Objetos", "src/objects"], ["slots", "Inline caches", "src/ic"], ["nut", "Builtins", "src/builtins"], ["heap", "Heap", "src/heap"]];
-
-  // src/model/api.ts
-  var query = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v !== "" && v !== void 0 && v !== false).map(([k, v]) => [k, String(v)]));
-  async function getJSON(route2, params, signal) {
-    const r = await fetch(`/api/${route2}?${query(params)}`, { signal });
-    if (!r.ok) throw new Error(await r.text());
-    return r.json();
-  }
-
-  // src/state.ts
-  var view = { file: null, char: 7.8, gutter: 60, word: "", range: null, found: [], foundLines: null, foundNow: -1, link: null, selecting: false, origin: 0 };
-  var app = {
-    files: [],
-    lower: [],
-    set: /* @__PURE__ */ new Set(),
-    dirs: null,
-    head: "",
-    bytecodes: [],
-    visit: 0,
-    last: "",
-    marks: [],
-    at: "",
-    tier: "",
-    within: 0,
-    listing: "",
-    grow: 0,
-    shown: false,
-    motion: "",
-    searching: false,
-    chosen: 0,
-    asked: "",
-    most: 8,
-    peeked: 0,
-    layers: /* @__PURE__ */ new Map(),
-    rest: { rest: [], layered: false }
-  };
-  var reading = () => {
-    if (!view.file) throw new Error("no file");
-    return view.file;
-  };
-  var dirs = () => app.dirs ?? /* @__PURE__ */ new Map();
-
-  // src/ui/dom.ts
-  function $(id) {
-    return document.getElementById(id);
-  }
-  var closest = (e, selector) => {
-    const node = e instanceof Event ? e.target : e;
-    return node instanceof Element ? node.closest(selector) : null;
-  };
-  var escapeHTML = (s) => s.replace(/[&<>"]/g, (c) => c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&quot;");
-  var baseName = (p) => p.slice(p.lastIndexOf("/") + 1);
-  var dirName = (p) => p.slice(0, p.lastIndexOf("/") + 1);
-  var urlOf = (path, line) => "/" + path.split("/").map(encodeURIComponent).join("/") + (line ? "#L" + line : "");
-
-  // src/model/files.ts
-  var LIFTED = "src/compiler/turboshaft";
-  var inside = (path, dir) => path === dir || path.startsWith(dir + "/");
-  var within = (path, dir) => inside(path, dir) && (dir !== dirName(LIFTED).slice(0, -1) || !inside(path, LIFTED));
-  var HOUSEKEEPING = /^(OWNERS|DEPS|DIR_METADATA|COMMON_OWNERS)$/;
-  var FAMILY = /^(.+?)(-inl\.h|\.(?:cc|h|tq|c|cpp))$/;
-  var RANK = [".cc", ".cpp", ".c", ".tq", ".h", "-inl.h"];
-  function familiesOf(paths) {
-    const groups = /* @__PURE__ */ new Map();
-    for (const p of paths) {
-      const [, stem, ext] = FAMILY.exec(baseName(p)) || ["", baseName(p), ""], key = dirName(p) + (ext ? "" : "/") + stem;
-      const group = groups.get(key);
-      if (group) group.push([ext, p]);
-      else groups.set(key, [[ext, p]]);
-    }
-    return [...groups].map(([key, files]) => {
-      files.sort((a, b) => RANK.indexOf(a[0]) - RANK.indexOf(b[0]));
-      return { path: files[0][1], files, label: files.length > 1 ? baseName(key) : baseName(files[0][1]) };
-    });
-  }
-  var stemOf = (path) => FAMILY.exec(baseName(path))?.[1] || baseName(path);
-  function buildDirs() {
-    const all = app.dirs = /* @__PURE__ */ new Map([["", { dirs: [], files: [] }]]);
-    const dirOf = (path) => {
-      let d = all.get(path);
-      if (!d) {
-        all.set(path, d = { dirs: [], files: [] });
-        dirOf(path.slice(0, Math.max(0, path.lastIndexOf("/")))).dirs.push(path);
-      }
-      return d;
-    };
-    for (const f of app.files) dirOf(f.slice(0, Math.max(0, f.lastIndexOf("/")))).files.push(f);
-  }
-  var sizeOf = (path) => {
-    const d = dirs().get(path);
-    if (!d) return 0;
-    return d.size ??= d.files.length + d.dirs.reduce((n, p) => n + sizeOf(p), 0);
-  };
-
-  // src/model/source.ts
-  var cache = /* @__PURE__ */ new Map();
-  function decode(path, buffer) {
-    const head = new Uint32Array(buffer, 0, 2);
-    const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 8, head[0])));
-    const tokens = new Uint32Array(buffer, 8 + head[0], head[1] * 2);
-    const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(new Uint8Array(buffer, 8 + head[0] + head[1] * 8));
-    const lines = [0];
-    let widest = 0;
-    for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) {
-      widest = Math.max(widest, i - lines[lines.length - 1]);
-      if (i + 1 < text.length) lines.push(i + 1);
-    }
-    widest = Math.max(widest, text.length - lines[lines.length - 1]);
-    const outline2 = meta.outline.map(([name, kind, scope, line, end, decl]) => ({ name, kind, scope, line, end, decl: !!decl }));
-    if (text.includes("	")) widest *= 2;
-    const names = new Set(outline2.map((s) => text.indexOf(s.name, lines[s.line - 1])));
-    return { ...meta, path, text, tokens, lines, widest, outline: outline2, names };
-  }
-  function load(path, response) {
-    const hit = cache.get(path);
-    if (hit) {
-      cache.delete(path);
-      cache.set(path, hit);
-      return hit.file ?? hit.promise;
-    }
-    const promise = (response || fetch("/api/file?path=" + encodeURIComponent(path))).then(async (r) => {
-      if (!r.ok) throw new Error("missing");
-      return entry.file = decode(path, await r.arrayBuffer());
-    }).catch((e) => {
-      cache.delete(path);
-      throw e;
-    });
-    const entry = { promise };
-    cache.set(path, entry);
-    if (cache.size > 48) cache.delete(cache.keys().next().value);
-    promise.catch(() => {
-    });
-    return promise;
-  }
-  var loaded = (path) => Promise.resolve(load(path));
-
   // src/ui/format.ts
   var FOREIGN = /^(arm|arm64|ia32|riscv|loong64|mips64|ppc|s390)$/;
-  var symbolURL = (name, at) => "/symbol/" + encodeURIComponent(name) + (at ? "?" + query(at) : "");
+  var symbolURL = (name, at2) => "/symbol/" + encodeURIComponent(name) + (at2 ? "?" + query(at2) : "");
   var count = (n, one, many) => `${n.toLocaleString("pt-BR")} ${n === 1 ? one : many}`;
   var crumbs = (path) => {
     const parts = path.split("/").filter(Boolean);
     return ["v8", ...parts.slice(0, -1)].map((p, i) => `<a href="/${i ? escapeHTML(parts.slice(0, i).join("/")) + "/" : ""}">${escapeHTML(p)}</a>`).join("<s>/</s>");
   };
 
-  // src/reader/map.ts
-  var mapInk = null;
-  var mapAsked = 0;
-  var mapLine = (x) => Math.min(reading().lines.length, 1 + Math.floor(x / $("map").clientWidth * reading().lines.length));
-  var functionAt = (line) => view.file?.entries?.findLast((s) => s.line <= line && s.end >= line && s.end > s.line);
-  function drawMap() {
-    if (!mapAsked) mapAsked = requestAnimationFrame(paintMap);
-  }
-  function paintMap() {
-    mapAsked = 0;
-    const { file } = view, canvas2 = $("map");
-    canvas2.hidden = !file;
-    if (!file || !canvas2.clientWidth) return;
-    const w = canvas2.clientWidth, h = canvas2.clientHeight, q = Math.min(devicePixelRatio, 2), n = file.lines.length;
-    if (canvas2.width !== Math.round(w * q)) {
-      canvas2.width = w * q;
-      canvas2.height = h * q;
-    }
-    const bars = Math.min(n, Math.floor(w / 3)), step = w / bars;
-    if (file.shape?.length !== bars) {
-      file.shape = new Float32Array(bars);
-      for (let i = 0; i < bars; i++) {
-        const from = Math.floor(i * n / bars), to = Math.max(from + 1, Math.floor((i + 1) * n / bars));
-        let sum = 0;
-        for (let l = from; l < to; l++) sum += Math.min(80, (file.lines[l + 1] ?? file.text.length) - file.lines[l] - 1);
-        file.shape[i] = Math.max(0, sum) / (to - from) / 80;
-      }
-      const shape = file.shape, sorted = shape.slice().sort(), low = sorted[bars * 0.03 | 0], span = sorted[bars * 0.98 | 0] - low || 1;
-      file.shape = shape.map((v) => 0.08 + 0.92 * Math.min(1, Math.max(0, (v - low) / span)));
-    }
-    if (!mapInk) {
-      const css = getComputedStyle(document.documentElement);
-      mapInk = ["--edge", "--blue", "--accent", "--head", "--row", "--string"].map((v) => css.getPropertyValue(v).trim());
-    }
-    const g = canvas2.getContext("2d"), [rest, own, seen, name, band, hit] = mapInk;
-    const first = Math.max(0, scrolled() / LINE), last = first + (innerHeight - HEAD) / LINE, now = functionAt(app.within);
-    g.setTransform(q, 0, 0, q, 0, 0);
-    g.clearRect(0, 0, w, h);
-    const age = app.grow ? performance.now() - app.grow : 1e4;
-    if (age > 700) app.grow = 0;
-    g.fillStyle = band;
-    g.fillRect(first / n * w, 0, Math.max(3, (Math.min(n, last) - first) / n * w), h);
-    for (let i = 0; i < bars; i++) {
-      const line = i * n / bars, next = (i + 1) * n / bars, ease = Math.min(1, Math.max(0, (age - i / bars * 280) / 400)), tall = Math.max(1, file.shape[i] * (h - 2) * (1 - (1 - ease) ** 3));
-      g.fillStyle = next > first && line < last ? seen : now && next >= now.line && line < now.end ? own : rest;
-      g.fillRect(i * step, h - tall, Math.max(1, step - 1), tall);
-    }
-    g.fillStyle = name;
-    if (now) g.fillRect((now.line - 1) / n * w, 0, 1.5, h);
-    if (view.found.length) {
-      g.fillStyle = hit;
-      let last2 = -9;
-      view.foundLines ||= view.found.map((f) => lineAt(file, f[0]));
-      for (const line of view.foundLines) {
-        const x = (line - 1) / n * w;
-        if (x - last2 >= 2) g.fillRect(last2 = x, 0, 2, 9);
-      }
-    }
-    if (app.grow) drawMap();
-  }
-  var scrub = (e) => {
-    const line = mapLine(e.offsetX);
-    scrollTo(0, Math.max(0, view.origin + (line - 1) * LINE - HEAD - (innerHeight - HEAD) * 0.3));
-  };
-  function start() {
-    new MutationObserver(() => {
-      mapInk = null;
-      drawMap();
-    }).observe(document.documentElement, { attributeFilter: ["data-theme"] });
-    new ResizeObserver(() => drawMap()).observe($("map"));
-    $("map").addEventListener("pointerdown", (e) => {
-      if (e.button) return;
-      $("map").setPointerCapture(e.pointerId);
-      scrub(e);
-    });
-    $("map").addEventListener("pointermove", (e) => {
-      if ($("map").hasPointerCapture(e.pointerId)) scrub(e);
-      const line = mapLine(Math.max(0, e.offsetX)), at = functionAt(line), tip = $("tip");
-      tip.hidden = false;
-      tip.innerHTML = `<b>${escapeHTML(at?.name || "")}</b>${line.toLocaleString("pt-BR")}`;
-      tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, e.clientX - tip.offsetWidth / 2)) + "px";
-    });
-    $("map").addEventListener("pointerleave", () => {
-      $("tip").hidden = true;
-    });
-  }
-
   // src/ui/jsx-runtime.ts
   var SVG = "http://www.w3.org/2000/svg";
   var DRAWN = /* @__PURE__ */ new Set(["svg", "path", "circle", "rect", "line", "polyline", "g"]);
+  var live = (fn) => fn instanceof Signal || typeof fn === "function";
+  var read = (v) => v instanceof Signal ? v.value : v();
+  function bind(node, fn) {
+    let seen = false;
+    effect((stop) => {
+      if (node.isConnected) seen = true;
+      else if (seen) return stop();
+      fn();
+    });
+  }
+  function setAttribute(el, key, value) {
+    if (key === "html") el.innerHTML = String(value ?? "");
+    else if (key === "hidden" && el instanceof HTMLElement) el.hidden = !!value;
+    else if (key.startsWith("aria-") && value !== null && value !== void 0) el.setAttribute(key, String(value));
+    else if (value === null || value === void 0 || value === false) el.removeAttribute(key);
+    else el.setAttribute(key, value === true ? "" : String(value));
+  }
+  function nodesOf(child, out = []) {
+    if (child === null || child === void 0 || child === false || child === true) return out;
+    if (Array.isArray(child)) for (const c of child) nodesOf(c, out);
+    else if (live(child)) {
+      const start = document.createComment(""), end = document.createComment("");
+      let first = [], initial = true;
+      bind(start, () => {
+        const nodes = nodesOf(read(child));
+        if (initial) {
+          initial = false;
+          first = nodes;
+          return;
+        }
+        const parent = end.parentNode;
+        if (!parent) return;
+        while (start.nextSibling && start.nextSibling !== end) start.nextSibling.remove();
+        for (const n of nodes) parent.insertBefore(n, end);
+      });
+      out.push(start, ...first, end);
+    } else out.push(child instanceof Node ? child : document.createTextNode(String(child)));
+    return out;
+  }
   function append(parent, child) {
-    if (child === null || child === void 0 || child === false || child === true) return;
-    if (Array.isArray(child)) for (const c of child) append(parent, c);
-    else parent.appendChild(child instanceof Node ? child : document.createTextNode(String(child)));
+    for (const n of nodesOf(child)) parent.appendChild(n);
   }
   function jsx(type, props) {
     if (typeof type === "function") return type(props);
     const el = DRAWN.has(type) ? document.createElementNS(SVG, type) : document.createElement(type);
     for (const key in props) {
       const value = props[key];
-      if (key === "children" || value === null || value === void 0) continue;
-      if (key === "html") el.innerHTML = value;
-      else if (key === "ref") value(el);
+      if (key === "children") continue;
+      if (key === "ref") value(el);
       else if (key[0] === "o" && key[1] === "n" && typeof value === "function") el.addEventListener(key.slice(2).toLowerCase(), value);
-      else if (key.startsWith("aria-")) el.setAttribute(key, String(value));
-      else if (value !== false) el.setAttribute(key, value === true ? "" : String(value));
+      else if (live(value)) bind(el, () => setAttribute(el, key, read(value)));
+      else setAttribute(el, key, value);
     }
     if (props.html === void 0) append(el, props.children);
     return el;
@@ -507,6 +536,9 @@
     const t = document.createElement("template");
     t.innerHTML = html;
     return t.content;
+  }
+  function mount(host, node) {
+    host.replaceChildren(node);
   }
 
   // src/ui/icons.tsx
@@ -570,6 +602,69 @@
     return icon("folder");
   };
 
+  // src/ui/names.tsx
+  var TINTS = { cc: "cc", cpp: "cc", c: "cc", h: "h", tq: "tq" };
+  var tintOf = (name) => TINTS[name.slice(name.lastIndexOf(".") + 1)] || "other";
+  var extLinks = (files, but = "") => files.filter((f) => f[1] !== but).map(([ext, p]) => `<a class="ext-${tintOf(p)}" href="${urlOf(p)}">${ext}</a>`).join("");
+  var tinted = (name) => {
+    const dot = name.lastIndexOf(".");
+    return dot > 0 ? `${escapeHTML(name.slice(0, dot))}<i class="ext-${tintOf(name)}">${escapeHTML(name.slice(dot))}</i>` : escapeHTML(name);
+  };
+  var prefixed = (label, path) => {
+    const prefix = baseName(dirName(path).slice(0, -1)) + "-";
+    return label.startsWith(prefix) ? `<em>${escapeHTML(prefix)}</em>${tinted(label.slice(prefix.length))}` : tinted(label);
+  };
+  var Tinted = ({ name }) => {
+    const dot = name.lastIndexOf(".");
+    return dot > 0 ? /* @__PURE__ */ jsxs(Fragment, { children: [
+      name.slice(0, dot),
+      /* @__PURE__ */ jsx("i", { class: `ext-${tintOf(name)}`, children: name.slice(dot) })
+    ] }) : /* @__PURE__ */ jsx(Fragment, { children: name });
+  };
+  var ExtLinks = ({ files, but = "" }) => /* @__PURE__ */ jsx(Fragment, { children: files.filter((f) => f[1] !== but).map(([ext, p]) => /* @__PURE__ */ jsx("a", { class: `ext-${tintOf(p)}`, href: urlOf(p), children: ext })) });
+
+  // src/model/match.ts
+  function scoreFile(q, i) {
+    const path = repo.files[i], low = repo.lower[i];
+    if (q.length > low.length) return -1;
+    const at2 = low.lastIndexOf(q), base = low.lastIndexOf("/") + 1;
+    let n = -path.length / 4 + (low.startsWith("src/") || low.startsWith("include/") ? 60 : 0) - (low.startsWith("test/") ? 60 : 0);
+    if (/(^|[/_.-])(arm|arm64|ia32|riscv|riscv32|riscv64|loong64|mips64|ppc|s390)([/_.-]|$)/.test(low)) n -= 30;
+    if (at2 >= 0) return n + 400 + (at2 === base ? 200 : at2 > base ? 100 : 0);
+    let j = q.length - 1, last = -2;
+    for (let k = low.length - 1; k >= 0 && j >= 0; k--) {
+      if (low[k] !== q[j]) continue;
+      n += k === base || /[/_.-]/.test(low[k - 1]) ? 14 : last === k + 1 ? 8 : -4;
+      last = k;
+      j--;
+    }
+    return j >= 0 || n < 40 ? -1 : n + 100;
+  }
+  function rankFiles(q) {
+    const hits = [], loose = [];
+    q = q.toLowerCase().replace(/\s+/g, "");
+    for (let i = 0; i < repo.files.length; i++) {
+      const n = scoreFile(q, i);
+      if (n >= 0) (repo.lower[i].includes(q) ? hits : loose).push([n, repo.files[i]]);
+    }
+    return [q, (hits.length ? hits : loose).sort((a, b) => b[0] - a[0])];
+  }
+  async function matchFiles(name) {
+    const [q, hits] = rankFiles(name), asked = $("q").value.trim();
+    const work = Promise.all([...new Set(hits.slice(0, 300).map(([, path]) => dirName(path).slice(0, -1)))].slice(0, 8).map(weigh));
+    if (!await soon(work, 150)) work.then(() => {
+      if (location.pathname === "/search" && $("q").value.trim() === asked) runSearch(results.chosen);
+    });
+    const full = ([n, path]) => n + (stemOf(path).toLowerCase() === q || baseName(path).toLowerCase() === q ? 400 : 0) + (essentials.has(path) ? 160 : Math.max(-2, weights.get(path) ?? 0) * 8);
+    return hits.map((x) => [full(x), x[1]]).sort((a, b) => b[0] - a[0]).map(([, path]) => path);
+  }
+  var subsystem = (q) => {
+    const low = q.toLowerCase().replace(/^src\/|\/$/g, "");
+    if (low.length < 3) return "";
+    const names = (dir) => [baseName(dir), KNOWN_AS[dir] || ""].map((x) => x.toLowerCase());
+    return Object.keys(ESSENTIALS).find((dir) => names(dir).includes(low)) || Object.keys(ESSENTIALS).find((dir) => names(dir).some((x) => x.startsWith(low) && low.length > x.length * 0.6)) || "";
+  };
+
   // src/ui/list.ts
   var List = class {
     constructor(host, height, draw2, pick2) {
@@ -626,8 +721,8 @@
       this.to = to;
       let html = "";
       for (let i = from; i < to; i++) {
-        const [cls, body, title] = this.draw(this.items[i], i);
-        html += `<div class="row ${cls}${i === this.active ? " on" : ""}" data-i="${i}" title="${escapeHTML(title || "")}" style="top:${i * this.height}px;height:${this.height}px">${body}</div>`;
+        const [cls, body, title2] = this.draw(this.items[i], i);
+        html += `<div class="row ${cls}${i === this.active ? " on" : ""}" data-i="${i}" title="${escapeHTML(title2 || "")}" style="top:${i * this.height}px;height:${this.height}px">${body}</div>`;
       }
       this.inner.innerHTML = html;
     }
@@ -638,678 +733,13 @@
     }
     activate(i, center = false) {
       this.active = i;
-      const top = i * this.height, h = this.host.clientHeight, at = this.host.scrollTop, pad = this.pad?.(i) || 0;
-      if (top < at + pad || top + this.height > at + h) {
-        this.host.scrollTop = center ? top - h / 2 : top < at + pad ? top - pad : top + this.height - h;
+      const top = i * this.height, h = this.host.clientHeight, at2 = this.host.scrollTop, pad = this.pad?.(i) || 0;
+      if (top < at2 + pad || top + this.height > at2 + h) {
+        this.host.scrollTop = center ? top - h / 2 : top < at2 + pad ? top - pad : top + this.height - h;
       }
       this.render(true);
     }
   };
-
-  // src/ui/names.tsx
-  var TINTS = { cc: "cc", cpp: "cc", c: "cc", h: "h", tq: "tq" };
-  var tintOf = (name) => TINTS[name.slice(name.lastIndexOf(".") + 1)] || "other";
-  var extLinks = (files, but = "") => files.filter((f) => f[1] !== but).map(([ext, p]) => `<a class="ext-${tintOf(p)}" href="${urlOf(p)}">${ext}</a>`).join("");
-  var tinted = (name) => {
-    const dot = name.lastIndexOf(".");
-    return dot > 0 ? `${escapeHTML(name.slice(0, dot))}<i class="ext-${tintOf(name)}">${escapeHTML(name.slice(dot))}</i>` : escapeHTML(name);
-  };
-  var prefixed = (label, path) => {
-    const prefix = baseName(dirName(path).slice(0, -1)) + "-";
-    return label.startsWith(prefix) ? `<em>${escapeHTML(prefix)}</em>${tinted(label.slice(prefix.length))}` : tinted(label);
-  };
-  var Tinted = ({ name }) => {
-    const dot = name.lastIndexOf(".");
-    return dot > 0 ? /* @__PURE__ */ jsxs(Fragment, { children: [
-      name.slice(0, dot),
-      /* @__PURE__ */ jsx("i", { class: `ext-${tintOf(name)}`, children: name.slice(dot) })
-    ] }) : /* @__PURE__ */ jsx(Fragment, { children: name });
-  };
-  var ExtLinks = ({ files, but = "" }) => /* @__PURE__ */ jsx(Fragment, { children: files.filter((f) => f[1] !== but).map(([ext, p]) => /* @__PURE__ */ jsx("a", { class: `ext-${tintOf(p)}`, href: urlOf(p), children: ext })) });
-
-  // src/sidebar/tree.ts
-  var opened = new Set(JSON.parse(sessionStorage.opened || '["src"]'));
-  var ROW = 30;
-  var CHEVRON = '<svg class="chevron" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
-  function markOf(x) {
-    const mine = app.marks.filter((m2) => x.dir ? within(m2.path, x.path) : x.files.some((f) => f[1] === m2.path));
-    const m = mine.find((m2) => m2.label !== "Declaração" && m2.label !== "Emissão") || mine[0];
-    return m && (!x.dir || x.path !== "src" && !opened.has(x.path)) ? `<a class="mark" href="${urlOf(m.path, m.line)}" title="${escapeHTML(app.tier)}, ${escapeHTML(m.label)}">${m.line}</a>` : "";
-  }
-  var essentialOf = (x) => x.essential ? x.files.map((f) => essentials.get(f[1])).find(Boolean) : void 0;
-  var tree = new List($("tree"), ROW, (x, i) => {
-    if (x.section) return ["section", `<div>${x.label}</div>`, ""];
-    const near = !!x.depth && tree.active >= 0 && x.parent === tree.items[tree.active].parent;
-    const guides = x.depth ? `<s${near ? ' class="near"' : ""} style="width:${x.depth * 16}px"></s>` : "", mark = markOf(x), pad = `style="padding-left:${6 + x.depth * 16}px"`;
-    if (x.dir) {
-      const open2 = opened.has(x.path);
-      return [open2 ? "dir open" : "dir", `<div ${pad}>${CHEVRON}${icon(FOLDER_ICONS[x.path] || (open2 ? "unfolded" : "folder"))}<span>${escapeHTML(x.label)}</span><small>${x.path === LIFTED ? "em compiler" : KNOWN_AS[x.path] || ""}</small>${mark}</div>${guides}`, x.path];
-    }
-    const many = x.files.length > 1, on = i === tree.active;
-    return [x.edge ? "edge" : "", `<div ${pad}>${many ? icon("pair") : fileIcon(x.path)}<a href="${urlOf(x.path)}" tabindex="-1">${prefixed(on ? baseName(x.path) : x.label, x.path)}</a>${many ? `<small>${extLinks(x.files, on ? x.path : "")}</small>` : ""}${mark}</div>${guides}`, x.path + (essentialOf(x) ? "\n" + essentialOf(x).what : "")];
-  }, (x, e, i) => {
-    if (x.section) return;
-    if (!x.dir) {
-      if (e.type === "keydown") visit(urlOf(x.path));
-      return;
-    }
-    if (closest(e, "a")) return;
-    const arrow = closest(e, ".row")?.querySelector(".chevron")?.getBoundingClientRect(), at = e instanceof MouseEvent ? e.clientX : -1;
-    const url = `/${x.path}/`;
-    if (arrow && at > arrow.left - 4 && at < arrow.right + 4 || !dirs().has(x.path) || decodeURIComponent(location.pathname) === url) return toggleFolder(x);
-    if (!opened.has(x.path)) toggleFolder(x);
-    visit(url);
-  });
-  var paintRows = tree.render.bind(tree);
-  var trunkIs = "";
-  var rowsOf = () => [...tree.inner.children];
-  var itemOf = (row) => tree.items[+row.dataset.i];
-  function toggleFolder(x) {
-    const before = new Map(rowsOf().map((row) => [itemOf(row).path || itemOf(row).label, row.offsetTop]));
-    if (!opened.delete(x.path)) opened.add(x.path);
-    drawTree();
-    if (calm.matches) return;
-    for (const row of rowsOf()) {
-      const y = itemOf(row), was = before.get(y.path || y.label);
-      if (was === row.offsetTop) continue;
-      row.animate(was === void 0 ? { opacity: [0, 1], transform: ["translateY(-10px)", "none"] } : { transform: [`translateY(${was - row.offsetTop}px)`, "none"] }, { duration: 220, easing: EASE });
-    }
-  }
-  function drawTree() {
-    if (!app.dirs) return;
-    sessionStorage.opened = JSON.stringify([...opened]);
-    const all = app.dirs, items = [];
-    const folder = (path, label, depth, inner) => {
-      items.push({ path, label, depth, dir: true, files: [], parent: -1 });
-      if (opened.has(path)) inner();
-    };
-    const walk = (path, depth) => {
-      const d = all.get(path);
-      if (!d) return;
-      const first = (name) => (a, b) => +(b === name) - +(a === name);
-      const dirs2 = depth ? d.dirs : [...d.dirs].sort((a, b) => first("src")(a, b) || first("include")(a, b));
-      const sub = (x, deep) => folder(x, baseName(x), deep, () => walk(x, deep + 1));
-      if (path === "src") {
-        const left = new Set(dirs2);
-        for (const [label, names] of [...SECTIONS, ["Infraestrutura", null]]) {
-          items.push({ section: true, label, depth, path: "", files: [], parent: -1 });
-          for (const x of names ? names.map((n) => "src/" + n).filter((x2) => left.has(x2) || x2 === LIFTED && all.has(x2)) : [...left]) {
-            left.delete(x);
-            sub(x, depth);
-          }
-        }
-      } else for (const x of dirs2) if (x !== LIFTED && !late(x)) sub(x, depth);
-      const list = inOrder(familiesOf(d.files.filter((f) => f === app.at || !HOUSEKEEPING.test(baseName(f)))));
-      if (!byName() && path && !weights.has(d.files[0]) && !weighing.has(path)) weigh(path);
-      list.forEach((x, i) => {
-        const path2 = x.files.some((f) => f[1] === app.at) ? app.at : x.path;
-        items.push({ ...x, path: path2, depth, parent: -1, edge: x.essential && list[i + 1] && !list[i + 1].essential });
-      });
-      if (path !== "src") {
-        for (const x of dirs2) if (late(x)) sub(x, depth);
-      }
-    };
-    walk("", 0);
-    const last = [];
-    items.forEach((x, i) => {
-      x.parent = x.depth ? last[x.depth - 1] : -1;
-      last[x.depth] = i;
-    });
-    tree.set(items, app.at ? items.findIndex((x) => x.path === app.at) : -1, true);
-  }
-  function revealInTree(path) {
-    app.at = path;
-    if (!app.dirs) return;
-    const parts = path.split("/");
-    for (let i = 1; i < parts.length + +app.dirs.has(path); i++) {
-      const dir = parts.slice(0, i).join("/");
-      if (within(path, dir)) opened.add(dir);
-    }
-    drawTree();
-    if (tree.active >= 0) tree.activate(tree.active, true);
-  }
-  var trails = /* @__PURE__ */ new Map();
-  var tierTimer = 0;
-  function markTiers(name) {
-    if (name === app.tier) return;
-    app.tier = name;
-    clearTimeout(tierTimer);
-    tierTimer = setTimeout(async () => {
-      const steps = !name ? [] : trails.get(name) || await getJSON("symbol", { name }).then((s) => s.trail?.steps || []).catch(() => []);
-      if (name) trails.set(name, steps);
-      if (app.tier !== name) return;
-      app.marks = steps;
-      $("tracked").hidden = !steps.length;
-      $("tracked").innerHTML = `<a href="${symbolURL(name)}">${escapeHTML(name)}</a>`;
-      tree.render(true);
-    }, name ? 120 : 0);
-  }
-  function start2() {
-    tree.move = (d) => {
-      let i = tree.active + d;
-      if (tree.items[i]?.section) i += d;
-      if (tree.items[i]) tree.activate(i);
-    };
-    tree.pad = (i) => tree.items[i].depth * ROW;
-    $("tree").insertAdjacentHTML("afterbegin", '<div id="trunk"></div><div id="pill"></div>');
-    tree.render = (force = false) => {
-      paintRows(force);
-      $("pill").style.opacity = tree.active < 0 ? "0" : "1";
-      if (tree.active >= 0) $("pill").style.transform = `translateY(${tree.active * ROW + 1}px)`;
-      const top = tree.host.scrollTop, rows = [];
-      for (let k = 0; ; k++) {
-        let i = Math.floor(top / ROW) + k;
-        while (tree.items[i] && tree.items[i].depth > k) i = tree.items[i].parent;
-        const x = tree.items[i];
-        if (!x?.dir || x.depth !== k || !opened.has(x.path) || i * ROW >= top + k * ROW) break;
-        rows.push(i);
-      }
-      if (!force && trunkIs === rows.join()) return;
-      trunkIs = rows.join();
-      $("trunk").innerHTML = rows.map((i, k) => {
-        const [cls, body, title] = tree.draw(tree.items[i], i);
-        return `<div class="row ${cls}${i === tree.active ? " on" : ""}" data-i="${i}" title="${escapeHTML(title ?? "")}" style="top:${k * ROW}px;height:${ROW}px">${body}</div>`;
-      }).join("");
-    };
-    $("tree").addEventListener("keydown", (e) => {
-      const x = tree.items[tree.active];
-      if (!x || e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-      e.preventDefault();
-      const open2 = x.dir && opened.has(x.path), path = x.path;
-      if (e.key === "ArrowRight" ? x.dir && !open2 : open2) {
-        toggleFolder(x);
-        tree.activate(tree.items.findIndex((y) => y.path === path));
-      } else if (e.key === "ArrowLeft" && x.parent >= 0) tree.activate(x.parent);
-    });
-  }
-
-  // src/sidebar/toggle.ts
-  var EASE = "cubic-bezier(.2, .8, .2, 1)";
-  function toggleSide() {
-    const from = $("main").getBoundingClientRect().left;
-    const shown = document.documentElement.classList.toggle("side");
-    if (innerWidth > 900) localStorage.side = shown ? "1" : "0";
-    if (shown && tree.active >= 0) tree.activate(tree.active, true);
-    $("toggle").ariaPressed = String(shown);
-    drawSide();
-    if (calm.matches) return;
-    const by = from - $("main").getBoundingClientRect().left;
-    if (by) $("main").animate({ transform: [`translateX(${by}px)`, "none"] }, { duration: 280, easing: EASE });
-    if (shown) $("side").animate({ transform: ["translateX(-28px)", "none"], opacity: [0, 1] }, { duration: 280, easing: EASE });
-  }
-  function start3() {
-    $("toggle").onclick = toggleSide;
-    $("shade").onclick = toggleSide;
-  }
-
-  // src/sidebar/rail.ts
-  var rail = { path: "", dir: "", on: null, box: null };
-  var cutOf = ([top, bottom]) => `inset(${top}px 0 ${$("spot").offsetHeight - bottom}px 0 round 10px)`;
-  function pickStage(dir) {
-    rail.dir = dir;
-    drawSide();
-  }
-  function drawSide() {
-    const path = decodeURIComponent(location.pathname).slice(1).replace(/\/$/, "").replace(/^src\/ast\b/, "src/parsing");
-    if (rail.path !== path) {
-      rail.path = path;
-      rail.dir = "";
-    }
-    const stages = [...$("stages").children], all = $("all-bytecodes");
-    const on = stages.find((b) => rail.dir ? b.dataset.dir === rail.dir : within(path, b.dataset.dir)) || (path === "bytecodes" ? all : null);
-    for (const b of [...stages, all]) {
-      b.classList.toggle("here", b === on);
-      if (b === on) b.setAttribute("aria-current", "true");
-      else b.removeAttribute("aria-current");
-    }
-    const spot = $("spot"), was = rail.on, from = rail.box, to = on && [on.offsetTop, on.offsetTop + on.offsetHeight];
-    rail.on = on;
-    rail.box = to;
-    spot.style.opacity = on ? "1" : "0";
-    if (!on || !to) return;
-    const moving2 = spot.getAnimations().length ? getComputedStyle(spot).clipPath : "";
-    spot.style.clipPath = cutOf(to);
-    if (was === on || calm.matches || !document.documentElement.classList.contains("lively")) return;
-    for (const a of spot.getAnimations()) a.cancel();
-    if (from) {
-      const down = to[0] > from[0], far = Math.min(1, Math.abs(to[0] - from[0]) / 400), duration = 380 + 160 * far;
-      const reach = down ? [from[0] + (to[0] - from[0]) * 0.18, to[1] + 5] : [to[0] - 5, from[1] + (to[1] - from[1]) * 0.18];
-      const settle = down ? [to[0] + 4, to[1] - 1] : [to[0] + 1, to[1] - 4];
-      spot.animate([
-        { clipPath: moving2 || cutOf(from), easing: "cubic-bezier(.5, 0, .2, 1)" },
-        { clipPath: cutOf(reach), offset: 0.42, easing: "cubic-bezier(.4, 0, .1, 1)" },
-        { clipPath: cutOf(settle), offset: 0.78, easing: "ease-out" },
-        { clipPath: cutOf(to) }
-      ], { duration });
-      const a = was ? stages.indexOf(was) : -1, b = stages.indexOf(on), step = Math.sign(b - a);
-      if (a >= 0 && b >= 0) for (let k = a + step, n = 1; k !== b; k += step, n++) {
-        stages[k].firstElementChild?.animate({ color: ["var(--soft)", "#fff", "var(--soft)"], transform: ["none", `translateY(${step * 3}px)`, "none"] }, { duration: 260, delay: duration * 0.34 * n / Math.abs(b - a), easing: "ease-out" });
-      }
-    } else spot.animate({ clipPath: [cutOf([(to[0] + to[1]) / 2, (to[0] + to[1]) / 2]), cutOf(to)] }, { duration: 260, easing: EASE });
-    drawIcon(on.firstElementChild, from ? 150 : 40);
-  }
-  function drawIcon(svg, delay) {
-    svg.animate({ transform: ["scale(.8)", "scale(1.1)", "none"] }, { duration: 420, delay, easing: "ease-out", fill: "backwards" });
-    [...svg.querySelectorAll("path, circle, rect")].filter((x) => !x.matches(".solid, .dot")).forEach((x, i) => {
-      const size = Math.ceil(x.getTotalLength()) + 1;
-      x.animate({ strokeDasharray: [`${size} ${size}`, `${size} ${size}`], strokeDashoffset: [size, 0] }, { duration: 460, delay: delay + i * 45, easing: "cubic-bezier(.5, 0, .2, 1)", fill: "backwards" });
-    });
-  }
-  function start4() {
-    $("all-bytecodes").innerHTML = icon("bytes");
-    $("toggle").innerHTML = icon("files");
-    $("toggle").ariaPressed = String(document.documentElement.classList.contains("side"));
-    $("stages").innerHTML = RAIL.map(([name, label, dir]) => `<button data-dir="${dir}" data-name="${label}" aria-label="${label}">${icon(name)}</button>`).join("");
-    $("stages").addEventListener("click", (e) => {
-      const dir = closest(e, "button")?.dataset.dir;
-      if (!dir || !app.dirs) return;
-      if (!document.documentElement.classList.contains("side")) toggleSide();
-      opened.add("src").add(dir);
-      drawTree();
-      const i = tree.items.findIndex((x) => x.path === dir);
-      tree.host.scrollTop = (i - tree.items[i].depth) * ROW;
-      tree.render(true);
-      pickStage(dir);
-      if (calm.matches) return;
-      for (const row of tree.inner.children) {
-        const n = +row.dataset.i - i;
-        if (n >= 0 && n < 30) row.animate({ opacity: [0, 1], transform: ["translateX(-14px)", "none"] }, { duration: 260, delay: n * 14, easing: EASE, fill: "backwards" });
-      }
-    });
-    addEventListener("resize", drawSide);
-  }
-
-  // src/ui/page.ts
-  var calm = matchMedia("(prefers-reduced-motion: reduce)");
-  var moving;
-  function swap(change, motion = app.motion || "go") {
-    const root = document.documentElement;
-    app.motion = "";
-    if (!app.shown || calm.matches || document.hidden || !document.startViewTransition) {
-      app.shown = true;
-      return Promise.resolve(change());
-    }
-    root.dataset.motion = motion;
-    const mine = moving = document.startViewTransition(async () => {
-      await change();
-    });
-    mine.ready.catch(() => {
-    });
-    mine.finished.catch(() => {
-    }).then(() => {
-      if (moving === mine) delete root.dataset.motion;
-    });
-    return mine.updateCallbackDone;
-  }
-  function page(html, title, top, trail = title ? '<a href="/">v8</a>' : `${count(app.files.length, "arquivo", "arquivos")} na revisão ${app.head.slice(0, 12)}`) {
-    $("file").hidden = $("find").hidden = true;
-    view.file = null;
-    app.listing = "";
-    $("map").hidden = true;
-    $("crumbs").innerHTML = trail;
-    markTiers("");
-    $("variants").innerHTML = $("tools").innerHTML = "";
-    $("name").textContent = title ? baseName(title) : "exodon";
-    $("place").innerHTML = !title ? "" : /^\/search/.test(location.pathname) ? icon("lens") : location.pathname === "/bytecodes" ? icon("bytes") : /^\/symbol/.test(location.pathname) ? icon("cube") : placeIcon(title);
-    drawSide();
-    $("page").hidden = false;
-    if (typeof html === "string") $("page").innerHTML = html;
-    else $("page").replaceChildren(html);
-    document.title = title ? `${title} · exodon` : "exodon";
-    scrollTo(0, top || 0);
-    drawProgress();
-  }
-  function drawProgress() {
-    const room = document.documentElement.scrollHeight - innerHeight, at = room > 0 ? Math.min(1, scrollY / room) : 0;
-    $("read").style.transform = `scaleX(${at})`;
-    $("percent").textContent = room > 0 && view.file ? `${Math.round(at * 100)}% de ${count(view.file.lines.length, "linha", "linhas")}` : "";
-    drawMap();
-  }
-
-  // src/pages/bytecodes.tsx
-  var Bytecodes = ({ groups }) => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsx("h1", { children: "Bytecodes" }),
-    /* @__PURE__ */ jsx("p", { class: "lead", children: "As instruções que o Ignition executa. Cada uma leva à implementação dela em todos os compiladores." }),
-    FAMILIES.filter(([f]) => groups.has(f)).map(([f]) => /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx("h2", { children: f }),
-      /* @__PURE__ */ jsx("ul", { class: "names", children: groups.get(f).map((n) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("a", { href: symbolURL(n), children: n }) })) })
-    ] }))
-  ] });
-  async function bytecodes(top) {
-    const visit2 = ++app.visit;
-    await booted;
-    if (visit2 !== app.visit) return;
-    const usual = app.bytecodes.map((b) => b[0]).filter((n) => !/^(Star\d|DebugBreak|Wide|ExtraWide|Illegal)/.test(n));
-    const groups = Map.groupBy(usual, (n) => FAMILIES.find(([, re]) => re.test(n))[0]);
-    return swap(() => visit2 === app.visit && page(/* @__PURE__ */ jsx(Bytecodes, { groups }), "Bytecodes", top));
-  }
-
-  // src/reader/Excerpt.tsx
-  function Excerpt({ file, line, most, end, title, note = "" }) {
-    const [from, to] = extent(file, line, end);
-    if (to - from + 1 <= most + 5) most += 5;
-    const rest = to - from + 1 - most;
-    return /* @__PURE__ */ jsxs("figure", { "data-path": file.path, "data-line": from, children: [
-      /* @__PURE__ */ jsxs("figcaption", { children: [
-        /* @__PURE__ */ jsx("b", { children: title }),
-        /* @__PURE__ */ jsx("span", { children: note })
-      ] }),
-      /* @__PURE__ */ jsxs("div", { class: "panel", children: [
-        /* @__PURE__ */ jsxs("a", { class: "source", href: urlOf(file.path, line), children: [
-          file.path,
-          " ",
-          /* @__PURE__ */ jsx("span", { children: line })
-        ] }),
-        /* @__PURE__ */ jsx("pre", { html: snippet(file, from, to, most) }),
-        rest > 0 && /* @__PURE__ */ jsxs("a", { class: "more", href: urlOf(file.path, from), children: [
-          "continua por mais ",
-          rest,
-          " ",
-          rest === 1 ? "linha" : "linhas"
-        ] })
-      ] })
-    ] });
-  }
-
-  // src/pages/home.tsx
-  async function journey(name) {
-    const s = await getJSON("symbol", { name });
-    const steps = (s.trail?.steps || []).filter((x) => x.label in TIERS).slice(2);
-    const files = await Promise.all(steps.map((x) => loaded(x.path)));
-    return /* @__PURE__ */ jsxs(Fragment, { children: [
-      steps.map((x, i) => /* @__PURE__ */ jsx(Excerpt, { file: files[i], line: x.line, most: 9, title: x.label, note: TIERS[x.label] })),
-      /* @__PURE__ */ jsxs("p", { class: "lead", children: [
-        "O bytecode aqui é ",
-        /* @__PURE__ */ jsx("a", { href: symbolURL(name), children: name }),
-        ". A página dele mostra o caminho completo e os usos."
-      ] })
-    ] });
-  }
-  async function pick(name, button) {
-    sessionStorage.journey = name;
-    const visit2 = app.visit, body = await journey(name);
-    if (visit2 !== app.visit || sessionStorage.journey !== name) return;
-    swap(() => {
-      if (visit2 !== app.visit || sessionStorage.journey !== name) return;
-      $("journey")?.replaceChildren(body);
-      markTiers(name);
-      $("expression").textContent = button.firstChild.textContent;
-      for (const x of document.querySelectorAll("[data-journey]")) x.setAttribute("aria-pressed", String(x === button));
-    }, "journey");
-  }
-  var Home = ({ code: code2, name, body }) => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsxs("section", { id: "hero", children: [
-      /* @__PURE__ */ jsx("v8-art", { "aria-hidden": "true", children: /* @__PURE__ */ jsx("canvas", {}) }),
-      /* @__PURE__ */ jsxs("h1", { children: [
-        "O que o V8",
-        /* @__PURE__ */ jsx("br", {}),
-        "faz com",
-        /* @__PURE__ */ jsx("br", {}),
-        /* @__PURE__ */ jsx("span", { id: "expression", children: code2 }),
-        /* @__PURE__ */ jsx("i", { class: "caret" })
-      ] }),
-      /* @__PURE__ */ jsx("p", { class: "lead", children: "Quanto mais o código roda, mais compiladores entram em cena. Escolha uma expressão e leia o trecho real de cada um deles." }),
-      /* @__PURE__ */ jsx("ul", { id: "menu", children: JOURNEYS.map(([js, n]) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { "data-journey": n, "aria-pressed": n === name, onClick: (e) => pick(n, e.currentTarget), children: [
-        /* @__PURE__ */ jsx("strong", { children: js }),
-        /* @__PURE__ */ jsx("span", { children: n })
-      ] }) })) })
-    ] }),
-    /* @__PURE__ */ jsx("div", { id: "journey", class: "steps", children: body }),
-    /* @__PURE__ */ jsx("div", { class: "parts", children: STAGES.map(([stage, what, files]) => /* @__PURE__ */ jsxs("section", { children: [
-      /* @__PURE__ */ jsx("h2", { children: /* @__PURE__ */ jsx("a", { href: `/${dirName(files[0])}`, children: stage }) }),
-      /* @__PURE__ */ jsx("p", { children: what }),
-      /* @__PURE__ */ jsx("ul", { children: files.filter((p) => app.set.has(p)).map((p) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("a", { href: urlOf(p), children: baseName(p) }) })) })
-    ] })) })
-  ] });
-  function revealHome() {
-    app.at = "";
-    tree.active = -1;
-    tree.render(true);
-  }
-  async function home(top) {
-    const visit2 = ++app.visit;
-    const [code2, name] = JOURNEYS.find((j) => j[1] === sessionStorage.journey) || JOURNEYS[0];
-    const [body] = await Promise.all([journey(name), booted]);
-    if (visit2 !== app.visit) return;
-    return swap(() => {
-      if (visit2 !== app.visit) return;
-      revealHome();
-      page(/* @__PURE__ */ jsx(Home, { code: code2, name, body }), "", top);
-      markTiers(name);
-    });
-  }
-
-  // src/ui/hits.tsx
-  var Hit = ({ path, hit: [line, col, len, text] }) => {
-    const cut = Math.max(Math.min(col, text.length - text.trimStart().length), col - 60), s = text.slice(cut).trimEnd(), at = col - cut;
-    return /* @__PURE__ */ jsxs("a", { class: "hit", href: urlOf(path, line), children: [
-      /* @__PURE__ */ jsx("span", { children: line }),
-      /* @__PURE__ */ jsxs("code", { children: [
-        s.slice(0, at),
-        /* @__PURE__ */ jsx("mark", { children: s.slice(at, at + len) }),
-        s.slice(at + len)
-      ] })
-    ] });
-  };
-  var HitGroup = ({ file }) => /* @__PURE__ */ jsxs("div", { class: "hits", children: [
-    /* @__PURE__ */ jsxs("h4", { children: [
-      /* @__PURE__ */ jsx("a", { href: urlOf(file.path), children: baseName(file.path) }),
-      " ",
-      /* @__PURE__ */ jsx("span", { children: dirName(file.path).slice(0, -1) }),
-      /* @__PURE__ */ jsx("b", { children: file.hits.length })
-    ] }),
-    file.hits.map((hit) => /* @__PURE__ */ jsx(Hit, { path: file.path, hit }))
-  ] });
-  function Hits({ files, limit, layered }) {
-    const out = [];
-    let n = 0, i = 0, layer = "";
-    for (; i < files.length && n < limit; i++) {
-      if (layered && files[i].layer !== layer) out.push(/* @__PURE__ */ jsx("h3", { children: layer = files[i].layer }));
-      out.push(/* @__PURE__ */ jsx(HitGroup, { file: files[i] }));
-      n += files[i].hits.length;
-    }
-    const rest = files.slice(i);
-    return /* @__PURE__ */ jsxs(Fragment, { children: [
-      out,
-      rest.length > 0 && /* @__PURE__ */ jsxs("button", { id: "more", onClick: (e) => e.currentTarget.replaceWith(/* @__PURE__ */ jsx(Hits, { files: rest, limit: 1e3, layered })), children: [
-        "Mostrar mais ",
-        count(rest.length, "arquivo", "arquivos")
-      ] })
-    ] });
-  }
-
-  // src/pages/symbol.tsx
-  var scopeOf = (d) => d.scope.split("::").filter((x) => x && !x.startsWith("__anon") && x !== "v8" && x !== "internal").join("::");
-  var Lead = ({ found, files }) => /* @__PURE__ */ jsx("p", { class: "lead", children: found.trail ? `${found.trail.title}. Abaixo, o código de cada etapa por onde ele passa.` : found.defs.length ? `Definido em ${count(files, "arquivo", "arquivos")}.` : "Sem definição no índice, só usos." });
-  var SymbolPage = ({ name, found, all, steps, shown, others, layers, files }) => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsx("h1", { class: "quiet", children: name }),
-    /* @__PURE__ */ jsx(Lead, { found, files }),
-    steps.length > 0 && /* @__PURE__ */ jsx("div", { class: "steps", children: steps.map(([x, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: x.line, most: 28, title: x.label, note: TIERS[x.label] || x.note })) }),
-    shown.map(([d, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: d.line, most: 28, end: d.end, title: scopeOf(d) || d.kind })),
-    others.length > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx("h2", { children: steps.length || shown.length ? "Outras definições" : "Definições" }),
-      /* @__PURE__ */ jsx("ul", { class: "others", children: others.map((d) => /* @__PURE__ */ jsxs("li", { children: [
-        /* @__PURE__ */ jsx("a", { href: urlOf(d.path, d.line), children: scopeOf(d) || d.kind }),
-        d.decl ? " declaração" : "",
-        " ",
-        /* @__PURE__ */ jsx("span", { children: d.path })
-      ] })) })
-    ] }),
-    /* @__PURE__ */ jsx("h2", { children: count(layers.reduce((n, f) => n + f.hits.length, 0), "uso", "usos") }),
-    /* @__PURE__ */ jsxs("label", { class: "option", children: [
-      /* @__PURE__ */ jsx("input", { type: "checkbox", id: "everywhere", checked: all, onChange: (e) => {
-        localStorage.everywhere = e.currentTarget.checked ? "1" : "0";
-        route({ top: scrollY });
-      } }),
-      " Incluir testes e outras arquiteturas"
-    ] }),
-    /* @__PURE__ */ jsx(Hits, { files: layers, limit: 300, layered: true })
-  ] });
-  async function symbol(name, at, top) {
-    const visit2 = ++app.visit;
-    const found = await getJSON("symbol", { name, ...at }).catch(() => null);
-    if (visit2 !== app.visit) return;
-    if (!found || !found.defs.length && !found.refs.total) return page(/* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx("h1", { children: name }),
-      /* @__PURE__ */ jsx("p", { children: "Este nome não aparece no código do V8." })
-    ] }), name);
-    const all = localStorage.everywhere === "1";
-    const mine = (x) => all || (!x.arch || x.arch === "x64") && !x.test && !x.path.startsWith("test/");
-    const steps = found.trail ? found.trail.steps.filter((x) => all || !FOREIGN.test(x.note)) : [];
-    const defs = found.defs.filter(mine).filter((d) => !steps.some((x) => x.path === d.path && x.line === d.line));
-    const real = defs.filter((d) => !d.decl), shown = steps.length ? [] : (real.length ? real : defs).slice(0, 3);
-    const others = defs.filter((d) => !shown.includes(d)).slice(0, 40);
-    const get = (p) => loaded(p).catch(() => null);
-    const [stepFiles, defFiles] = await Promise.all([Promise.all(steps.map((x) => get(x.path))), Promise.all(shown.map((d) => get(d.path)))]);
-    if (visit2 !== app.visit) return;
-    const layers = [...Map.groupBy(found.refs.files.filter(mine), (f) => f.layer).values()].flat();
-    return swap(() => {
-      if (visit2 !== app.visit) return;
-      page(/* @__PURE__ */ jsx(SymbolPage, { name, found, all, steps: steps.map((x, i) => [x, stepFiles[i]]), shown: shown.map((d, i) => [d, defFiles[i]]), others, layers, files: new Set(found.defs.filter(mine).map((d) => d.path)).size }), name, top);
-      const code2 = name.replace(/^(Visit|k)(?=[A-Z])/, "");
-      if (app.bytecodes.some((b) => b[0] === code2)) markTiers(code2);
-    });
-  }
-
-  // src/reader/follow.ts
-  var columnOf = (at) => at.col === void 0 ? {} : { col: at.col };
-  async function follow(at, from, apart) {
-    let target;
-    if (at.include) {
-      const path = [at.name, "include/" + at.name, dirName(from) + at.name, "src/" + at.name].find((p) => app.set.has(p));
-      if (!path) return;
-      target = urlOf(path);
-    } else {
-      const where = { qual: at.qual, path: from, line: at.line };
-      const defs = await getJSON("def", { name: at.name, ...where, ...columnOf(at) }).catch(() => []);
-      const here = defs.find((d) => d.path === from && d.line === at.line);
-      const there = defs.find((d) => d !== here);
-      target = there && (!here || here.decl && !there.decl) ? urlOf(there.path, there.line) : symbolURL(at.name, where);
-    }
-    if (apart) {
-      open(target, "_blank");
-      return;
-    }
-    remember();
-    history.pushState(null, "", target);
-    await route();
-    if (!view.file || at.include) return;
-    view.word = at.name;
-    repaintMarks();
-  }
-  var press = null;
-  function start5() {
-    code.addEventListener("pointerdown", (e) => {
-      if (e.button) return;
-      view.all = false;
-      press = { x: e.clientX, y: e.clientY };
-      view.selecting = true;
-      hideCard();
-    });
-    addEventListener("pointerup", (e) => {
-      view.selecting = false;
-      if (!press) return;
-      const moved = Math.abs(e.clientX - press.x) + Math.abs(e.clientY - press.y) > 4;
-      press = null;
-      if (moved || !(e.target instanceof Node) || !code.contains(e.target) || closest(e, "a") || getSelection()?.isCollapsed === false) return;
-      const at = locate(e);
-      if (!at) return;
-      if (at.gutter) {
-        const start18 = e.shiftKey && view.range ? view.range[0] : at.line;
-        return go(reading().path, Math.min(start18, at.line), { end: Math.max(start18, at.line), top: scrollY });
-      }
-      if ((at.link || at.include) && at.name !== void 0) return follow({ ...at, name: at.name }, reading().path, e.ctrlKey || e.metaKey);
-      view.word = at.name || "";
-      repaintMarks();
-    });
-  }
-
-  // src/reader/card.ts
-  var hoverTimer = 0;
-  var leaveTimer = 0;
-  var hoverAt = "";
-  var card = $("card");
-  function hideCard() {
-    clearTimeout(hoverTimer);
-    clearTimeout(leaveTimer);
-    hoverAt = "";
-    card.hidden = true;
-  }
-  function leaveCard() {
-    clearTimeout(hoverTimer);
-    clearTimeout(leaveTimer);
-    leaveTimer = setTimeout(hideCard, 160);
-  }
-  function setLink(at) {
-    const next = (at?.link || at?.include) && at.name !== void 0 ? { ...at, name: at.name } : null;
-    if (view.link?.line === next?.line && view.link?.col === next?.col) return;
-    view.link = next;
-    code.classList.toggle("linking", !!next);
-    repaintMarks();
-  }
-  function hover(key, at, from, rect) {
-    if (key === hoverAt) return clearTimeout(leaveTimer);
-    if (!key) {
-      if (hoverAt) {
-        hoverAt = "";
-        leaveCard();
-      }
-      return;
-    }
-    clearTimeout(hoverTimer);
-    clearTimeout(leaveTimer);
-    hoverAt = key;
-    if (at && from && rect) hoverTimer = setTimeout(() => showCard(at, key, from, rect()), 260);
-  }
-  var inExcerpt = (el) => {
-    const token = closest(el instanceof Element ? el : null, "#page figure i:is(.t6, .t7, .t8, .t9)"), figure = token?.closest("figure"), pre = token?.closest("pre");
-    if (!token || !figure || !pre || !/^\w+$/.test(token.textContent ?? "")) return null;
-    const path = figure.dataset.path, line = figure.dataset.line;
-    const r = document.createRange();
-    r.setStart(pre, 0);
-    r.setEndBefore(token);
-    const before = r.toString();
-    const at = { name: token.textContent, line: +line + before.split("\n").length - 1, qual: /(\w+)(?:<[^<>]*>)?::$/.exec(before)?.[1] || "" };
-    return { token, path, at };
-  };
-  async function showCard(at, key, from, r) {
-    const defs = await getJSON("def", { name: at.name, qual: at.qual, path: from, line: at.line, ...columnOf(at) }).catch(() => []);
-    const d = defs.find((d2) => d2.path !== from || d2.line !== at.line);
-    if (!d || hoverAt !== key) return;
-    const file = await load(d.path);
-    if (hoverAt !== key) return;
-    const others = defs.filter((x) => x !== d && !x.exact && (x.path !== from || x.line !== at.line));
-    card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">Também pode ser ${others.map((x) => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split("::").pop() || baseName(x.path))}</a>`).join("")}</p>` : ""}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a><a href="${symbolURL(at.name, { qual: at.qual, path: from, line: at.line })}">Ver usos</a></p>`;
-    card.hidden = false;
-    card.style.left = Math.max(12, Math.min(r.left - 16, innerWidth - card.offsetWidth - 12)) + "px";
-    card.style.top = (r.bottom + 4 + card.offsetHeight < innerHeight ? r.bottom + 4 : Math.max(HEAD, r.top - card.offsetHeight - 4)) + "px";
-  }
-  function start6() {
-    card.addEventListener("pointerenter", () => clearTimeout(leaveTimer));
-    card.addEventListener("pointerleave", leaveCard);
-    code.addEventListener("pointermove", (e) => {
-      if (view.selecting) return;
-      const at = locate(e);
-      setLink(at);
-      const named = at?.link && at.name !== void 0 ? { ...at, name: at.name } : void 0;
-      hover(named ? `${named.line}:${named.col}` : "", named, view.file?.path, () => {
-        const r = code.getBoundingClientRect(), y = r.top + named.line * LINE - LINE;
-        return { left: r.left + view.gutter + columns(lineText(reading(), named.line), named.col ?? 0) * view.char - code.scrollLeft, top: y, bottom: y + LINE };
-      });
-    }, { passive: true });
-    code.addEventListener("pointerleave", () => {
-      setLink(null);
-      hover("");
-    });
-    $("page").addEventListener("click", (e) => {
-      const x = getSelection()?.isCollapsed !== false && inExcerpt(e.target);
-      if (x) follow(x.at, x.path, e.ctrlKey || e.metaKey);
-    });
-    $("page").addEventListener("pointerover", (e) => {
-      const x = inExcerpt(e.target);
-      hover(x ? `${x.path}:${x.at.line}:${x.at.name}` : "", x?.at, x?.path, () => x.token.getBoundingClientRect());
-    });
-  }
 
   // src/reader/outline.ts
   var outline = new List($("outline"), 28, (s) => [
@@ -1346,60 +776,13 @@
       else hi = mid;
     }
     if (lo - 1 !== outline.active && lo) outline.activate(lo - 1, true);
-    const s = items[lo - 1], where = $("within");
-    app.within = s?.line || 0;
-    if (where) {
-      const owner = s?.scope.split("::").pop() ?? "";
-      where.innerHTML = s ? `${/^[A-Z]/.test(owner) ? escapeHTML(owner) + "::" : ""}<b>${escapeHTML(s.name)}</b>` : "";
-      if (s) where.href = urlOf(view.file.path, s.line);
-    }
+    const s = items[lo - 1];
+    enclosing.value = s;
     markTiers(s && /^Visit[A-Z]/.test(s.name) ? s.name.slice(5) : s?.kind === "handler" ? s.name : "");
   }
-  function start7() {
+  function listenToOutline() {
     $("outline-filter").addEventListener("input", drawOutline);
   }
-
-  // src/model/match.ts
-  function scoreFile(q, i) {
-    const path = app.files[i], low = app.lower[i];
-    if (q.length > low.length) return -1;
-    const at = low.lastIndexOf(q), base = low.lastIndexOf("/") + 1;
-    let n = -path.length / 4 + (low.startsWith("src/") || low.startsWith("include/") ? 60 : 0) - (low.startsWith("test/") ? 60 : 0);
-    if (/(^|[/_.-])(arm|arm64|ia32|riscv|riscv32|riscv64|loong64|mips64|ppc|s390)([/_.-]|$)/.test(low)) n -= 30;
-    if (at >= 0) return n + 400 + (at === base ? 200 : at > base ? 100 : 0);
-    let j = q.length - 1, last = -2;
-    for (let k = low.length - 1; k >= 0 && j >= 0; k--) {
-      if (low[k] !== q[j]) continue;
-      n += k === base || /[/_.-]/.test(low[k - 1]) ? 14 : last === k + 1 ? 8 : -4;
-      last = k;
-      j--;
-    }
-    return j >= 0 || n < 40 ? -1 : n + 100;
-  }
-  function rankFiles(q) {
-    const hits = [], loose = [];
-    q = q.toLowerCase().replace(/\s+/g, "");
-    for (let i = 0; i < app.files.length; i++) {
-      const n = scoreFile(q, i);
-      if (n >= 0) (app.lower[i].includes(q) ? hits : loose).push([n, app.files[i]]);
-    }
-    return [q, (hits.length ? hits : loose).sort((a, b) => b[0] - a[0])];
-  }
-  async function matchFiles(name) {
-    const [q, hits] = rankFiles(name), asked = $("q").value.trim();
-    const work = Promise.all([...new Set(hits.slice(0, 300).map(([, path]) => dirName(path).slice(0, -1)))].slice(0, 8).map(weigh));
-    if (!await soon(work, 150)) work.then(() => {
-      if (location.pathname === "/search" && $("q").value.trim() === asked) runSearch(app.chosen);
-    });
-    const full = ([n, path]) => n + (stemOf(path).toLowerCase() === q || baseName(path).toLowerCase() === q ? 400 : 0) + (essentials.has(path) ? 160 : Math.max(-2, weights.get(path) ?? 0) * 8);
-    return hits.map((x) => [full(x), x[1]]).sort((a, b) => b[0] - a[0]).map(([, path]) => path);
-  }
-  var subsystem = (q) => {
-    const low = q.toLowerCase().replace(/^src\/|\/$/g, "");
-    if (low.length < 3) return "";
-    const names = (dir) => [baseName(dir), KNOWN_AS[dir] || ""].map((x) => x.toLowerCase());
-    return Object.keys(ESSENTIALS).find((dir) => names(dir).includes(low)) || Object.keys(ESSENTIALS).find((dir) => names(dir).some((x) => x.startsWith(low) && low.length > x.length * 0.6)) || "";
-  };
 
   // src/search/locator.ts
   var CITED = /([\w./+-]+\.(?:cc|cpp|c|h|tq|js|mjs|py|gn|gni|md))(?::|#L|\(|\s+(?:linha\s+|line\s+|L)?)(\d+)(?:-L?(\d+))?/;
@@ -1411,7 +794,7 @@
     m ||= CITED.exec(q);
     return m && { name: m[1], line: +m[2] || 0, end: +m[3] || 0 };
   }
-  var lastFile = () => app.last || recent().find((p) => app.set.has(p));
+  var lastFile = () => recent().find((p) => repo.set.has(p));
   async function filesNamed(name) {
     if (!name) {
       const last = lastFile();
@@ -1420,7 +803,7 @@
     const parts = name.split("/").filter((x) => x && x !== "." && x !== "..");
     if (parts.length > 1) for (let i = 0; i < parts.length; i++) {
       const path = parts.slice(i).join("/");
-      if (app.set.has(path)) return [path];
+      if (repo.set.has(path)) return [path];
     }
     return (await matchFiles(parts.join("/"))).slice(0, 10);
   }
@@ -1436,8 +819,9 @@
   }
 
   // src/search/peek.ts
+  var peeked = 0;
   async function peek(a) {
-    const host = $("peek"), turn = app.peeked = (app.peeked || 0) + 1;
+    const host = $("peek"), turn = ++peeked;
     if (!host) return;
     if (!a) return host.replaceChildren();
     const path = decodeURIComponent(a.pathname).slice(1), range = /^#L(\d+)(?:-L(\d+))?/.exec(a.hash);
@@ -1448,32 +832,59 @@
       return;
     }
     const file = await loaded(path).catch(() => null);
-    if (!file || turn !== app.peeked || !host.isConnected) return;
+    if (!file || turn !== peeked || !host.isConnected) return;
     const total = file.lines.length, line = Math.min(+(range?.[1] ?? 1) || 1, total), end = Math.min(+(range?.[2] ?? line) || line, total);
-    const start18 = range ? line - 8 : (entriesOf(file).find((s) => s.kind !== "macro")?.line || 1) - 3;
-    const from = Math.max(1, Math.min(start18, total - 26)), to = Math.min(total, from + 26);
-    const at = range && entriesOf(file).findLast((s) => s.line <= line && s.end >= line && s.end > s.line);
-    host.innerHTML = `<p><b>${escapeHTML(at?.name || baseName(path))}</b><span>${!range ? count(total, "linha", "linhas") : `${+range[1] > total ? "o arquivo termina na linha" : "linha"} ${line.toLocaleString("pt-BR")} de ${total.toLocaleString("pt-BR")}`}</span></p><pre>${Array.from({ length: to - from + 1 }, (_, i) => {
-      const n = from + i, start19 = lineStart(file, n);
-      return `<a href="${urlOf(path, n)}"${range && n >= line && n <= end ? ' class="aim"' : ""}><span>${n}</span>${paint(file, start19, start19 + lineText(file, n).length)}</a>`;
+    const start = range ? line - 8 : (entriesOf(file).find((s) => s.kind !== "macro")?.line || 1) - 3;
+    const from = Math.max(1, Math.min(start, total - 26)), to = Math.min(total, from + 26);
+    const at2 = range && entriesOf(file).findLast((s) => s.line <= line && s.end >= line && s.end > s.line);
+    host.innerHTML = `<p><b>${escapeHTML(at2?.name || baseName(path))}</b><span>${!range ? count(total, "linha", "linhas") : `${+range[1] > total ? "o arquivo termina na linha" : "linha"} ${line.toLocaleString("pt-BR")} de ${total.toLocaleString("pt-BR")}`}</span></p><pre>${Array.from({ length: to - from + 1 }, (_, i) => {
+      const n = from + i, start2 = lineStart(file, n);
+      return `<a href="${urlOf(path, n)}"${range && n >= line && n <= end ? ' class="aim"' : ""}><span>${n}</span>${paint(file, start2, start2 + lineText(file, n).length)}</a>`;
     }).join("")}</pre>`;
   }
 
-  // src/ui/order.tsx
-  function setOrder(order) {
-    localStorage.order = order;
-    for (const b of document.querySelectorAll("[data-order]")) b.setAttribute("aria-pressed", String(b.dataset.order === order));
-    drawTree();
-    if (location.pathname === "/search") runSearch();
-    else if (app.listing) drawListing();
-  }
-  var OrderSwitch = () => /* @__PURE__ */ jsxs("div", { class: "order", role: "group", "aria-label": "Ordem dos arquivos", children: [
-    /* @__PURE__ */ jsx("button", { "data-order": "weight", "aria-pressed": !byName(), title: "Essenciais primeiro, depois os mais usados e com mais código", onClick: () => setOrder("weight"), children: "Relevância" }),
-    /* @__PURE__ */ jsx("button", { "data-order": "name", "aria-pressed": byName(), onClick: () => setOrder("name"), children: "A–Z" })
+  // src/ui/hits.tsx
+  var Hit = ({ path, hit: [line, col, len, text] }) => {
+    const cut = Math.max(Math.min(col, text.length - text.trimStart().length), col - 60), s = text.slice(cut).trimEnd(), at2 = col - cut;
+    return /* @__PURE__ */ jsxs("a", { class: "hit", href: urlOf(path, line), children: [
+      /* @__PURE__ */ jsx("span", { children: line }),
+      /* @__PURE__ */ jsxs("code", { children: [
+        s.slice(0, at2),
+        /* @__PURE__ */ jsx("mark", { children: s.slice(at2, at2 + len) }),
+        s.slice(at2 + len)
+      ] })
+    ] });
+  };
+  var HitGroup = ({ file }) => /* @__PURE__ */ jsxs("div", { class: "hits", children: [
+    /* @__PURE__ */ jsxs("h4", { children: [
+      /* @__PURE__ */ jsx("a", { href: urlOf(file.path), children: baseName(file.path) }),
+      " ",
+      /* @__PURE__ */ jsx("span", { children: dirName(file.path).slice(0, -1) }),
+      /* @__PURE__ */ jsx("b", { children: file.hits.length })
+    ] }),
+    file.hits.map((hit) => /* @__PURE__ */ jsx(Hit, { path: file.path, hit }))
   ] });
+  function Hits({ files, limit, layered }) {
+    const out = [];
+    let n = 0, i = 0, layer = "";
+    for (; i < files.length && n < limit; i++) {
+      if (layered && files[i].layer !== layer) out.push(/* @__PURE__ */ jsx("h3", { children: layer = files[i].layer }));
+      out.push(/* @__PURE__ */ jsx(HitGroup, { file: files[i] }));
+      n += files[i].hits.length;
+    }
+    const rest = files.slice(i);
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      out,
+      rest.length > 0 && /* @__PURE__ */ jsxs("button", { id: "more", onClick: (e) => e.currentTarget.replaceWith(/* @__PURE__ */ jsx(Hits, { files: rest, limit: 1e3, layered })), children: [
+        "Mostrar mais ",
+        count(rest.length, "arquivo", "arquivos")
+      ] })
+    ] });
+  }
 
   // src/search/search.tsx
   var searchAbort;
+  var results = { searching: false, chosen: 0, asked: "", most: 8, layers: /* @__PURE__ */ new Map() };
   var searchParams = () => ({ q: $("q").value, path: $("s-path")?.value, re: $("s-re")?.checked, case: $("s-case")?.checked, tests: $("s-tests")?.checked });
   var Option = ({ id, children }) => /* @__PURE__ */ jsxs("label", { class: "option", children: [
     /* @__PURE__ */ jsx("input", { type: "checkbox", id }),
@@ -1494,14 +905,14 @@
     /* @__PURE__ */ jsx("div", { id: "lines" })
   ] });
   function drawSearch(p) {
-    ++app.visit;
+    begin();
     page(/* @__PURE__ */ jsx(SearchPage, {}), "Procurar");
     $("s-path").value = p.path || "";
     for (const k of ["re", "case", "tests"]) $(`s-${k}`).checked = p[k] === "true";
   }
   async function openSearch(p, top) {
     $("q").value = p.q || "";
-    app.shown = true;
+    motion.shown = true;
     drawSearch(p);
     $("q").focus();
     await runSearch();
@@ -1509,12 +920,12 @@
   }
   var KINDS = { function: "função", class: "classe", enumerator: "valor de enum", member: "campo", variable: "variável", typedef: "tipo", using: "tipo", alias: "tipo", type: "tipo", builtin: "builtin", namespace: "namespace" };
   function Lit({ name, q }) {
-    const low = name.toLowerCase(), want = (q || "").toLowerCase().replace(/\s+/g, ""), at = want ? low.indexOf(want) : -1;
+    const low = name.toLowerCase(), want = (q || "").toLowerCase().replace(/\s+/g, ""), at2 = want ? low.indexOf(want) : -1;
     if (!want) return /* @__PURE__ */ jsx(Fragment, { children: name });
-    if (at >= 0) return /* @__PURE__ */ jsxs(Fragment, { children: [
-      name.slice(0, at),
-      /* @__PURE__ */ jsx("u", { children: name.slice(at, at + want.length) }),
-      name.slice(at + want.length)
+    if (at2 >= 0) return /* @__PURE__ */ jsxs(Fragment, { children: [
+      name.slice(0, at2),
+      /* @__PURE__ */ jsx("u", { children: name.slice(at2, at2 + want.length) }),
+      name.slice(at2 + want.length)
     ] });
     const parts = [];
     let k = 0;
@@ -1551,7 +962,7 @@
     ] }),
     /* @__PURE__ */ jsxs("div", { children: [
       /* @__PURE__ */ jsx("h2", { children: "Vá direto" }),
-      /* @__PURE__ */ jsx("ul", { class: "tips", children: TIPS(sample).map(([text, what, key]) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { "data-try": text, children: [
+      /* @__PURE__ */ jsx("ul", { class: "tips", children: TIPS(sample).map(([text, what, key]) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { "data-try": text, onClick: () => ask(text), children: [
         /* @__PURE__ */ jsx("b", { children: text }),
         /* @__PURE__ */ jsx("span", { children: what }),
         key && /* @__PURE__ */ jsx("kbd", { children: key })
@@ -1565,13 +976,16 @@
       ] })
     ] })
   ] });
-  var Groups = ({ groups, left }) => /* @__PURE__ */ jsx("div", { children: groups.map(([title, items, q]) => /* @__PURE__ */ jsxs(Fragment, { children: [
+  var Groups = ({ groups, left }) => /* @__PURE__ */ jsx("div", { children: groups.map(([title2, items, q]) => /* @__PURE__ */ jsxs(Fragment, { children: [
     /* @__PURE__ */ jsxs("div", { class: "group", children: [
-      /* @__PURE__ */ jsx("h2", { children: title }),
-      title === "Arquivos" && /* @__PURE__ */ jsx(OrderSwitch, {})
+      /* @__PURE__ */ jsx("h2", { children: title2 }),
+      title2 === "Arquivos" && /* @__PURE__ */ jsx(OrderSwitch, {})
     ] }),
     /* @__PURE__ */ jsx(Choices, { items, q }),
-    title === "Arquivos" && left > 0 && /* @__PURE__ */ jsxs("button", { id: "more-files", children: [
+    title2 === "Arquivos" && left > 0 && /* @__PURE__ */ jsxs("button", { id: "more-files", onClick: () => {
+      results.most += 40;
+      runSearch();
+    }, children: [
       "Mostrar mais ",
       Math.min(40, left),
       " de ",
@@ -1580,14 +994,14 @@
   ] })) });
   async function runSearch(keep) {
     searchAbort?.abort();
-    const { signal } = searchAbort = new AbortController();
+    const { signal: signal2 } = searchAbort = new AbortController();
     const found = () => $("found");
     const p = searchParams(), q = p.q.trim();
-    $("tools").replaceChildren();
-    const entitle = (text2) => {
-      $("asked").textContent = $("name").textContent = text2;
+    tools.value = null;
+    const entitle2 = (text2) => {
+      $("asked").textContent = title.value = text2;
     };
-    entitle(q || "Procurar");
+    entitle2(q || "Procurar");
     history.replaceState(history.state, "", "/search?" + query(p));
     const link = /(?:\/blob\/[^/]+\/|\+\/[^:]+:(?:v8\/)?)([\w./+-]+)/.exec(q);
     const only = (body, look) => {
@@ -1600,43 +1014,43 @@
     };
     if (link) return only(/* @__PURE__ */ jsx(Choices, { items: [fileChoice(+(/(?:#L?|;l=)(\d+)/.exec(q)?.[1] || 0))({ path: link[1] })] }));
     await booted;
-    if (signal.aborted) return;
-    if (!q) return only(/* @__PURE__ */ jsx(Start, { list: recent().filter((x) => app.set.has(x)).slice(0, 12), sample: baseName(lastFile() || "src/heap/heap.cc") }));
-    const place = p.re ? null : locator(q), paths = place ? await filesNamed(place.name) : [];
-    if (signal.aborted) return;
-    if (place && paths.length && place.inner !== void 0) {
+    if (signal2.aborted) return;
+    if (!q) return only(/* @__PURE__ */ jsx(Start, { list: recent().filter((x) => repo.set.has(x)).slice(0, 12), sample: baseName(lastFile() || "src/heap/heap.cc") }));
+    const place2 = p.re ? null : locator(q), paths = place2 ? await filesNamed(place2.name) : [];
+    if (signal2.aborted) return;
+    if (place2 && paths.length && place2.inner !== void 0) {
       const file = await loaded(paths[0]).catch(() => null);
-      if (signal.aborted) return;
-      if (!place.inner) entitle(`Dentro de ${baseName(paths[0])}`);
-      const list = file ? innerChoices(file, place.inner) : [];
-      return only(list.length ? /* @__PURE__ */ jsx(Choices, { items: list, q: place.inner.split(":").pop() }) : /* @__PURE__ */ jsxs("p", { class: "lead", children: [
+      if (signal2.aborted) return;
+      if (!place2.inner) entitle2(`Dentro de ${baseName(paths[0])}`);
+      const list = file ? innerChoices(file, place2.inner) : [];
+      return only(list.length ? /* @__PURE__ */ jsx(Choices, { items: list, q: place2.inner.split(":").pop() }) : /* @__PURE__ */ jsxs("p", { class: "lead", children: [
         "Nada com esse nome em ",
         baseName(paths[0]),
         "."
       ] }), list.length);
     }
-    if (place && paths.length) {
-      if (!place.line && !place.name) entitle(`Linha de ${baseName(paths[0])}`);
-      const { line = 0, end = 0 } = place;
+    if (place2 && paths.length) {
+      if (!place2.line && !place2.name) entitle2(`Linha de ${baseName(paths[0])}`);
+      const { line = 0, end = 0 } = place2;
       return only(/* @__PURE__ */ jsx(Choices, { items: paths.map((path) => ({ href: urlOf(path, line) + (end > line ? "-L" + end : ""), name: baseName(path) + (line ? ":" + line + (end > line ? "-" + end : "") : ""), note: dirName(path).slice(0, -1) })) }), true);
     }
     const folders = p.re ? [] : foldersNamed(q, q.endsWith("/") ? 12 : 4);
     if (q.endsWith("/") && folders.length) return only(/* @__PURE__ */ jsx(Choices, { items: folders }), true);
     const name = q;
     const all = p.re ? [] : await matchFiles(name), part = p.re ? "" : subsystem(name), key = essentialsOf(part);
-    if (signal.aborted) return;
-    if (app.asked !== q) {
-      app.asked = q;
-      app.most = 8;
+    if (signal2.aborted) return;
+    if (results.asked !== q) {
+      results.asked = q;
+      results.most = 8;
     }
     const rest = familiesOf(all.filter((path) => !key.some((x) => x.path === path)));
     if (byName()) rest.sort((a, b) => a.label.localeCompare(b.label));
-    const files = rest.slice(0, app.most);
+    const files = rest.slice(0, results.most);
     const [symbols, text] = await Promise.all([
-      p.re || /[/.]|-/.test(name) ? [] : getJSON("symbols", { q: name }, signal).catch(() => []),
-      q.length < 2 ? null : getJSON("search", p, signal).catch((e) => ({ failed: e.message }))
+      p.re || /[/.]|-/.test(name) ? [] : getJSON("symbols", { q: name }, signal2).catch(() => []),
+      q.length < 2 ? null : getJSON("search", p, signal2).catch((e) => ({ failed: e.message }))
     ]);
-    if (signal.aborted || !$("found")) return;
+    if (signal2.aborted || !$("found")) return;
     const failed = text && "failed" in text ? text.failed : "", hit = text && "total" in text ? text : null;
     const some = symbols.slice(0, 8).map((x) => ({ icon: symbolIcon(x.kind), href: urlOf(x.path, x.line), name: x.name, note: `${KINDS[x.kind] || x.kind} em ${baseName(x.path)}` }));
     const groups = [
@@ -1652,19 +1066,17 @@
     if (failed) $("status").textContent = p.re ? "Regex inválida: " + failed.split("\n").pop().replace("error: ", "") : "A busca falhou. O servidor ainda está rodando?";
     else if (hit) $("status").textContent = hit.total ? `${count(hit.total, "linha", "linhas")} de código` + (hit.shown < hit.total ? `, as primeiras ${hit.shown.toLocaleString("pt-BR")} abaixo` : "") : "Nenhuma linha de código";
     const hits = (files2) => files2.reduce((n, f) => n + f.hits.length, 0);
-    app.layers = new Map([...Map.groupBy(hit?.files || [], (f) => f.layer)].sort((a, b) => hits(b[1]) - hits(a[1])));
-    if (hit?.total && groups.length) $("tools").replaceChildren(
-      /* @__PURE__ */ jsxs("button", { id: "to-lines", children: [
-        count(hit.total, "linha", "linhas"),
-        " de código",
-        /* @__PURE__ */ jsx("svg", { viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M8 3v9.5M4 8.8l4 4 4-4" }) })
-      ] })
-    );
+    results.layers = new Map([...Map.groupBy(hit?.files || [], (f) => f.layer)].sort((a, b) => hits(b[1]) - hits(a[1])));
+    if (hit?.total && groups.length) tools.value = /* @__PURE__ */ jsxs("button", { id: "to-lines", onClick: () => $("options")?.scrollIntoView({ behavior: calm.matches ? "auto" : "smooth" }), children: [
+      count(hit.total, "linha", "linhas"),
+      " de código",
+      /* @__PURE__ */ jsx("svg", { viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M8 3v9.5M4 8.8l4 4 4-4" }) })
+    ] });
     drawSpread("");
     choose(keep ?? 0);
   }
   function drawSpread(only) {
-    const layers = [...app.layers].map(([layer, files]) => [layer, files.reduce((n, f) => n + f.hits.length, 0)]);
+    const layers = [...results.layers].map(([layer, files]) => [layer, files.reduce((n, f) => n + f.hits.length, 0)]);
     $("spread").replaceChildren(...layers.length > 1 ? layers.map(([layer, n]) => /* @__PURE__ */ jsxs("button", { "data-layer": layer, "aria-pressed": layer === only, onClick: (e) => {
       drawSpread(e.currentTarget.getAttribute("aria-pressed") === "true" ? "" : layer);
       choose(0);
@@ -1673,18 +1085,18 @@
       " ",
       /* @__PURE__ */ jsx("small", { children: n })
     ] })) : []);
-    $("lines").replaceChildren(/* @__PURE__ */ jsx(Hits, { files: only ? app.layers.get(only) ?? [] : [...app.layers.values()].flat(), limit: 150, layered: true }));
+    $("lines").replaceChildren(/* @__PURE__ */ jsx(Hits, { files: only ? results.layers.get(only) ?? [] : [...results.layers.values()].flat(), limit: 150, layered: true }));
   }
   function choose(i) {
     const all = document.querySelectorAll(".results li > a, #lines .hit");
     document.querySelector(".chosen")?.classList.remove("chosen");
-    app.chosen = Math.max(0, Math.min(i, all.length - 1));
-    const a = all[app.chosen];
+    results.chosen = Math.max(0, Math.min(i, all.length - 1));
+    const a = all[results.chosen];
     a?.classList.add("chosen");
     if (i) a?.scrollIntoView({ block: "nearest" });
     if (!a || a.closest(".results")) peek(a);
   }
-  function start8() {
+  function listenToSearch() {
     document.addEventListener("pointermove", (e) => {
       const a = closest(e, ".peeking .results li > a");
       if (a && !a.classList.contains("chosen") && (e.movementX || e.movementY)) choose([...document.querySelectorAll(".results li > a")].indexOf(a));
@@ -1693,7 +1105,7 @@
       if (location.pathname !== "/search") {
         remember();
         history.pushState(null, "", "/search");
-        app.searching = true;
+        results.searching = true;
         drawSearch({});
       }
       runSearch();
@@ -1701,55 +1113,808 @@
     $("q").addEventListener("keydown", async (e) => {
       if (e.key === "Escape") {
         $("q").blur();
-        if (app.searching) history.back();
+        if (results.searching) history.back();
       } else if (location.pathname !== "/search") {
         if (e.key === "Enter" && !$("q").value) visit("/search");
       } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        choose(app.chosen + (e.key === "ArrowDown" ? 1 : -1));
+        choose(results.chosen + (e.key === "ArrowDown" ? 1 : -1));
       } else if (e.key === "Enter") {
         document.querySelector(".chosen")?.click();
       }
     });
-    $("top").addEventListener("submit", (e) => e.preventDefault());
   }
 
-  // src/router.ts
+  // src/ui/order.tsx
+  var Choice = ({ value, label, hint }) => /* @__PURE__ */ jsx("button", { "data-order": value, "aria-pressed": () => order.value === value, title: hint, onClick: () => {
+    order.value = value;
+  }, children: label });
+  var OrderSwitch = () => /* @__PURE__ */ jsxs("div", { class: "order", role: "group", "aria-label": "Ordem dos arquivos", children: [
+    /* @__PURE__ */ jsx(Choice, { value: "weight", label: "Relevância", hint: "Essenciais primeiro, depois os mais usados e com mais código" }),
+    /* @__PURE__ */ jsx(Choice, { value: "name", label: "A–Z" })
+  ] });
+  function followOrder() {
+    watch(order, (value) => {
+      localStorage.order = value;
+      drawTree();
+      if (location.pathname === "/search") runSearch();
+      else if (listing.peek()) drawListing();
+    });
+  }
+
+  // src/pages/folder.tsx
+  var VIEWS = [["cols", "Colunas"], ["rows", "Lista"]];
+  var Folder = ({ path }) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("a", { class: "dir", href: `/${path}/`, children: [
+    /* @__PURE__ */ jsx(Icon, { name: FOLDER_ICONS[path] || "folder" }),
+    /* @__PURE__ */ jsx("span", { children: baseName(path) }),
+    /* @__PURE__ */ jsx("small", { children: KNOWN_AS[path] || "" }),
+    /* @__PURE__ */ jsx("em", { children: count(sizeOf(path), "arquivo", "arquivos") })
+  ] }) });
+  var Listing = ({ path }) => {
+    const d = dirs().get(path), up = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      path && /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("a", { href: `/${up}${path.includes("/") ? "/" : ""}`, children: [
+        /* @__PURE__ */ jsx(Icon, { name: "up" }),
+        /* @__PURE__ */ jsx("span", { children: ".." })
+      ] }) }),
+      d.dirs.filter((p) => !late(p)).map((p) => /* @__PURE__ */ jsx(Folder, { path: p })),
+      inOrder(familiesOf(d.files)).map((x) => /* @__PURE__ */ jsxs("li", { children: [
+        /* @__PURE__ */ jsxs("a", { href: urlOf(x.path), children: [
+          x.files.length > 1 ? /* @__PURE__ */ jsx(Icon, { name: "pair" }) : /* @__PURE__ */ jsx(FileIcon, { path: x.path }),
+          /* @__PURE__ */ jsx("span", { children: /* @__PURE__ */ jsx(Tinted, { name: x.label }) })
+        ] }),
+        x.files.length > 1 && /* @__PURE__ */ jsx("nav", { children: /* @__PURE__ */ jsx(ExtLinks, { files: x.files }) })
+      ] })),
+      d.dirs.filter(late).map((p) => /* @__PURE__ */ jsx(Folder, { path: p }))
+    ] });
+  };
+  function drawListing() {
+    const path = listing.peek(), d = dirs().get(path), host = $("listing");
+    if (!d || !host) return;
+    if (!byName() && !weights.has(d.files[0])) weigh(path);
+    host.replaceChildren(/* @__PURE__ */ jsx(Listing, { path }));
+  }
+  var listing = signal("");
+  var layout = signal(localStorage.view === "rows" ? "rows" : "cols");
+  var pickLayout = (view2) => {
+    localStorage.view = view2;
+    swap(() => {
+      layout.value = view2;
+    }, "journey");
+  };
+  var Views = () => /* @__PURE__ */ jsx("div", { class: "views", children: VIEWS.map(([view2, name]) => /* @__PURE__ */ jsx("button", { "data-view": view2, title: name, "aria-label": name, "aria-pressed": () => layout.value === view2, onClick: () => pickLayout(view2), children: /* @__PURE__ */ jsx(Icon, { name: view2 }) })) });
+  var Directory = ({ path, stage }) => {
+    const key = essentialsOf(path), name = baseName(path);
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("h1", { children: name }),
+      stage && /* @__PURE__ */ jsxs("p", { class: "lead", children: [
+        stage,
+        "."
+      ] }),
+      key.length > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [
+        /* @__PURE__ */ jsx("h2", { class: "part", children: "Essenciais" }),
+        /* @__PURE__ */ jsx("ul", { id: "essentials", children: key.map((x) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("a", { href: urlOf(x.path), children: [
+          /* @__PURE__ */ jsx(FileIcon, { path: x.path }),
+          /* @__PURE__ */ jsx("b", { children: /* @__PURE__ */ jsx(Tinted, { name: x.name }) }),
+          /* @__PURE__ */ jsx("span", { children: x.what })
+        ] }) })) }),
+        /* @__PURE__ */ jsxs("h2", { class: "part", children: [
+          "Tudo em ",
+          name
+        ] })
+      ] }),
+      /* @__PURE__ */ jsx("ul", { id: "listing", class: () => layout.value === "cols" ? "names listing cols" : "names listing" })
+    ] });
+  };
+  async function directory(path, top) {
+    const visit2 = begin();
+    await booted;
+    if (stale(visit2)) return;
+    if (!dirs().has(path)) return page(/* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("h1", { children: "Pasta não encontrada" }),
+      /* @__PURE__ */ jsxs("p", { children: [
+        path,
+        " não existe nesta revisão."
+      ] })
+    ] }), "Não encontrada");
+    if (!byName()) await soon(weigh(path), 150);
+    if (stale(visit2)) return;
+    const stage = STAGES.find(([, , files]) => dirName(files[0]) === path + "/");
+    return swap(() => {
+      if (stale(visit2)) return;
+      page(/* @__PURE__ */ jsx(Directory, { path, stage: stage?.[1] }), path, top, crumbs(path));
+      listing.value = path;
+      drawListing();
+      tools.value = /* @__PURE__ */ jsxs(Fragment, { children: [
+        /* @__PURE__ */ jsx(OrderSwitch, {}),
+        /* @__PURE__ */ jsx(Views, {})
+      ] });
+      if (top) scrollTo(0, top);
+      revealInTree(path);
+    });
+  }
+
+  // src/model/relevance.ts
+  var essentials = new Map(Object.entries(ESSENTIALS).flatMap(([dir, list]) => list.map(([name, what], i) => [`${dir}/${name}`, { dir, name, what, i }])));
+  var essentialsOf = (dir) => (ESSENTIALS[dir] ?? []).map(([name, what]) => ({ path: `${dir}/${name}`, name, what })).filter((x) => repo.set.has(x.path));
+  var ARCH = /^(arm|arm64|ia32|x64|riscv|loong64|mips64|ppc|s390)$/;
+  var late = (path) => !byName() && ARCH.test(baseName(path));
+  var weights = /* @__PURE__ */ new Map();
+  var weighing = /* @__PURE__ */ new Map();
+  async function gather(names, ask2, keep) {
+    const r = await ask2("");
+    if (r.total <= r.shown) return keep(r);
+    const split = async (prefix, list) => {
+      let size = prefix.length;
+      while (list[0].length > size && list.every((name) => name[size] === list[0][size])) size++;
+      const next = Map.groupBy(list, (name) => name.slice(0, size + 1));
+      await Promise.all([...next].map(async ([start, group]) => {
+        const r2 = await ask2(start);
+        return r2.total <= r2.shown || start.length > 24 || group.every((name) => name === start) ? keep(r2) : split(start, group);
+      }));
+    };
+    await split("", names);
+  }
+  function weigh(dir) {
+    const known = weighing.get(dir);
+    if (known) return known;
+    const files = repo.dirs?.get(dir)?.files;
+    if (!files || !/^(src|include)(\/|$)/.test(dir)) return Promise.resolve();
+    const names = files.map(baseName), uses = /* @__PURE__ */ new Map(), bodies = /* @__PURE__ */ new Map();
+    const add = (map, path, n) => map.set(stemOf(path), (map.get(stemOf(path)) || 0) + n);
+    const plain = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const work = Promise.all([
+      gather(names, (start) => getJSON("search", { q: `#include "${plain(dir + "/" + start)}[^/"]*"`, re: true, case: true }), (r) => {
+        for (const f of r.files) for (const h of f.hits) add(uses, /"([^"]+)"/.exec(h[3])?.[1] || "", 1);
+      }),
+      gather(names, (start) => getJSON("search", { q: "^\\}", re: true, path: `${dir}/${start}` }), (r) => {
+        for (const f of r.files) if (dirName(f.path) === dir + "/") add(bodies, f.path, f.hits.length);
+      })
+    ]).then(() => {
+      for (const path of files) {
+        const stem = stemOf(path);
+        weights.set(path, HOUSEKEEPING.test(baseName(path)) ? -1 : Math.log2(1 + (uses.get(stem) || 0)) + Math.log2(1 + (bodies.get(stem) || 0)));
+      }
+      if (byName()) return;
+      if (opened.has(dir)) drawTree();
+      if (listing.peek() === dir) drawListing();
+    }).catch(() => {
+      weighing.delete(dir);
+    });
+    weighing.set(dir, work);
+    return work;
+  }
+  var soon = (work, ms) => Promise.race([work.then(() => true), new Promise((done) => setTimeout(done, ms, false))]);
+  var weightOf = (path) => {
+    const e = essentials.get(path);
+    return e ? 100 - e.i : weights.get(path) ?? 0;
+  };
+  function inOrder(families) {
+    if (byName()) return families.map((x) => [stemOf(x.path).toLowerCase(), x]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map((x) => x[1]);
+    const top = new Map(families.map((x) => [x, Math.max(...x.files.map((f) => weightOf(f[1])))]));
+    return families.map((x, i) => ({ ...x, essential: top.get(x) > 50, rank: top.get(x), i })).sort((a, b) => a.rank === void 0 || b.rank === void 0 ? 0 : b.rank - a.rank || a.i - b.i);
+  }
+
+  // src/sidebar/tree.ts
+  var opened = new Set(JSON.parse(sessionStorage.opened || '["src"]'));
+  var ROW = 30;
+  var CHEVRON = '<svg class="chevron" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
+  function markOf(x) {
+    const { name, steps } = marked.peek(), mine = steps.filter((m2) => x.dir ? within(m2.path, x.path) : x.files.some((f) => f[1] === m2.path));
+    const m = mine.find((m2) => m2.label !== "Declaração" && m2.label !== "Emissão") || mine[0];
+    return m && (!x.dir || x.path !== "src" && !opened.has(x.path)) ? `<a class="mark" href="${urlOf(m.path, m.line)}" title="${escapeHTML(name)}, ${escapeHTML(m.label)}">${m.line}</a>` : "";
+  }
+  var essentialOf = (x) => x.essential ? x.files.map((f) => essentials.get(f[1])).find(Boolean) : void 0;
+  var tree;
+  var drawRow = (x, i) => {
+    if (x.section) return ["section", `<div>${x.label}</div>`, ""];
+    const near = !!x.depth && tree.active >= 0 && x.parent === tree.items[tree.active].parent;
+    const guides = x.depth ? `<s${near ? ' class="near"' : ""} style="width:${x.depth * 16}px"></s>` : "", mark = markOf(x), pad = `style="padding-left:${6 + x.depth * 16}px"`;
+    if (x.dir) {
+      const open2 = opened.has(x.path);
+      return [open2 ? "dir open" : "dir", `<div ${pad}>${CHEVRON}${icon(FOLDER_ICONS[x.path] || (open2 ? "unfolded" : "folder"))}<span>${escapeHTML(x.label)}</span><small>${x.path === LIFTED ? "em compiler" : KNOWN_AS[x.path] || ""}</small>${mark}</div>${guides}`, x.path];
+    }
+    const many = x.files.length > 1, on = i === tree.active;
+    return [x.edge ? "edge" : "", `<div ${pad}>${many ? icon("pair") : fileIcon(x.path)}<a href="${urlOf(x.path)}" tabindex="-1">${prefixed(on ? baseName(x.path) : x.label, x.path)}</a>${many ? `<small>${extLinks(x.files, on ? x.path : "")}</small>` : ""}${mark}</div>${guides}`, x.path + (essentialOf(x) ? "\n" + essentialOf(x).what : "")];
+  };
+  var pickRow = (x, e) => {
+    if (x.section) return;
+    if (!x.dir) {
+      if (e.type === "keydown") visit(urlOf(x.path));
+      return;
+    }
+    if (closest(e, "a")) return;
+    const arrow = closest(e, ".row")?.querySelector(".chevron")?.getBoundingClientRect(), at2 = e instanceof MouseEvent ? e.clientX : -1;
+    const url = `/${x.path}/`;
+    if (arrow && at2 > arrow.left - 4 && at2 < arrow.right + 4 || !dirs().has(x.path) || decodeURIComponent(location.pathname) === url) return toggleFolder(x);
+    if (!opened.has(x.path)) toggleFolder(x);
+    visit(url);
+  };
+  var trunkIs = "";
+  var rowsOf = () => [...tree.inner.children];
+  var itemOf = (row) => tree.items[+row.dataset.i];
+  function toggleFolder(x) {
+    const before = new Map(rowsOf().map((row) => [itemOf(row).path || itemOf(row).label, row.offsetTop]));
+    if (!opened.delete(x.path)) opened.add(x.path);
+    drawTree();
+    if (calm.matches) return;
+    for (const row of rowsOf()) {
+      const y = itemOf(row), was = before.get(y.path || y.label);
+      if (was === row.offsetTop) continue;
+      row.animate(was === void 0 ? { opacity: [0, 1], transform: ["translateY(-10px)", "none"] } : { transform: [`translateY(${was - row.offsetTop}px)`, "none"] }, { duration: 220, easing: EASE });
+    }
+  }
+  function drawTree() {
+    if (!repo.dirs) return;
+    sessionStorage.opened = JSON.stringify([...opened]);
+    const all = repo.dirs, items = [];
+    const folder = (path, label, depth2, inner) => {
+      items.push({ path, label, depth: depth2, dir: true, files: [], parent: -1 });
+      if (opened.has(path)) inner();
+    };
+    const walk = (path, depth2) => {
+      const d = all.get(path);
+      if (!d) return;
+      const first = (name) => (a, b) => +(b === name) - +(a === name);
+      const dirs2 = depth2 ? d.dirs : [...d.dirs].sort((a, b) => first("src")(a, b) || first("include")(a, b));
+      const sub = (x, deep) => folder(x, baseName(x), deep, () => walk(x, deep + 1));
+      if (path === "src") {
+        const left = new Set(dirs2);
+        for (const [label, names] of [...SECTIONS, ["Infraestrutura", null]]) {
+          items.push({ section: true, label, depth: depth2, path: "", files: [], parent: -1 });
+          for (const x of names ? names.map((n) => "src/" + n).filter((x2) => left.has(x2) || x2 === LIFTED && all.has(x2)) : [...left]) {
+            left.delete(x);
+            sub(x, depth2);
+          }
+        }
+      } else for (const x of dirs2) if (x !== LIFTED && !late(x)) sub(x, depth2);
+      const list = inOrder(familiesOf(d.files.filter((f) => f === at.peek() || !HOUSEKEEPING.test(baseName(f)))));
+      if (!byName() && path && !weights.has(d.files[0]) && !weighing.has(path)) weigh(path);
+      list.forEach((x, i) => {
+        const path2 = x.files.some((f) => f[1] === at.peek()) ? at.peek() : x.path;
+        items.push({ ...x, path: path2, depth: depth2, parent: -1, edge: x.essential && list[i + 1] && !list[i + 1].essential });
+      });
+      if (path !== "src") {
+        for (const x of dirs2) if (late(x)) sub(x, depth2);
+      }
+    };
+    walk("", 0);
+    const last = [];
+    items.forEach((x, i) => {
+      x.parent = x.depth ? last[x.depth - 1] : -1;
+      last[x.depth] = i;
+    });
+    tree.set(items, at.peek() ? items.findIndex((x) => x.path === at.peek()) : -1, true);
+  }
+  function revealInTree(path) {
+    at.value = path;
+    if (!repo.dirs) return;
+    const parts = path.split("/");
+    for (let i = 1; i < parts.length + +repo.dirs.has(path); i++) {
+      const dir = parts.slice(0, i).join("/");
+      if (within(path, dir)) opened.add(dir);
+    }
+    drawTree();
+    if (tree.active >= 0) tree.activate(tree.active, true);
+  }
+  var trails = /* @__PURE__ */ new Map();
+  var tierTimer = 0;
+  var asking = "";
+  function markTiers(name) {
+    if (name === asking) return;
+    asking = name;
+    clearTimeout(tierTimer);
+    tierTimer = setTimeout(async () => {
+      const steps = !name ? [] : trails.get(name) || await getJSON("symbol", { name }).then((s) => s.trail?.steps || []).catch(() => []);
+      if (name) trails.set(name, steps);
+      if (asking !== name) return;
+      marked.value = { name, steps };
+    }, name ? 120 : 0);
+  }
+  function createTree() {
+    tree = new List($("tree"), ROW, drawRow, pickRow);
+    const paintRows = tree.render.bind(tree);
+    watch(marked, () => tree.render(true));
+    tree.move = (d) => {
+      let i = tree.active + d;
+      if (tree.items[i]?.section) i += d;
+      if (tree.items[i]) tree.activate(i);
+    };
+    tree.pad = (i) => tree.items[i].depth * ROW;
+    $("tree").insertAdjacentHTML("afterbegin", '<div id="trunk"></div><div id="pill"></div>');
+    tree.render = (force = false) => {
+      paintRows(force);
+      $("pill").style.opacity = tree.active < 0 ? "0" : "1";
+      if (tree.active >= 0) $("pill").style.transform = `translateY(${tree.active * ROW + 1}px)`;
+      const top = tree.host.scrollTop, rows = [];
+      for (let k = 0; ; k++) {
+        let i = Math.floor(top / ROW) + k;
+        while (tree.items[i] && tree.items[i].depth > k) i = tree.items[i].parent;
+        const x = tree.items[i];
+        if (!x?.dir || x.depth !== k || !opened.has(x.path) || i * ROW >= top + k * ROW) break;
+        rows.push(i);
+      }
+      if (!force && trunkIs === rows.join()) return;
+      trunkIs = rows.join();
+      $("trunk").innerHTML = rows.map((i, k) => {
+        const [cls, body, title2] = tree.draw(tree.items[i], i);
+        return `<div class="row ${cls}${i === tree.active ? " on" : ""}" data-i="${i}" title="${escapeHTML(title2 ?? "")}" style="top:${k * ROW}px;height:${ROW}px">${body}</div>`;
+      }).join("");
+    };
+    $("tree").addEventListener("keydown", (e) => {
+      const x = tree.items[tree.active];
+      if (!x || e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      e.preventDefault();
+      const open2 = x.dir && opened.has(x.path), path = x.path;
+      if (e.key === "ArrowRight" ? x.dir && !open2 : open2) {
+        toggleFolder(x);
+        tree.activate(tree.items.findIndex((y) => y.path === path));
+      } else if (e.key === "ArrowLeft" && x.parent >= 0) tree.activate(x.parent);
+    });
+  }
+
+  // src/sidebar/toggle.ts
+  var EASE = "cubic-bezier(.2, .8, .2, 1)";
+  function toggleSide() {
+    const from = $("main").getBoundingClientRect().left;
+    sideOpen.value = !sideOpen.peek();
+    const shown = sideOpen.peek();
+    if (innerWidth > 900) localStorage.side = shown ? "1" : "0";
+    if (shown && tree.active >= 0) tree.activate(tree.active, true);
+    drawSide();
+    if (calm.matches) return;
+    const by = from - $("main").getBoundingClientRect().left;
+    if (by) $("main").animate({ transform: [`translateX(${by}px)`, "none"] }, { duration: 280, easing: EASE });
+    if (shown) $("side").animate({ transform: ["translateX(-28px)", "none"], opacity: [0, 1] }, { duration: 280, easing: EASE });
+  }
+  function followSide() {
+    watch(sideOpen, (shown) => document.documentElement.classList.toggle("side", shown));
+    $("shade").onclick = toggleSide;
+  }
+
+  // src/sidebar/Rail.tsx
+  var rail = { path: "", dir: "", on: null, box: null };
+  var cutOf = ([top, bottom]) => `inset(${top}px 0 ${$("spot").offsetHeight - bottom}px 0 round 10px)`;
+  function pickStage(dir) {
+    rail.dir = dir;
+    drawSide();
+  }
+  function drawSide() {
+    const path = decodeURIComponent(location.pathname).slice(1).replace(/\/$/, "").replace(/^src\/ast\b/, "src/parsing");
+    if (rail.path !== path) {
+      rail.path = path;
+      rail.dir = "";
+    }
+    const stages = [...$("stages").children], all = $("all-bytecodes");
+    const on = stages.find((b) => rail.dir ? b.dataset.dir === rail.dir : within(path, b.dataset.dir)) || (path === "bytecodes" ? all : null);
+    for (const b of [...stages, all]) {
+      b.classList.toggle("here", b === on);
+      if (b === on) b.setAttribute("aria-current", "true");
+      else b.removeAttribute("aria-current");
+    }
+    const spot2 = $("spot"), was = rail.on, from = rail.box, to = on && [on.offsetTop, on.offsetTop + on.offsetHeight];
+    rail.on = on;
+    rail.box = to;
+    spot2.style.opacity = on ? "1" : "0";
+    if (!on || !to) return;
+    const moving2 = spot2.getAnimations().length ? getComputedStyle(spot2).clipPath : "";
+    spot2.style.clipPath = cutOf(to);
+    if (was === on || calm.matches || !document.documentElement.classList.contains("lively")) return;
+    for (const a of spot2.getAnimations()) a.cancel();
+    if (from) {
+      const down = to[0] > from[0], far = Math.min(1, Math.abs(to[0] - from[0]) / 400), duration = 380 + 160 * far;
+      const reach = down ? [from[0] + (to[0] - from[0]) * 0.18, to[1] + 5] : [to[0] - 5, from[1] + (to[1] - from[1]) * 0.18];
+      const settle = down ? [to[0] + 4, to[1] - 1] : [to[0] + 1, to[1] - 4];
+      spot2.animate([
+        { clipPath: moving2 || cutOf(from), easing: "cubic-bezier(.5, 0, .2, 1)" },
+        { clipPath: cutOf(reach), offset: 0.42, easing: "cubic-bezier(.4, 0, .1, 1)" },
+        { clipPath: cutOf(settle), offset: 0.78, easing: "ease-out" },
+        { clipPath: cutOf(to) }
+      ], { duration });
+      const a = was ? stages.indexOf(was) : -1, b = stages.indexOf(on), step = Math.sign(b - a);
+      if (a >= 0 && b >= 0) for (let k = a + step, n = 1; k !== b; k += step, n++) {
+        stages[k].firstElementChild?.animate({ color: ["var(--soft)", "#fff", "var(--soft)"], transform: ["none", `translateY(${step * 3}px)`, "none"] }, { duration: 260, delay: duration * 0.34 * n / Math.abs(b - a), easing: "ease-out" });
+      }
+    } else spot2.animate({ clipPath: [cutOf([(to[0] + to[1]) / 2, (to[0] + to[1]) / 2]), cutOf(to)] }, { duration: 260, easing: EASE });
+    drawIcon(on.firstElementChild, from ? 150 : 40);
+  }
+  function drawIcon(svg, delay) {
+    svg.animate({ transform: ["scale(.8)", "scale(1.1)", "none"] }, { duration: 420, delay, easing: "ease-out", fill: "backwards" });
+    [...svg.querySelectorAll("path, circle, rect")].filter((x) => !x.matches(".solid, .dot")).forEach((x, i) => {
+      const size = Math.ceil(x.getTotalLength()) + 1;
+      x.animate({ strokeDasharray: [`${size} ${size}`, `${size} ${size}`], strokeDashoffset: [size, 0] }, { duration: 460, delay: delay + i * 45, easing: "cubic-bezier(.5, 0, .2, 1)", fill: "backwards" });
+    });
+  }
+  function openStage(dir) {
+    if (!repo.dirs) return;
+    if (!sideOpen.value) toggleSide();
+    opened.add("src").add(dir);
+    drawTree();
+    const i = tree.items.findIndex((x) => x.path === dir);
+    tree.host.scrollTop = (i - tree.items[i].depth) * ROW;
+    tree.render(true);
+    pickStage(dir);
+    if (calm.matches) return;
+    for (const row of tree.inner.children) {
+      const n = +row.dataset.i - i;
+      if (n >= 0 && n < 30) row.animate({ opacity: [0, 1], transform: ["translateX(-14px)", "none"] }, { duration: 260, delay: n * 14, easing: EASE, fill: "backwards" });
+    }
+  }
+  async function flipTheme(button) {
+    const root = document.documentElement, r = button.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    await swap(() => {
+      theme.value = theme.peek() === "dark" ? "light" : "dark";
+    }, "theme");
+    if (root.dataset.motion === "theme" && moving) moving.ready.then(() => root.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${Math.hypot(innerWidth, innerHeight)}px at ${x}px ${y}px)`] }, { duration: 520, easing: "cubic-bezier(.4, 0, .2, 1)", pseudoElement: "::view-transition-new(root)" })).catch(() => {
+    });
+  }
+  var Rail = () => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx("i", { id: "spot" }),
+    /* @__PURE__ */ jsx("a", { id: "home", href: "/", "data-name": "Início", "aria-label": "Início", children: /* @__PURE__ */ jsxs("svg", { viewBox: "0 0 16 16", children: [
+      /* @__PURE__ */ jsx("path", { d: "M0 1h4v5H0zM12 1h4v5h-4zM2 6h4v4H2zM10 6h4v4h-4z" }),
+      /* @__PURE__ */ jsx("path", { class: "tip", d: "M5 10h6v5H5z" })
+    ] }) }),
+    /* @__PURE__ */ jsx("button", { id: "toggle", "data-name": "Arquivos (Ctrl B)", "aria-label": "Árvore de arquivos", "aria-pressed": sideOpen, onClick: toggleSide, children: /* @__PURE__ */ jsx(Icon, { name: "files" }) }),
+    /* @__PURE__ */ jsx("div", { id: "stages", children: RAIL.map(([name, label, dir]) => /* @__PURE__ */ jsx("button", { "data-dir": dir, "data-name": label, "aria-label": label, onClick: () => openStage(dir), children: /* @__PURE__ */ jsx(Icon, { name }) })) }),
+    /* @__PURE__ */ jsx("a", { id: "all-bytecodes", href: "/bytecodes", "data-name": "Bytecodes", "aria-label": "Bytecodes", children: /* @__PURE__ */ jsx(Icon, { name: "bytes" }) }),
+    /* @__PURE__ */ jsx("button", { id: "theme", "aria-label": () => theme.value === "dark" ? "Tema claro" : "Tema escuro", title: () => theme.value === "dark" ? "Tema claro" : "Tema escuro", onClick: (e) => flipTheme(e.currentTarget), children: /* @__PURE__ */ jsxs("svg", { viewBox: "0 0 16 16", children: [
+      /* @__PURE__ */ jsx("path", { d: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12z" }),
+      /* @__PURE__ */ jsx("path", { d: "M8 2a6 6 0 0 1 0 12z", fill: "currentColor" })
+    ] }) })
+  ] });
+  function mountRail() {
+    mount($("rail"), /* @__PURE__ */ jsx(Rail, {}));
+    effect(() => {
+      document.documentElement.dataset.theme = theme.value;
+      localStorage.look = theme.value;
+    });
+    addEventListener("resize", drawSide);
+  }
+
+  // src/ui/page.ts
+  var calm = matchMedia("(prefers-reduced-motion: reduce)");
+  var moving;
+  function swap(change, kind = motion.next || "go") {
+    const root = document.documentElement;
+    motion.next = "";
+    if (!motion.shown || calm.matches || document.hidden || !document.startViewTransition) {
+      motion.shown = true;
+      return Promise.resolve(change());
+    }
+    root.dataset.motion = kind;
+    const mine = moving = document.startViewTransition(async () => {
+      await change();
+    });
+    mine.ready.catch(() => {
+    });
+    mine.finished.catch(() => {
+    }).then(() => {
+      if (moving === mine) delete root.dataset.motion;
+    });
+    return mine.updateCallbackDone;
+  }
+  var motion = { next: "", shown: false };
+  var pageIcon = (title2) => /^\/search/.test(location.pathname) ? icon("lens") : location.pathname === "/bytecodes" ? icon("bytes") : /^\/symbol/.test(location.pathname) ? icon("cube") : placeIcon(title2);
+  function page(body, name, top, trail2 = name ? '<a href="/">v8</a>' : `${count(repo.files.length, "arquivo", "arquivos")} na revisão ${head.peek().slice(0, 12)}`) {
+    $("file").hidden = $("find").hidden = true;
+    view.file = null;
+    listing.value = "";
+    $("map").hidden = true;
+    markTiers("");
+    entitle({ icon: name ? pageIcon(name) : "", name: name ? baseName(name) : "exodon", trail: raw(trail2) });
+    markPlace();
+    drawSide();
+    $("page").hidden = false;
+    $("page").replaceChildren(body);
+    document.title = name ? `${name} · exodon` : "exodon";
+    scrollTo(0, top || 0);
+    drawProgress();
+  }
+  function drawProgress() {
+    const room = document.documentElement.scrollHeight - innerHeight, at2 = room > 0 ? Math.min(1, scrollY / room) : 0;
+    $("read").style.transform = `scaleX(${at2})`;
+    progress.value = room > 0 && view.file ? `${Math.round(at2 * 100)}% de ${count(view.file.lines.length, "linha", "linhas")}` : "";
+    drawMap();
+  }
+
+  // src/reader/map.ts
+  var grown = 0;
+  var growMap = () => {
+    grown = calm.matches ? 0 : performance.now();
+  };
+  var mapInk = null;
+  var mapAsked = 0;
+  var mapLine = (x) => Math.min(reading().lines.length, 1 + Math.floor(x / $("map").clientWidth * reading().lines.length));
+  var functionAt = (line) => view.file?.entries?.findLast((s) => s.line <= line && s.end >= line && s.end > s.line);
+  function drawMap() {
+    if (!mapAsked) mapAsked = requestAnimationFrame(paintMap);
+  }
+  function paintMap() {
+    mapAsked = 0;
+    const { file } = view, canvas2 = $("map");
+    canvas2.hidden = !file;
+    if (!file || !canvas2.clientWidth) return;
+    const w = canvas2.clientWidth, h = canvas2.clientHeight, q = Math.min(devicePixelRatio, 2), n = file.lines.length;
+    if (canvas2.width !== Math.round(w * q)) {
+      canvas2.width = w * q;
+      canvas2.height = h * q;
+    }
+    const bars = Math.min(n, Math.floor(w / 3)), step = w / bars;
+    if (file.shape?.length !== bars) {
+      file.shape = new Float32Array(bars);
+      for (let i = 0; i < bars; i++) {
+        const from = Math.floor(i * n / bars), to = Math.max(from + 1, Math.floor((i + 1) * n / bars));
+        let sum = 0;
+        for (let l = from; l < to; l++) sum += Math.min(80, (file.lines[l + 1] ?? file.text.length) - file.lines[l] - 1);
+        file.shape[i] = Math.max(0, sum) / (to - from) / 80;
+      }
+      const shape = file.shape, sorted = shape.slice().sort(), low = sorted[bars * 0.03 | 0], span = sorted[bars * 0.98 | 0] - low || 1;
+      file.shape = shape.map((v) => 0.08 + 0.92 * Math.min(1, Math.max(0, (v - low) / span)));
+    }
+    if (!mapInk) {
+      const css = getComputedStyle(document.documentElement);
+      mapInk = ["--edge", "--blue", "--accent", "--head", "--row", "--string"].map((v) => css.getPropertyValue(v).trim());
+    }
+    const g = canvas2.getContext("2d"), [rest, own, seen, name, band, hit] = mapInk;
+    const first = Math.max(0, scrolled() / LINE), last = first + (innerHeight - HEAD) / LINE, now = functionAt(enclosing.peek()?.line ?? 0);
+    g.setTransform(q, 0, 0, q, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const age = grown ? performance.now() - grown : 1e4;
+    if (age > 700) grown = 0;
+    g.fillStyle = band;
+    g.fillRect(first / n * w, 0, Math.max(3, (Math.min(n, last) - first) / n * w), h);
+    for (let i = 0; i < bars; i++) {
+      const line = i * n / bars, next = (i + 1) * n / bars, ease = Math.min(1, Math.max(0, (age - i / bars * 280) / 400)), tall = Math.max(1, file.shape[i] * (h - 2) * (1 - (1 - ease) ** 3));
+      g.fillStyle = next > first && line < last ? seen : now && next >= now.line && line < now.end ? own : rest;
+      g.fillRect(i * step, h - tall, Math.max(1, step - 1), tall);
+    }
+    g.fillStyle = name;
+    if (now) g.fillRect((now.line - 1) / n * w, 0, 1.5, h);
+    if (view.found.length) {
+      g.fillStyle = hit;
+      let last2 = -9;
+      view.foundLines ||= view.found.map((f) => lineAt(file, f[0]));
+      for (const line of view.foundLines) {
+        const x = (line - 1) / n * w;
+        if (x - last2 >= 2) g.fillRect(last2 = x, 0, 2, 9);
+      }
+    }
+    if (grown) drawMap();
+  }
+  var scrub = (e) => {
+    const line = mapLine(e.offsetX);
+    scrollTo(0, Math.max(0, view.origin + (line - 1) * LINE - HEAD - (innerHeight - HEAD) * 0.3));
+  };
+  function listenToMap() {
+    new MutationObserver(() => {
+      mapInk = null;
+      drawMap();
+    }).observe(document.documentElement, { attributeFilter: ["data-theme"] });
+    new ResizeObserver(() => drawMap()).observe($("map"));
+    $("map").addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      $("map").setPointerCapture(e.pointerId);
+      scrub(e);
+    });
+    $("map").addEventListener("pointermove", (e) => {
+      if ($("map").hasPointerCapture(e.pointerId)) scrub(e);
+      const line = mapLine(Math.max(0, e.offsetX)), at2 = functionAt(line), tip = $("tip");
+      tip.hidden = false;
+      tip.innerHTML = `<b>${escapeHTML(at2?.name || "")}</b>${line.toLocaleString("pt-BR")}`;
+      tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, e.clientX - tip.offsetWidth / 2)) + "px";
+    });
+    $("map").addEventListener("pointerleave", () => {
+      $("tip").hidden = true;
+    });
+  }
+
+  // src/pages/bytecodes.tsx
+  var Bytecodes = ({ groups }) => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx("h1", { children: "Bytecodes" }),
+    /* @__PURE__ */ jsx("p", { class: "lead", children: "As instruções que o Ignition executa. Cada uma leva à implementação dela em todos os compiladores." }),
+    FAMILIES.filter(([f]) => groups.has(f)).map(([f]) => /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("h2", { children: f }),
+      /* @__PURE__ */ jsx("ul", { class: "names", children: groups.get(f).map((n) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("a", { href: symbolURL(n), children: n }) })) })
+    ] }))
+  ] });
+  async function bytecodes(top) {
+    const visit2 = begin();
+    await booted;
+    if (stale(visit2)) return;
+    const usual = repo.bytecodes.map((b) => b[0]).filter((n) => !/^(Star\d|DebugBreak|Wide|ExtraWide|Illegal)/.test(n));
+    const groups = Map.groupBy(usual, (n) => FAMILIES.find(([, re]) => re.test(n))[0]);
+    return swap(() => !stale(visit2) && page(/* @__PURE__ */ jsx(Bytecodes, { groups }), "Bytecodes", top));
+  }
+
+  // src/reader/Excerpt.tsx
+  function Excerpt({ file, line, most, end, title: title2, note = "" }) {
+    const [from, to] = extent(file, line, end);
+    if (to - from + 1 <= most + 5) most += 5;
+    const rest = to - from + 1 - most;
+    return /* @__PURE__ */ jsxs("figure", { "data-path": file.path, "data-line": from, children: [
+      /* @__PURE__ */ jsxs("figcaption", { children: [
+        /* @__PURE__ */ jsx("b", { children: title2 }),
+        /* @__PURE__ */ jsx("span", { children: note })
+      ] }),
+      /* @__PURE__ */ jsxs("div", { class: "panel", children: [
+        /* @__PURE__ */ jsxs("a", { class: "source", href: urlOf(file.path, line), children: [
+          file.path,
+          " ",
+          /* @__PURE__ */ jsx("span", { children: line })
+        ] }),
+        /* @__PURE__ */ jsx("pre", { html: snippet(file, from, to, most) }),
+        rest > 0 && /* @__PURE__ */ jsxs("a", { class: "more", href: urlOf(file.path, from), children: [
+          "continua por mais ",
+          rest,
+          " ",
+          rest === 1 ? "linha" : "linhas"
+        ] })
+      ] })
+    ] });
+  }
+
+  // src/pages/home.tsx
+  async function journey(name) {
+    const s = await getJSON("symbol", { name });
+    const steps = (s.trail?.steps || []).filter((x) => x.label in TIERS).slice(2);
+    const files = await Promise.all(steps.map((x) => loaded(x.path)));
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      steps.map((x, i) => /* @__PURE__ */ jsx(Excerpt, { file: files[i], line: x.line, most: 9, title: x.label, note: TIERS[x.label] })),
+      /* @__PURE__ */ jsxs("p", { class: "lead", children: [
+        "O bytecode aqui é ",
+        /* @__PURE__ */ jsx("a", { href: symbolURL(name), children: name }),
+        ". A página dele mostra o caminho completo e os usos."
+      ] })
+    ] });
+  }
+  async function pick(name, button) {
+    sessionStorage.journey = name;
+    const visit2 = visiting(), body = await journey(name);
+    if (stale(visit2) || sessionStorage.journey !== name) return;
+    swap(() => {
+      if (stale(visit2) || sessionStorage.journey !== name) return;
+      $("journey")?.replaceChildren(body);
+      markTiers(name);
+      $("expression").textContent = button.firstChild.textContent;
+      for (const x of document.querySelectorAll("[data-journey]")) x.setAttribute("aria-pressed", String(x === button));
+    }, "journey");
+  }
+  var Home = ({ code: code2, name, body }) => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsxs("section", { id: "hero", children: [
+      /* @__PURE__ */ jsx("v8-art", { "aria-hidden": "true", children: /* @__PURE__ */ jsx("canvas", {}) }),
+      /* @__PURE__ */ jsxs("h1", { children: [
+        "O que o V8",
+        /* @__PURE__ */ jsx("br", {}),
+        "faz com",
+        /* @__PURE__ */ jsx("br", {}),
+        /* @__PURE__ */ jsx("span", { id: "expression", children: code2 }),
+        /* @__PURE__ */ jsx("i", { class: "caret" })
+      ] }),
+      /* @__PURE__ */ jsx("p", { class: "lead", children: "Quanto mais o código roda, mais compiladores entram em cena. Escolha uma expressão e leia o trecho real de cada um deles." }),
+      /* @__PURE__ */ jsx("ul", { id: "menu", children: JOURNEYS.map(([js, n]) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { "data-journey": n, "aria-pressed": n === name, onClick: (e) => pick(n, e.currentTarget), children: [
+        /* @__PURE__ */ jsx("strong", { children: js }),
+        /* @__PURE__ */ jsx("span", { children: n })
+      ] }) })) })
+    ] }),
+    /* @__PURE__ */ jsx("div", { id: "journey", class: "steps", children: body }),
+    /* @__PURE__ */ jsx("div", { class: "parts", children: STAGES.map(([stage, what, files]) => /* @__PURE__ */ jsxs("section", { children: [
+      /* @__PURE__ */ jsx("h2", { children: /* @__PURE__ */ jsx("a", { href: `/${dirName(files[0])}`, children: stage }) }),
+      /* @__PURE__ */ jsx("p", { children: what }),
+      /* @__PURE__ */ jsx("ul", { children: files.filter((p) => repo.set.has(p)).map((p) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("a", { href: urlOf(p), children: baseName(p) }) })) })
+    ] })) })
+  ] });
+  function revealHome() {
+    at.value = "";
+    tree.active = -1;
+    tree.render(true);
+  }
+  async function home(top) {
+    const visit2 = begin();
+    const [code2, name] = JOURNEYS.find((j) => j[1] === sessionStorage.journey) || JOURNEYS[0];
+    const [body] = await Promise.all([journey(name), booted]);
+    if (stale(visit2)) return;
+    return swap(() => {
+      if (stale(visit2)) return;
+      revealHome();
+      page(/* @__PURE__ */ jsx(Home, { code: code2, name, body }), "", top);
+      markTiers(name);
+    });
+  }
+
+  // src/pages/symbol.tsx
+  var scopeOf = (d) => d.scope.split("::").filter((x) => x && !x.startsWith("__anon") && x !== "v8" && x !== "internal").join("::");
+  var Lead = ({ found, files }) => /* @__PURE__ */ jsx("p", { class: "lead", children: found.trail ? `${found.trail.title}. Abaixo, o código de cada etapa por onde ele passa.` : found.defs.length ? `Definido em ${count(files, "arquivo", "arquivos")}.` : "Sem definição no índice, só usos." });
+  var SymbolPage = ({ name, found, all, steps, shown, others, layers, files }) => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx("h1", { class: "quiet", children: name }),
+    /* @__PURE__ */ jsx(Lead, { found, files }),
+    steps.length > 0 && /* @__PURE__ */ jsx("div", { class: "steps", children: steps.map(([x, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: x.line, most: 28, title: x.label, note: TIERS[x.label] || x.note })) }),
+    shown.map(([d, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: d.line, most: 28, end: d.end, title: scopeOf(d) || d.kind })),
+    others.length > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("h2", { children: steps.length || shown.length ? "Outras definições" : "Definições" }),
+      /* @__PURE__ */ jsx("ul", { class: "others", children: others.map((d) => /* @__PURE__ */ jsxs("li", { children: [
+        /* @__PURE__ */ jsx("a", { href: urlOf(d.path, d.line), children: scopeOf(d) || d.kind }),
+        d.decl ? " declaração" : "",
+        " ",
+        /* @__PURE__ */ jsx("span", { children: d.path })
+      ] })) })
+    ] }),
+    /* @__PURE__ */ jsx("h2", { children: count(layers.reduce((n, f) => n + f.hits.length, 0), "uso", "usos") }),
+    /* @__PURE__ */ jsxs("label", { class: "option", children: [
+      /* @__PURE__ */ jsx("input", { type: "checkbox", id: "everywhere", checked: all, onChange: (e) => {
+        localStorage.everywhere = e.currentTarget.checked ? "1" : "0";
+        route({ top: scrollY });
+      } }),
+      " Incluir testes e outras arquiteturas"
+    ] }),
+    /* @__PURE__ */ jsx(Hits, { files: layers, limit: 300, layered: true })
+  ] });
+  async function symbol(name, at2, top) {
+    const visit2 = begin();
+    const found = await getJSON("symbol", { name, ...at2 }).catch(() => null);
+    if (stale(visit2)) return;
+    if (!found || !found.defs.length && !found.refs.total) return page(/* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("h1", { children: name }),
+      /* @__PURE__ */ jsx("p", { children: "Este nome não aparece no código do V8." })
+    ] }), name);
+    const all = localStorage.everywhere === "1";
+    const mine = (x) => all || (!x.arch || x.arch === "x64") && !x.test && !x.path.startsWith("test/");
+    const steps = found.trail ? found.trail.steps.filter((x) => all || !FOREIGN.test(x.note)) : [];
+    const defs = found.defs.filter(mine).filter((d) => !steps.some((x) => x.path === d.path && x.line === d.line));
+    const real = defs.filter((d) => !d.decl), shown = steps.length ? [] : (real.length ? real : defs).slice(0, 3);
+    const others = defs.filter((d) => !shown.includes(d)).slice(0, 40);
+    const get = (p) => loaded(p).catch(() => null);
+    const [stepFiles, defFiles] = await Promise.all([Promise.all(steps.map((x) => get(x.path))), Promise.all(shown.map((d) => get(d.path)))]);
+    if (stale(visit2)) return;
+    const layers = [...Map.groupBy(found.refs.files.filter(mine), (f) => f.layer).values()].flat();
+    return swap(() => {
+      if (stale(visit2)) return;
+      page(/* @__PURE__ */ jsx(SymbolPage, { name, found, all, steps: steps.map((x, i) => [x, stepFiles[i]]), shown: shown.map((d, i) => [d, defFiles[i]]), others, layers, files: new Set(found.defs.filter(mine).map((d) => d.path)).size }), name, top);
+      const code2 = name.replace(/^(Visit|k)(?=[A-Z])/, "");
+      if (repo.bytecodes.some((b) => b[0] === code2)) markTiers(code2);
+    });
+  }
+
+  // src/router.tsx
   function remember() {
     history.replaceState({ ...history.state, top: scrollY }, "");
   }
   async function go(path, line, { replace = false, top, end, response, col } = {}) {
     hideCard();
-    const visit2 = ++app.visit;
+    const visit2 = begin();
     if (!replace) remember();
     let file;
     try {
       file = await load(path, response);
     } catch {
       await booted;
-      if (visit2 !== app.visit) return;
+      if (stale(visit2)) return;
       if (dirs().has(path)) return directory(path, top);
-      return page(`<h1>Arquivo não encontrado</h1><p>${escapeHTML(path)} não existe nesta revisão. Procure pelo nome no topo da página.</p>`, "Não encontrado");
+      return page(/* @__PURE__ */ jsxs(Fragment, { children: [
+        /* @__PURE__ */ jsx("h1", { children: "Arquivo não encontrado" }),
+        /* @__PURE__ */ jsxs("p", { children: [
+          path,
+          " não existe nesta revisão. Procure pelo nome no topo da página."
+        ] })
+      ] }), "Não encontrado");
     }
-    if (visit2 !== app.visit) return;
+    if (stale(visit2)) return;
     if (line) line = Math.min(line, file.lines.length);
     if (end) end = Math.min(end, file.lines.length);
     const url = urlOf(path, line) + (end && end !== line ? "-L" + end : "");
     if (replace) history.replaceState(history.state, "", url);
     else history.pushState(null, "", url);
     const change = () => {
-      if (visit2 !== app.visit) return;
+      if (stale(visit2)) return;
       if (view.file !== file) {
         $("page").hidden = $("find").hidden = true;
         $("file").hidden = false;
         view.word = "";
         drawHeader(file);
         show(file, top);
-        app.grow = calm.matches ? 0 : performance.now();
+        growMap();
         $("outline-filter").value = "";
         drawOutline();
         document.title = `${baseName(path)} · exodon`;
-        app.last = path;
         localStorage.recent = JSON.stringify([path, ...recent().filter((p) => p !== path)].slice(0, 20));
         drawSide();
         revealInTree(path);
@@ -1773,12 +1938,12 @@
   }
   function route(state) {
     hideCard();
-    if (innerWidth <= 900 && !document.activeElement?.matches("#q")) document.documentElement.classList.remove("side");
+    if (innerWidth <= 900 && !document.activeElement?.matches("#q")) sideOpen.value = false;
     const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/)?(blob\/[^/]+\/)?/, "");
     const range = /^#L?(\d+)(?:-L?(\d+))?/.exec(location.hash);
     const top = state?.top, params = Object.fromEntries(new URLSearchParams(location.search));
     if (path !== "search") {
-      app.searching = false;
+      results.searching = false;
       $("q").value = "";
     }
     if (!path) return home(top);
@@ -1792,9 +1957,9 @@
   }
   var saveTimer = 0;
   var isPage = (path) => !path || /^(search|bytecodes|symbol\/.*|.*\/)$/.test(path);
-  function start9() {
+  function listenToNavigation() {
     addEventListener("popstate", (e) => {
-      app.motion = "back";
+      motion.next = "back";
       route(e.state);
     });
     history.scrollRestoration = "manual";
@@ -1819,45 +1984,252 @@
     });
   }
 
-  // src/reader/header.ts
-  function drawHeader(file) {
-    const ext = file.companions.find((c) => c[1] === file.path)?.[0] || "";
-    $("name").textContent = baseName(file.path).slice(0, ext ? -ext.length : void 0);
-    $("place").innerHTML = placeIcon(file.path);
-    $("map").hidden = false;
-    $("crumbs").innerHTML = crumbs(file.path) + '<a id="within"></a>';
-    const seg = file.companions.length ? `<div class="seg">${file.companions.map(([name, path]) => path === file.path ? `<b>${name}</b>` : `<a href="${urlOf(path)}" title="Trocar (O)">${name}</a>`).join("")}</div>` : "";
-    const arch = file.arches.length ? `<select id="arch" aria-label="Arquitetura">${file.arches.map(([name, path]) => `<option value="${escapeHTML(path)}"${path === file.path ? " selected" : ""}>${name}</option>`).join("")}</select>` : "";
-    $("variants").innerHTML = seg + arch;
-    $("tools").innerHTML = `<button id="copy" title="Copiar a referência (Y)"></button>` + (app.head ? '<a class="out" target="_blank" rel="noreferrer">GitHub<svg viewBox="0 0 16 16"><path d="M5 11 11.5 4.5M6 4h6v6"/></svg></a>' : "");
-    drawCopy();
+  // src/reader/follow.ts
+  var columnOf = (at2) => at2.col === void 0 ? {} : { col: at2.col };
+  async function follow(at2, from, apart) {
+    let target;
+    if (at2.include) {
+      const path = [at2.name, "include/" + at2.name, dirName(from) + at2.name, "src/" + at2.name].find((p) => repo.set.has(p));
+      if (!path) return;
+      target = urlOf(path);
+    } else {
+      const where = { qual: at2.qual, path: from, line: at2.line };
+      const defs = await getJSON("def", { name: at2.name, ...where, ...columnOf(at2) }).catch(() => []);
+      const here = defs.find((d) => d.path === from && d.line === at2.line);
+      const there = defs.find((d) => d !== here);
+      target = there && (!here || here.decl && !there.decl) ? urlOf(there.path, there.line) : symbolURL(at2.name, where);
+    }
+    if (apart) {
+      open(target, "_blank");
+      return;
+    }
+    remember();
+    history.pushState(null, "", target);
+    await route();
+    if (!view.file || at2.include) return;
+    view.word = at2.name;
+    repaintMarks();
   }
+  var press = null;
+  function listenForLinks() {
+    code.addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      view.all = false;
+      press = { x: e.clientX, y: e.clientY };
+      view.selecting = true;
+      hideCard();
+    });
+    addEventListener("pointerup", (e) => {
+      view.selecting = false;
+      if (!press) return;
+      const moved = Math.abs(e.clientX - press.x) + Math.abs(e.clientY - press.y) > 4;
+      press = null;
+      if (moved || !(e.target instanceof Node) || !code.contains(e.target) || closest(e, "a") || getSelection()?.isCollapsed === false) return;
+      const at2 = locate(e);
+      if (!at2) return;
+      if (at2.gutter) {
+        const start = e.shiftKey && view.range ? view.range[0] : at2.line;
+        return go(reading().path, Math.min(start, at2.line), { end: Math.max(start, at2.line), top: scrollY });
+      }
+      if ((at2.link || at2.include) && at2.name !== void 0) return follow({ ...at2, name: at2.name }, reading().path, e.ctrlKey || e.metaKey);
+      view.word = at2.name || "";
+      repaintMarks();
+    });
+  }
+
+  // src/reader/card.ts
+  var hoverTimer = 0;
+  var leaveTimer = 0;
+  var hoverAt = "";
+  var card = $("card");
+  function hideCard() {
+    clearTimeout(hoverTimer);
+    clearTimeout(leaveTimer);
+    hoverAt = "";
+    card.hidden = true;
+  }
+  function leaveCard() {
+    clearTimeout(hoverTimer);
+    clearTimeout(leaveTimer);
+    leaveTimer = setTimeout(hideCard, 160);
+  }
+  function setLink(at2) {
+    const next = (at2?.link || at2?.include) && at2.name !== void 0 ? { ...at2, name: at2.name } : null;
+    if (view.link?.line === next?.line && view.link?.col === next?.col) return;
+    view.link = next;
+    code.classList.toggle("linking", !!next);
+    repaintMarks();
+  }
+  function hover(key, at2, from, rect) {
+    if (key === hoverAt) return clearTimeout(leaveTimer);
+    if (!key) {
+      if (hoverAt) {
+        hoverAt = "";
+        leaveCard();
+      }
+      return;
+    }
+    clearTimeout(hoverTimer);
+    clearTimeout(leaveTimer);
+    hoverAt = key;
+    if (at2 && from && rect) hoverTimer = setTimeout(() => showCard(at2, key, from, rect()), 260);
+  }
+  var inExcerpt = (el) => {
+    const token = closest(el instanceof Element ? el : null, "#page figure i:is(.t6, .t7, .t8, .t9)"), figure = token?.closest("figure"), pre = token?.closest("pre");
+    if (!token || !figure || !pre || !/^\w+$/.test(token.textContent ?? "")) return null;
+    const path = figure.dataset.path, line = figure.dataset.line;
+    const r = document.createRange();
+    r.setStart(pre, 0);
+    r.setEndBefore(token);
+    const before = r.toString();
+    const at2 = { name: token.textContent, line: +line + before.split("\n").length - 1, qual: /(\w+)(?:<[^<>]*>)?::$/.exec(before)?.[1] || "" };
+    return { token, path, at: at2 };
+  };
+  async function showCard(at2, key, from, r) {
+    const defs = await getJSON("def", { name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) }).catch(() => []);
+    const d = defs.find((d2) => d2.path !== from || d2.line !== at2.line);
+    if (!d || hoverAt !== key) return;
+    const file = await load(d.path);
+    if (hoverAt !== key) return;
+    const others = defs.filter((x) => x !== d && (x.path !== from || x.line !== at2.line));
+    card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">${others.every((x) => x.exact) ? "Também chamado neste build:" : "Também pode ser"} ${others.map((x) => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split("::").pop() || baseName(x.path))}</a>`).join("")}</p>` : ""}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a><a href="${symbolURL(at2.name, { qual: at2.qual, path: from, line: at2.line })}">Ver usos</a></p>`;
+    card.hidden = false;
+    card.style.left = Math.max(12, Math.min(r.left - 16, innerWidth - card.offsetWidth - 12)) + "px";
+    card.style.top = (r.bottom + 4 + card.offsetHeight < innerHeight ? r.bottom + 4 : Math.max(HEAD, r.top - card.offsetHeight - 4)) + "px";
+  }
+  function listenForCards() {
+    card.addEventListener("pointerenter", () => clearTimeout(leaveTimer));
+    card.addEventListener("pointerleave", leaveCard);
+    code.addEventListener("pointermove", (e) => {
+      if (view.selecting) return;
+      const at2 = locate(e);
+      setLink(at2);
+      const named = at2?.link && at2.name !== void 0 ? { ...at2, name: at2.name } : void 0;
+      hover(named ? `${named.line}:${named.col}` : "", named, view.file?.path, () => {
+        const r = code.getBoundingClientRect(), y = r.top + named.line * LINE - LINE;
+        return { left: r.left + view.gutter + columns(lineText(reading(), named.line), named.col ?? 0) * view.char - code.scrollLeft, top: y, bottom: y + LINE };
+      });
+    }, { passive: true });
+    code.addEventListener("pointerleave", () => {
+      setLink(null);
+      hover("");
+    });
+    $("page").addEventListener("click", (e) => {
+      const x = getSelection()?.isCollapsed !== false && inExcerpt(e.target);
+      if (x) follow(x.at, x.path, e.ctrlKey || e.metaKey);
+    });
+    $("page").addEventListener("pointerover", (e) => {
+      const x = inExcerpt(e.target);
+      hover(x ? `${x.path}:${x.at.line}:${x.at.name}` : "", x?.at, x?.path, () => x.token.getBoundingClientRect());
+    });
+  }
+
+  // src/search/ask.ts
+  function ask(text) {
+    hideCard();
+    if (!sideOpen.value) toggleSide();
+    $("q").value = text;
+    $("q").focus();
+    $("q").setSelectionRange(text.length, text.length);
+    $("q").dispatchEvent(new Event("input"));
+  }
+  function stepFunction(by) {
+    const file = reading(), list = entriesOf(file).filter((s) => s.end > s.line && !/class|struct|enum|shape/.test(s.kind));
+    const now = view.range?.[0] || enclosing.peek()?.line || 0;
+    const next = by > 0 ? list.find((s) => s.line > now) : list.findLast((s) => s.line < now);
+    if (next) go(file.path, next.line, { replace: true });
+  }
+
+  // src/reader/Header.tsx
+  var place = signal("");
+  var title = signal("exodon");
+  var trail = signal(null);
+  var variants = signal(null);
+  var tools = signal(null);
+  var spot = signal(null);
+  var copied = signal(false);
+  function entitle(heading) {
+    batch(() => {
+      place.value = heading.icon;
+      title.value = heading.name;
+      trail.value = heading.trail;
+      variants.value = heading.variants ?? null;
+      tools.value = heading.tools ?? null;
+    });
+  }
+  var rangeText = (range, first, last) => range ? first + range[0] + (range[1] > range[0] ? last + range[1] : "") : "";
   var COPY = '<svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></svg>';
   var DONE = '<svg viewBox="0 0 16 16"><path d="m3 8.5 3.3 3.3L13 4.8"/></svg>';
-  var rangeText = (first, last) => view.range ? first + view.range[0] + (view.range[1] > view.range[0] ? last + view.range[1] : "") : "";
-  var copied = 0;
-  function drawCopy() {
-    const b = $("copy"), out = document.querySelector("#tools .out");
-    if (!b || !view.file && !copied) return;
-    if (!copied) b.innerHTML = COPY + (view.range ? `Copiar ${rangeText(":", "-")}` : "Copiar caminho");
-    if (out && view.file) out.href = `https://github.com/v8/v8/blob/${app.head}/${view.file.path}${rangeText("#L", "-L")}`;
-  }
+  var copiedTimer = 0;
   async function copyPlace() {
-    await navigator.clipboard.writeText(reading().path + rangeText(":", "-"));
-    const b = $("copy");
-    if (!b) return;
-    b.innerHTML = DONE + "Copiado";
-    clearTimeout(copied);
-    copied = setTimeout(() => {
-      copied = 0;
-      drawCopy();
+    await navigator.clipboard.writeText(reading().path + rangeText(view.range, ":", "-"));
+    copied.value = true;
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => {
+      copied.value = false;
     }, 1400);
   }
-  function start10() {
-    $("tools").addEventListener("click", (e) => {
-      if (closest(e, "#copy")) copyPlace();
+  function markPlace() {
+    const now = spot.peek(), path = view.file?.path ?? "", range = view.range;
+    if (now && now.path === path && now.range?.[0] === range?.[0] && now.range?.[1] === range?.[1]) return;
+    spot.value = path ? { path, range: range && [range[0], range[1]] } : null;
+  }
+  var Copy = () => /* @__PURE__ */ jsx(
+    "button",
+    {
+      id: "copy",
+      title: "Copiar a referência (Y)",
+      onClick: copyPlace,
+      html: () => copied.value ? DONE + "Copiado" : COPY + (spot.value?.range ? `Copiar ${rangeText(spot.value.range, ":", "-")}` : "Copiar caminho")
+    }
+  );
+  var GitHub = () => /* @__PURE__ */ jsxs("a", { class: "out", target: "_blank", rel: "noreferrer", href: () => spot.value && `https://github.com/v8/v8/blob/${head.value}/${spot.value.path}${rangeText(spot.value.range, "#L", "-L")}`, children: [
+    "GitHub",
+    /* @__PURE__ */ jsx("svg", { viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M5 11 11.5 4.5M6 4h6v6" }) })
+  ] });
+  var Within = ({ file }) => /* @__PURE__ */ jsx("a", { id: "within", href: () => enclosing.value && urlOf(file.path, enclosing.value.line), children: () => {
+    const s = enclosing.value, owner = s?.scope.split("::").pop() ?? "";
+    return s && /* @__PURE__ */ jsxs(Fragment, { children: [
+      /^[A-Z]/.test(owner) && owner + "::",
+      /* @__PURE__ */ jsx("b", { children: s.name })
+    ] });
+  } });
+  var Variants = ({ file }) => /* @__PURE__ */ jsxs(Fragment, { children: [
+    file.companions.length > 0 && /* @__PURE__ */ jsx("div", { class: "seg", children: file.companions.map(([name, path]) => path === file.path ? /* @__PURE__ */ jsx("b", { children: name }) : /* @__PURE__ */ jsx("a", { href: urlOf(path), title: "Trocar (O)", children: name })) }),
+    file.arches.length > 0 && /* @__PURE__ */ jsx("select", { id: "arch", "aria-label": "Arquitetura", onChange: (e) => visit(urlOf(e.currentTarget.value)), children: file.arches.map(([name, path]) => /* @__PURE__ */ jsx("option", { value: path, selected: path === file.path, children: name })) })
+  ] });
+  function drawHeader(file) {
+    const ext = file.companions.find((c) => c[1] === file.path)?.[0] || "";
+    $("map").hidden = false;
+    entitle({
+      icon: placeIcon(file.path),
+      name: baseName(file.path).slice(0, ext ? -ext.length : void 0),
+      trail: /* @__PURE__ */ jsxs(Fragment, { children: [
+        raw(crumbs(file.path)),
+        /* @__PURE__ */ jsx(Within, { file })
+      ] }),
+      variants: /* @__PURE__ */ jsx(Variants, { file }),
+      tools: /* @__PURE__ */ jsxs(Fragment, { children: [
+        /* @__PURE__ */ jsx(Copy, {}),
+        () => head.value && /* @__PURE__ */ jsx(GitHub, {})
+      ] })
     });
-    $("variants").addEventListener("change", (e) => visit(urlOf(e.target.value)));
+    markPlace();
+  }
+  var Header = () => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx("span", { id: "place", children: () => raw(place.value) }),
+    /* @__PURE__ */ jsxs("div", { id: "who", children: [
+      /* @__PURE__ */ jsxs("div", { id: "title", children: [
+        /* @__PURE__ */ jsx("strong", { id: "name", children: title }),
+        /* @__PURE__ */ jsx("div", { id: "variants", children: variants })
+      ] }),
+      /* @__PURE__ */ jsx("nav", { id: "crumbs", "aria-label": "Caminho", children: trail })
+    ] }),
+    /* @__PURE__ */ jsx("button", { id: "percent", title: "Ir para uma linha (:)", onClick: () => ask(":"), children: progress }),
+    /* @__PURE__ */ jsx("div", { id: "tools", children: tools })
+  ] });
+  function mountHeader() {
+    mount($("row"), /* @__PURE__ */ jsx(Header, {}));
   }
 
   // src/reader/code.ts
@@ -1909,15 +2281,15 @@
   }
   function paint(file, from, to) {
     const { tokens, text } = file;
-    let html = "", at = from;
+    let html = "", at2 = from;
     for (let i = firstToken(file, from) * 2; i < tokens.length && tokens[i] < to; i += 2) {
       const a = Math.max(tokens[i], from), b = Math.min(tokens[i] + (tokens[i + 1] >>> 4), to), cls = tokens[i + 1] & 15;
-      if (a > at) html += escapeHTML(text.slice(at, a));
+      if (a > at2) html += escapeHTML(text.slice(at2, a));
       const piece = text.slice(a, b);
       html += `<i class="t${cls}${file.names.has(tokens[i]) ? " def" : ""}">${cls === 3 ? comment(piece) : escapeHTML(piece)}</i>`;
-      at = b;
+      at2 = b;
     }
-    return html + escapeHTML(text.slice(at, to));
+    return html + escapeHTML(text.slice(at2, to));
   }
   function columns(s, upTo) {
     if (!s.includes("	")) return upTo;
@@ -1971,7 +2343,7 @@
     el.marks.innerHTML = html;
   }
   function repaintMarks() {
-    drawCopy();
+    markPlace();
     if (!view.file) return;
     blocks.forEach((el, b) => paintMarks(b, el));
   }
@@ -1991,9 +2363,9 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
   function draw() {
     const { file } = view;
     if (!file || code.hidden) return;
-    const at = scrolled(), count2 = Math.ceil(file.lines.length / BLOCK), size = BLOCK * LINE;
-    const from = Math.max(0, Math.floor(at / size - 0.6));
-    const to = Math.min(count2 - 1, Math.floor((at + innerHeight) / size + 0.6));
+    const at2 = scrolled(), count2 = Math.ceil(file.lines.length / BLOCK), size = BLOCK * LINE;
+    const from = Math.max(0, Math.floor(at2 / size - 0.6));
+    const to = Math.min(count2 - 1, Math.floor((at2 + innerHeight) / size + 0.6));
     if (!view.selecting && getSelection()?.isCollapsed !== false) {
       for (const [b, el] of blocks) if (b < from - 1 || b > to + 1) {
         el.remove();
@@ -2018,9 +2390,9 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
   var stickyKey = "";
   function drawSticky() {
     const file = reading(), rows = [];
-    for (let depth = 0; depth < 3; depth++) {
-      const top = Math.floor(scrolled() / LINE) + 1 + depth;
-      const next = (file.scopes ?? []).filter((s) => s.line < top && s.end > top + 1)[depth];
+    for (let depth2 = 0; depth2 < 3; depth2++) {
+      const top = Math.floor(scrolled() / LINE) + 1 + depth2;
+      const next = (file.scopes ?? []).filter((s) => s.line < top && s.end > top + 1)[depth2];
       if (!next) break;
       rows.push(next);
     }
@@ -2051,8 +2423,8 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
     draw();
   }
   function reveal(line, col = 0) {
-    const y = (line - 1) * LINE, at = scrolled(), h = innerHeight - HEAD;
-    if (y < at + 90 || y > at + h - 90) scrollToLine(y - h * 0.3);
+    const y = (line - 1) * LINE, at2 = scrolled(), h = innerHeight - HEAD;
+    if (y < at2 + 90 || y > at2 + h - 90) scrollToLine(y - h * 0.3);
     const x = col * view.char + view.gutter;
     if (x > code.scrollLeft + code.clientWidth - 40 || x < code.scrollLeft + view.gutter) code.scrollLeft = x < code.clientWidth - 40 ? 0 : x - code.clientWidth / 2;
     draw();
@@ -2115,14 +2487,14 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
     if (end && end > line || own) return [line, Math.max(end || 0, own?.end || 0)];
     const around = file.outline.filter((s) => s.line < line && s.end >= line && s.end - s.line < 24 && s.kind !== "macro").pop();
     if (around) return [around.line, around.end];
-    let depth = 0, n = line;
+    let depth2 = 0, n = line;
     for (; n < Math.min(line + 14, file.lines.length); n++) {
-      for (const c of lineText(file, n)) depth += c === "(" || c === "{" ? 1 : c === ")" || c === "}" ? -1 : 0;
-      if (depth <= 0) break;
+      for (const c of lineText(file, n)) depth2 += c === "(" || c === "{" ? 1 : c === ")" || c === "}" ? -1 : 0;
+      if (depth2 <= 0) break;
     }
     return [line, n];
   }
-  function start11() {
+  function listenToCode() {
     sticky.addEventListener("click", (e) => {
       const row = closest(e, "pre");
       if (row) goLine(+row.dataset.line);
@@ -2149,22 +2521,22 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
   // src/boot.ts
   async function boot() {
     const b = await getJSON("boot", {});
-    Object.assign(app, { head: b.head, files: b.files, bytecodes: b.bytecodes, set: new Set(b.files), lower: b.files.map((f) => f.toLowerCase()) });
+    head.value = b.head;
+    Object.assign(repo, { files: b.files, bytecodes: b.bytecodes, set: new Set(b.files), lower: b.files.map((f) => f.toLowerCase()) });
     buildDirs();
-    $("head").textContent = "v8 @ " + b.head.slice(0, 12);
     if (view.file) {
       drawHeader(view.file);
       followOutline();
       revealInTree(view.file.path);
-    } else if (app.at) revealInTree(app.at);
+    } else if (at.peek()) revealInTree(at.peek());
     else drawTree();
     setTimeout(() => document.documentElement.classList.add("lively"), 300);
   }
   var booted;
-  function start12() {
+  function launch() {
     addEventListener("focus", async () => {
-      const head = await fetch("/api/head").then((r) => r.text()).catch(() => app.head);
-      if (!app.head || head === app.head) return;
+      const now = await fetch("/api/head").then((r) => r.text()).catch(() => head.peek());
+      if (!head.peek() || now === head.peek()) return;
       cache.clear();
       await boot();
       view.file = null;
@@ -2184,157 +2556,20 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
     });
   }
 
-  // src/pages/folder.tsx
-  var VIEWS = [["cols", "Colunas"], ["rows", "Lista"]];
-  var Folder = ({ path }) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("a", { class: "dir", href: `/${path}/`, children: [
-    /* @__PURE__ */ jsx(Icon, { name: FOLDER_ICONS[path] || "folder" }),
-    /* @__PURE__ */ jsx("span", { children: baseName(path) }),
-    /* @__PURE__ */ jsx("small", { children: KNOWN_AS[path] || "" }),
-    /* @__PURE__ */ jsx("em", { children: count(sizeOf(path), "arquivo", "arquivos") })
-  ] }) });
-  var Listing = ({ path }) => {
-    const d = dirs().get(path), up = path.slice(0, Math.max(0, path.lastIndexOf("/")));
-    return /* @__PURE__ */ jsxs(Fragment, { children: [
-      path && /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("a", { href: `/${up}${path.includes("/") ? "/" : ""}`, children: [
-        /* @__PURE__ */ jsx(Icon, { name: "up" }),
-        /* @__PURE__ */ jsx("span", { children: ".." })
-      ] }) }),
-      d.dirs.filter((p) => !late(p)).map((p) => /* @__PURE__ */ jsx(Folder, { path: p })),
-      inOrder(familiesOf(d.files)).map((x) => /* @__PURE__ */ jsxs("li", { children: [
-        /* @__PURE__ */ jsxs("a", { href: urlOf(x.path), children: [
-          x.files.length > 1 ? /* @__PURE__ */ jsx(Icon, { name: "pair" }) : /* @__PURE__ */ jsx(FileIcon, { path: x.path }),
-          /* @__PURE__ */ jsx("span", { children: /* @__PURE__ */ jsx(Tinted, { name: x.label }) })
-        ] }),
-        x.files.length > 1 && /* @__PURE__ */ jsx("nav", { children: /* @__PURE__ */ jsx(ExtLinks, { files: x.files }) })
-      ] })),
-      d.dirs.filter(late).map((p) => /* @__PURE__ */ jsx(Folder, { path: p }))
-    ] });
-  };
-  function drawListing() {
-    const path = app.listing, d = dirs().get(path), host = $("listing");
-    if (!d || !host) return;
-    if (!byName() && !weights.has(d.files[0])) weigh(path);
-    host.replaceChildren(/* @__PURE__ */ jsx(Listing, { path }));
-  }
-  var viewOf = () => localStorage.view === "rows" ? "rows" : "cols";
-  function drawView() {
-    const view2 = viewOf();
-    $("listing")?.classList.toggle("cols", view2 === "cols");
-    for (const b of document.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === view2));
-  }
-  var Views = () => /* @__PURE__ */ jsx("div", { class: "views", children: VIEWS.map(([view2, name]) => /* @__PURE__ */ jsx("button", { "data-view": view2, title: name, "aria-label": name, onClick: () => {
-    localStorage.view = view2;
-    swap(drawView, "journey");
-  }, children: /* @__PURE__ */ jsx(Icon, { name: view2 }) })) });
-  var Directory = ({ path, stage }) => {
-    const key = essentialsOf(path), name = baseName(path);
-    return /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx("h1", { children: name }),
-      stage && /* @__PURE__ */ jsxs("p", { class: "lead", children: [
-        stage,
-        "."
-      ] }),
-      key.length > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [
-        /* @__PURE__ */ jsx("h2", { class: "part", children: "Essenciais" }),
-        /* @__PURE__ */ jsx("ul", { id: "essentials", children: key.map((x) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("a", { href: urlOf(x.path), children: [
-          /* @__PURE__ */ jsx(FileIcon, { path: x.path }),
-          /* @__PURE__ */ jsx("b", { children: /* @__PURE__ */ jsx(Tinted, { name: x.name }) }),
-          /* @__PURE__ */ jsx("span", { children: x.what })
-        ] }) })) }),
-        /* @__PURE__ */ jsxs("h2", { class: "part", children: [
-          "Tudo em ",
-          name
-        ] })
-      ] }),
-      /* @__PURE__ */ jsx("ul", { id: "listing", class: "names listing" })
-    ] });
-  };
-  async function directory(path, top) {
-    const visit2 = ++app.visit;
-    await booted;
-    if (visit2 !== app.visit) return;
-    if (!dirs().has(path)) return page(/* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx("h1", { children: "Pasta não encontrada" }),
-      /* @__PURE__ */ jsxs("p", { children: [
-        path,
-        " não existe nesta revisão."
-      ] })
-    ] }), "Não encontrada");
-    if (!byName()) await soon(weigh(path), 150);
-    if (visit2 !== app.visit) return;
-    const stage = STAGES.find(([, , files]) => dirName(files[0]) === path + "/");
-    return swap(() => {
-      if (visit2 !== app.visit) return;
-      page(/* @__PURE__ */ jsx(Directory, { path, stage: stage?.[1] }), path, top, crumbs(path));
-      app.listing = path;
-      drawListing();
-      $("tools").replaceChildren(/* @__PURE__ */ jsx(OrderSwitch, {}), /* @__PURE__ */ jsx(Views, {}));
-      if (top) scrollTo(0, top);
-      drawView();
-      revealInTree(path);
-    });
-  }
-
-  // src/model/relevance.ts
-  var essentials = new Map(Object.entries(ESSENTIALS).flatMap(([dir, list]) => list.map(([name, what], i) => [`${dir}/${name}`, { dir, name, what, i }])));
-  var essentialsOf = (dir) => (ESSENTIALS[dir] ?? []).map(([name, what]) => ({ path: `${dir}/${name}`, name, what })).filter((x) => app.set.has(x.path));
-  var ARCH = /^(arm|arm64|ia32|x64|riscv|loong64|mips64|ppc|s390)$/;
-  var late = (path) => !byName() && ARCH.test(baseName(path));
-  var byName = () => localStorage.order === "name";
-  var weights = /* @__PURE__ */ new Map();
-  var weighing = /* @__PURE__ */ new Map();
-  async function gather(names, ask2, keep) {
-    const r = await ask2("");
-    if (r.total <= r.shown) return keep(r);
-    const split = async (prefix, list) => {
-      let size = prefix.length;
-      while (list[0].length > size && list.every((name) => name[size] === list[0][size])) size++;
-      const next = Map.groupBy(list, (name) => name.slice(0, size + 1));
-      await Promise.all([...next].map(async ([start18, group]) => {
-        const r2 = await ask2(start18);
-        return r2.total <= r2.shown || start18.length > 24 || group.every((name) => name === start18) ? keep(r2) : split(start18, group);
-      }));
-    };
-    await split("", names);
-  }
-  function weigh(dir) {
-    const known = weighing.get(dir);
-    if (known) return known;
-    const files = app.dirs?.get(dir)?.files;
-    if (!files || !/^(src|include)(\/|$)/.test(dir)) return Promise.resolve();
-    const names = files.map(baseName), uses = /* @__PURE__ */ new Map(), bodies = /* @__PURE__ */ new Map();
-    const add = (map, path, n) => map.set(stemOf(path), (map.get(stemOf(path)) || 0) + n);
-    const plain = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const work = Promise.all([
-      gather(names, (start18) => getJSON("search", { q: `#include "${plain(dir + "/" + start18)}[^/"]*"`, re: true, case: true }), (r) => {
-        for (const f of r.files) for (const h of f.hits) add(uses, /"([^"]+)"/.exec(h[3])?.[1] || "", 1);
-      }),
-      gather(names, (start18) => getJSON("search", { q: "^\\}", re: true, path: `${dir}/${start18}` }), (r) => {
-        for (const f of r.files) if (dirName(f.path) === dir + "/") add(bodies, f.path, f.hits.length);
-      })
-    ]).then(() => {
-      for (const path of files) {
-        const stem = stemOf(path);
-        weights.set(path, HOUSEKEEPING.test(baseName(path)) ? -1 : Math.log2(1 + (uses.get(stem) || 0)) + Math.log2(1 + (bodies.get(stem) || 0)));
+  // src/debug.ts
+  function exposeForTests() {
+    const app = {
+      get set() {
+        return repo.set;
+      },
+      get files() {
+        return repo.files;
+      },
+      get marks() {
+        return marked.peek().steps;
       }
-      if (byName()) return;
-      if (opened.has(dir)) drawTree();
-      if (app.listing === dir) drawListing();
-    }).catch(() => {
-      weighing.delete(dir);
-    });
-    weighing.set(dir, work);
-    return work;
-  }
-  var soon = (work, ms) => Promise.race([work.then(() => true), new Promise((done) => setTimeout(done, ms, false))]);
-  var weightOf = (path) => {
-    const e = essentials.get(path);
-    return e ? 100 - e.i : weights.get(path) ?? 0;
-  };
-  function inOrder(families) {
-    if (byName()) return families.map((x) => [stemOf(x.path).toLowerCase(), x]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map((x) => x[1]);
-    const top = new Map(families.map((x) => [x, Math.max(...x.files.map((f) => weightOf(f[1])))]));
-    return families.map((x, i) => ({ ...x, essential: top.get(x) > 50, rank: top.get(x), i })).sort((a, b) => a.rank === void 0 || b.rank === void 0 ? 0 : b.rank - a.rank || a.i - b.i);
+    };
+    Object.assign(window, { app, view, tree, opened, essentials, weights, STAGES, ESSENTIALS, JOURNEYS, ROW, LINE, blocks, code, draw, lineAt, lineStart, lineText, go, visit, route, home, symbol, getJSON, $ });
   }
 
   // src/reader/find.ts
@@ -2347,8 +2582,8 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
         const from = lineStart(file, Math.min(file.lines.length, Math.max(1, Math.floor(scrolled() / LINE) + 1)));
         view.foundNow = Math.max(0, view.found.findIndex((f) => f[0] >= from));
       }
-      const at = view.found[view.foundNow][0], n = lineAt(file, at);
-      reveal(n, at - lineStart(file, n));
+      const at2 = view.found[view.foundNow][0], n = lineAt(file, at2);
+      reveal(n, at2 - lineStart(file, n));
     }
     drawMap();
     $("find-count").textContent = $("find-input").value ? total ? `${view.foundNow + 1} de ${total}` : "Nada" : "";
@@ -2373,7 +2608,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
     repaintMarks();
     code.focus({ preventScroll: true });
   }
-  function start13() {
+  function listenToFind() {
     addEventListener("resize", () => {
       if (!$("find").hidden) placeFind();
     });
@@ -2395,52 +2630,6 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
     $("find-close").onclick = closeFind;
   }
 
-  // src/search/ask.ts
-  function ask(text) {
-    hideCard();
-    if (!document.documentElement.classList.contains("side")) toggleSide();
-    $("q").value = text;
-    $("q").focus();
-    $("q").setSelectionRange(text.length, text.length);
-    $("q").dispatchEvent(new Event("input"));
-  }
-  function stepFunction(by) {
-    const file = reading(), list = entriesOf(file).filter((s) => s.end > s.line && !/class|struct|enum|shape/.test(s.kind));
-    const now = view.range?.[0] || app.within || 0;
-    const next = by > 0 ? list.find((s) => s.line > now) : list.findLast((s) => s.line < now);
-    if (next) go(file.path, next.line, { replace: true });
-  }
-  function start14() {
-    document.addEventListener("click", (e) => {
-      if (closest(e, "#more-files")) {
-        app.most += 40;
-        runSearch();
-        return;
-      }
-      if (closest(e, "#to-lines")) return $("options")?.scrollIntoView({ behavior: calm.matches ? "auto" : "smooth" });
-      const b = closest(e, "[data-try]");
-      if (b) ask(b.dataset.try);
-    });
-    $("percent").onclick = () => ask(":");
-  }
-
-  // src/theme.ts
-  var nameTheme = () => {
-    $("theme").ariaLabel = $("theme").title = document.documentElement.dataset.theme === "dark" ? "Tema claro" : "Tema escuro";
-  };
-  function start15() {
-    $("theme").onclick = async () => {
-      const root = document.documentElement, r = $("theme").getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-      await swap(() => {
-        localStorage.look = root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
-      }, "theme");
-      if (root.dataset.motion === "theme" && moving) moving.ready.then(() => root.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${Math.hypot(innerWidth, innerHeight)}px at ${x}px ${y}px)`] }, { duration: 520, easing: "cubic-bezier(.4, 0, .2, 1)", pseudoElement: "::view-transition-new(root)" })).catch(() => {
-      });
-      nameTheme();
-    };
-    nameTheme();
-  }
-
   // src/keys.tsx
   var KEYS = [
     ["Ir para", [["/", "Buscar arquivo, símbolo ou texto"], [":", "Linha deste arquivo"], ["@", "Função deste arquivo"]]],
@@ -2449,21 +2638,19 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
   ];
   var Keys = () => /* @__PURE__ */ jsxs(Fragment, { children: [
     /* @__PURE__ */ jsx("h2", { children: "Atalhos" }),
-    KEYS.map(([title, rows]) => /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx("h3", { children: title }),
+    KEYS.map(([title2, rows]) => /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("h3", { children: title2 }),
       /* @__PURE__ */ jsx("dl", { children: rows.map(([k, what]) => /* @__PURE__ */ jsxs("div", { children: [
         /* @__PURE__ */ jsx("dt", { children: what }),
         /* @__PURE__ */ jsx("dd", { children: k.split(" ").map((x) => /* @__PURE__ */ jsx("kbd", { children: x })) })
       ] })) })
     ] }))
   ] });
-  function start16() {
+  function listenToKeys() {
     $("keys").replaceChildren(/* @__PURE__ */ jsx(Keys, {}));
     $("keys").addEventListener("click", (e) => {
       if (e.target === $("keys")) $("keys").close();
     });
-    $("tree-order").replaceChildren(/* @__PURE__ */ jsx(OrderSwitch, {}));
-    $("help").onclick = () => $("keys").showModal();
     addEventListener("keydown", (e) => {
       const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(), typing = e.target instanceof HTMLInputElement;
       const act = (fn) => {
@@ -2472,7 +2659,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
       };
       if (mod && (key === "p" || key === "k") || key === "/" && !mod && !typing) return act(() => {
         hideCard();
-        document.documentElement.classList.add("side");
+        sideOpen.value = true;
         $("q").select();
         $("q").focus();
       });
@@ -2531,15 +2718,15 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
     }, 360);
     return new Float32Array(out);
   })();
-  function start17() {
+  function defineArt() {
     customElements.define("v8-art", class extends HTMLElement {
       words = "";
       stop = () => {
       };
       connectedCallback() {
         const canvas2 = this.firstElementChild, g = canvas2.getContext("2d"), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-        let cols = 0, rows = 0, cw = 0, ch = 0, W = 0, H = 0, raf = 0, last = 0, seen = false, depth = new Float32Array(0), light = new Int8Array(0), tx = 0, ty = 0, gx = 0, gy = 0;
-        const text = () => app.bytecodes.length ? app.bytecodes.map((b) => b[0]).join(" ") + " " : "Ldar Star Add Return ";
+        let cols = 0, rows = 0, cw = 0, ch = 0, W = 0, H = 0, raf = 0, last = 0, seen = false, depth2 = new Float32Array(0), light = new Int8Array(0), tx = 0, ty = 0, gx = 0, gy = 0;
+        const text = () => repo.bytecodes.length ? repo.bytecodes.map((b) => b[0]).join(" ") + " " : "Ldar Star Add Return ";
         const draw2 = (ms) => {
           raf = seen && !still ? requestAnimationFrame(draw2) : 0;
           if (ms - last < 32 && !still) return;
@@ -2549,7 +2736,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
           gy += (ty - gy) * 0.06;
           const a = Math.sin(s * 0.5) * 0.55 + gx * 0.3, b = 0.14 + Math.sin(s * 0.37) * 0.14 + gy * 0.2;
           const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), k = Math.min(W / 4.2, H / 2.7) * 4;
-          depth.fill(-9);
+          depth2.fill(-9);
           light.fill(-1);
           for (let i = 0; i < solid.length; i += 6) {
             const X = solid[i], Y = solid[i + 1], Z = solid[i + 2];
@@ -2557,8 +2744,8 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
             const c = (W / 2 + x * p) / cw | 0, r = (H / 2 - y * p) / ch | 0;
             if (c < 0 || r < 0 || c >= cols || r >= rows) continue;
             const q = r * cols + c;
-            if (z <= depth[q]) continue;
-            depth[q] = z;
+            if (z <= depth2[q]) continue;
+            depth2[q] = z;
             const nx = solid[i + 3] * ca + solid[i + 5] * sa, nw = -solid[i + 3] * sa + solid[i + 5] * ca;
             const ny = solid[i + 4] * cb - nw * sb, nz = solid[i + 4] * sb + nw * cb;
             light[q] = Math.min(5, Math.max(0, 0.08 + 0.92 * (-0.45 * nx + 0.6 * ny + 0.66 * nz)) * 6 | 0);
@@ -2580,7 +2767,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
           }
         };
         const kick = () => {
-          if (!raf && depth.length) raf = requestAnimationFrame(draw2);
+          if (!raf && depth2.length) raf = requestAnimationFrame(draw2);
         };
         const size = () => {
           W = this.clientWidth;
@@ -2596,7 +2783,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
           ch = px * 1.2;
           cols = Math.ceil(W / cw);
           rows = Math.ceil(H / ch);
-          depth = new Float32Array(cols * rows);
+          depth2 = new Float32Array(cols * rows);
           light = new Int8Array(cols * rows);
           last = 0;
           kick();
@@ -2627,23 +2814,56 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
     measure();
   }
 
+  // src/reader/index.ts
+  function startReader() {
+    mountHeader();
+    listenToCode();
+    listenToMap();
+    listenToOutline();
+    listenForLinks();
+    listenForCards();
+    listenToFind();
+  }
+
+  // src/sidebar/Side.tsx
+  var Tracked = () => /* @__PURE__ */ jsx("p", { id: "tracked", hidden: () => !marked.value.steps.length, children: () => /* @__PURE__ */ jsx("a", { href: symbolURL(marked.value.name), children: marked.value.name }) });
+  var Side = () => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsxs("form", { id: "top", role: "search", onSubmit: (e) => e.preventDefault(), children: [
+      /* @__PURE__ */ jsxs("svg", { viewBox: "0 0 16 16", children: [
+        /* @__PURE__ */ jsx("circle", { cx: "7", cy: "7", r: "4.3" }),
+        /* @__PURE__ */ jsx("path", { d: "m10.3 10.3 3.5 3.5" })
+      ] }),
+      /* @__PURE__ */ jsx("input", { id: "q", placeholder: "Arquivo:linha, símbolo ou texto", "aria-label": "Buscar arquivo, linha, símbolo ou texto", autocomplete: "off", spellcheck: "false" }),
+      /* @__PURE__ */ jsx("kbd", { children: "/" })
+    ] }),
+    /* @__PURE__ */ jsx("div", { id: "tree", "aria-label": "Arquivos do V8" }),
+    /* @__PURE__ */ jsxs("div", { id: "foot", children: [
+      /* @__PURE__ */ jsx(Tracked, {}),
+      /* @__PURE__ */ jsx("span", { id: "head", children: () => head.value && "v8 @ " + head.value.slice(0, 12) }),
+      /* @__PURE__ */ jsx("div", { id: "tree-order", children: /* @__PURE__ */ jsx(OrderSwitch, {}) }),
+      /* @__PURE__ */ jsx("button", { id: "help", title: "Atalhos (?)", "aria-label": "Atalhos do teclado", onClick: () => $("keys").showModal(), children: /* @__PURE__ */ jsx("kbd", { children: "?" }) })
+    ] })
+  ] });
+  function mountSide() {
+    mount($("side"), /* @__PURE__ */ jsx(Side, {}));
+  }
+
+  // src/sidebar/index.ts
+  function startSidebar() {
+    mountRail();
+    mountSide();
+    createTree();
+    followSide();
+    followOrder();
+  }
+
   // src/main.ts
-  start11();
-  start();
-  start9();
-  start10();
-  start4();
-  start2();
-  start7();
-  start5();
-  start6();
-  start13();
-  start14();
-  start8();
-  start15();
-  start3();
-  start16();
-  start17();
-  start12();
-  Object.assign(window, { app, view, tree, opened, essentials, weights, STAGES, ESSENTIALS, JOURNEYS, ROW, LINE, blocks, code, draw, lineAt, lineStart, lineText, go, visit, route, home, symbol, getJSON, $ });
+  startSidebar();
+  startReader();
+  listenToSearch();
+  listenToKeys();
+  listenToNavigation();
+  defineArt();
+  exposeForTests();
+  launch();
 })();

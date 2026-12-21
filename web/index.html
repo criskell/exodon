@@ -18,36 +18,13 @@ window.early = (() => {
 <style>/*style*/</style>
 </head>
 <body>
-<nav id="rail" aria-label="Etapas do V8">
-  <i id="spot"></i>
-  <a id="home" href="/" data-name="Início" aria-label="Início"><svg viewBox="0 0 16 16"><path d="M0 1h4v5H0zM12 1h4v5h-4zM2 6h4v4H2zM10 6h4v4h-4z"/><path class="tip" d="M5 10h6v5H5z"/></svg></a>
-  <button id="toggle" data-name="Arquivos (Ctrl B)" aria-label="Árvore de arquivos"></button>
-  <div id="stages"></div>
-  <a id="all-bytecodes" href="/bytecodes" data-name="Bytecodes" aria-label="Bytecodes"></a>
-  <button id="theme"><svg viewBox="0 0 16 16"><path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12z"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg></button>
-</nav>
-<nav id="side" aria-label="Arquivos">
-  <form id="top" role="search">
-    <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.3"/><path d="m10.3 10.3 3.5 3.5"/></svg>
-    <input id="q" placeholder="Arquivo:linha, símbolo ou texto" aria-label="Buscar arquivo, linha, símbolo ou texto" autocomplete="off" spellcheck="false">
-    <kbd>/</kbd>
-  </form>
-  <div id="tree" aria-label="Arquivos do V8"></div>
-  <div id="foot"><p id="tracked" hidden></p><span id="head"></span><div id="tree-order"></div><button id="help" title="Atalhos (?)" aria-label="Atalhos do teclado"><kbd>?</kbd></button></div>
-</nav>
+<nav id="rail" aria-label="Etapas do V8"></nav>
+<nav id="side" aria-label="Arquivos"></nav>
 <div id="shade"></div>
 <div id="main">
   <header>
     <div id="deck">
-      <div id="row">
-        <span id="place"></span>
-        <div id="who">
-          <div id="title"><strong id="name"></strong><div id="variants"></div></div>
-          <nav id="crumbs" aria-label="Caminho"></nav>
-        </div>
-        <button id="percent" title="Ir para uma linha (:)"></button>
-        <div id="tools"></div>
-      </div>
+      <div id="row"></div>
       <canvas id="map" hidden aria-hidden="true"></canvas>
       <i id="read"></i>
     </div>

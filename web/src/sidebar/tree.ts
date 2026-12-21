@@ -1,13 +1,13 @@
 import { KNOWN_AS, SECTIONS } from '../data/stages.ts';
 import { getJSON } from '../model/api.ts';
 import { HOUSEKEEPING, LIFTED, familiesOf, within } from '../model/files.ts';
-import { byName, essentials, inOrder, late, weigh, weighing, weights } from '../model/relevance.ts';
-import { visit } from '../router.ts';
+import { essentials, inOrder, late, weigh, weighing, weights } from '../model/relevance.ts';
+import { visit } from '../router.tsx';
 import { EASE } from './toggle.ts';
-import { app, dirs } from '../state.ts';
+import { at, byName, dirs, marked, repo } from '../state.ts';
+import { watch } from '../ui/signal.ts';
 import type { Family, Step, Symbol } from '../types.ts';
 import { $, baseName, closest, escapeHTML, urlOf } from '../ui/dom.ts';
-import { symbolURL } from '../ui/format.ts';
 import { FOLDER_ICONS, fileIcon, icon } from '../ui/icons.tsx';
 import { List, type Row } from '../ui/list.ts';
 import { extLinks, prefixed } from '../ui/names.tsx';
@@ -26,13 +26,15 @@ export const opened = new Set<string>(JSON.parse(sessionStorage.opened || '["src
 export const ROW = 30;
 export const CHEVRON = '<svg class="chevron" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
 export function markOf(x: Item) {
-  const mine = app.marks.filter(m => x.dir ? within(m.path, x.path) : x.files.some(f => f[1] === m.path));
+  const { name, steps } = marked.peek(), mine = steps.filter(m => x.dir ? within(m.path, x.path) : x.files.some(f => f[1] === m.path));
   const m = mine.find(m => m.label !== 'Declaração' && m.label !== 'Emissão') || mine[0];
-  return m && (!x.dir || x.path !== 'src' && !opened.has(x.path)) ? `<a class="mark" href="${urlOf(m.path, m.line)}" title="${escapeHTML(app.tier)}, ${escapeHTML(m.label)}">${m.line}</a>` : '';
+  return m && (!x.dir || x.path !== 'src' && !opened.has(x.path)) ? `<a class="mark" href="${urlOf(m.path, m.line)}" title="${escapeHTML(name)}, ${escapeHTML(m.label)}">${m.line}</a>` : '';
 }
 const essentialOf = (x: Item) => x.essential ? x.files.map(f => essentials.get(f[1])).find(Boolean) : undefined;
 
-export const tree: List<Item> = new List<Item>($('tree'), ROW, (x, i): Row => {
+export let tree: List<Item>;
+
+const drawRow = (x: Item, i: number): Row => {
   if (x.section) return ['section', `<div>${x.label}</div>`, ''];
   const near: boolean = !!x.depth && tree.active >= 0 && x.parent === tree.items[tree.active].parent;
   const guides: string = x.depth ? `<s${near ? ' class="near"' : ''} style="width:${x.depth * 16}px"></s>` : '', mark = markOf(x), pad = `style="padding-left:${6 + x.depth * 16}px"`;
@@ -42,7 +44,9 @@ export const tree: List<Item> = new List<Item>($('tree'), ROW, (x, i): Row => {
   }
   const many = x.files.length > 1, on: boolean = i === tree.active;
   return [x.edge ? 'edge' : '', `<div ${pad}>${many ? icon('pair') : fileIcon(x.path)}<a href="${urlOf(x.path)}" tabindex="-1">${prefixed(on ? baseName(x.path) : x.label, x.path)}</a>${many ? `<small>${extLinks(x.files, on ? x.path : '')}</small>` : ''}${mark}</div>${guides}`, x.path + (essentialOf(x) ? '\n' + essentialOf(x)!.what : '')];
-}, (x, e, i) => {
+};
+
+const pickRow = (x: Item, e: Event) => {
   if (x.section) return;
   if (!x.dir) {
     if (e.type === 'keydown') visit(urlOf(x.path));
@@ -54,8 +58,7 @@ export const tree: List<Item> = new List<Item>($('tree'), ROW, (x, i): Row => {
   if (arrow && at > arrow.left - 4 && at < arrow.right + 4 || !dirs().has(x.path) || decodeURIComponent(location.pathname) === url) return toggleFolder(x);
   if (!opened.has(x.path)) toggleFolder(x);
   visit(url);
-});
-export const paintRows = tree.render.bind(tree);
+};
 export let trunkIs = '';
 const rowsOf = () => [...tree.inner.children] as HTMLElement[];
 const itemOf = (row: HTMLElement) => tree.items[+row.dataset.i!];
@@ -71,9 +74,9 @@ export function toggleFolder(x: Item) {
   }
 }
 export function drawTree() {
-  if (!app.dirs) return;
+  if (!repo.dirs) return;
   sessionStorage.opened = JSON.stringify([...opened]);
-  const all = app.dirs, items: Item[] = [];
+  const all = repo.dirs, items: Item[] = [];
   const folder = (path: string, label: string, depth: number, inner: () => void) => {
     items.push({ path, label, depth, dir: true, files: [], parent: -1 });
     if (opened.has(path)) inner();
@@ -94,10 +97,10 @@ export function drawTree() {
         }
       }
     } else for (const x of dirs) if (x !== LIFTED && !late(x)) sub(x, depth);
-    const list = inOrder(familiesOf(d.files.filter(f => f === app.at || !HOUSEKEEPING.test(baseName(f)))));
+    const list = inOrder(familiesOf(d.files.filter(f => f === at.peek() || !HOUSEKEEPING.test(baseName(f)))));
     if (!byName() && path && !weights.has(d.files[0]) && !weighing.has(path)) weigh(path);
     list.forEach((x, i) => {
-      const path = x.files.some(f => f[1] === app.at) ? app.at : x.path;
+      const path = x.files.some(f => f[1] === at.peek()) ? at.peek() : x.path;
       items.push({ ...x, path, depth, parent: -1, edge: x.essential && list[i + 1] && !list[i + 1].essential });
     });
     if (path !== 'src') for (const x of dirs) if (late(x)) sub(x, depth);
@@ -108,13 +111,13 @@ export function drawTree() {
     x.parent = x.depth ? last[x.depth - 1] : -1;
     last[x.depth] = i;
   });
-  tree.set(items, app.at ? items.findIndex(x => x.path === app.at) : -1, true);
+  tree.set(items, at.peek() ? items.findIndex(x => x.path === at.peek()) : -1, true);
 }
 export function revealInTree(path: string) {
-  app.at = path;
-  if (!app.dirs) return;
+  at.value = path;
+  if (!repo.dirs) return;
   const parts = path.split('/');
-  for (let i = 1; i < parts.length + +app.dirs.has(path); i++) {
+  for (let i = 1; i < parts.length + +repo.dirs.has(path); i++) {
     const dir = parts.slice(0, i).join('/');
     if (within(path, dir)) opened.add(dir);
   }
@@ -123,23 +126,23 @@ export function revealInTree(path: string) {
 }
 
 export const trails = new Map<string, Step[]>();
-export let tierTimer = 0;
+export let tierTimer = 0, asking = '';
 export function markTiers(name: string) {
-  if (name === app.tier) return;
-  app.tier = name;
+  if (name === asking) return;
+  asking = name;
   clearTimeout(tierTimer);
   tierTimer = setTimeout(async () => {
     const steps = !name ? [] : trails.get(name) || await getJSON<Symbol>('symbol', { name }).then(s => s.trail?.steps || []).catch((): Step[] => []);
     if (name) trails.set(name, steps);
-    if (app.tier !== name) return;
-    app.marks = steps;
-    $('tracked').hidden = !steps.length;
-    $('tracked').innerHTML = `<a href="${symbolURL(name)}">${escapeHTML(name)}</a>`;
-    tree.render(true);
+    if (asking !== name) return;
+    marked.value = { name, steps };
   }, name ? 120 : 0);
 }
 
-export function start() {
+export function createTree() {
+  tree = new List<Item>($('tree'), ROW, drawRow, pickRow);
+  const paintRows = tree.render.bind(tree);
+  watch(marked, () => tree.render(true));
   tree.move = (d: number) => {
     let i = tree.active + d;
     if (tree.items[i]?.section) i += d;

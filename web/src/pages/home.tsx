@@ -1,10 +1,10 @@
+import { visiting, stale, repo, at, begin } from '../state.ts';
 import { booted } from '../boot.ts';
 import { JOURNEYS, STAGES, TIERS } from '../data/stages.ts';
 import { getJSON } from '../model/api.ts';
 import { loaded } from '../model/source.ts';
 import { Excerpt } from '../reader/Excerpt.tsx';
 import { markTiers, tree } from '../sidebar/tree.ts';
-import { app } from '../state.ts';
 import type { Symbol } from '../types.ts';
 import { $, baseName, dirName, urlOf } from '../ui/dom.ts';
 import { symbolURL } from '../ui/format.ts';
@@ -22,10 +22,10 @@ export async function journey(name: string): Promise<Node> {
 
 async function pick(name: string, button: HTMLElement) {
   sessionStorage.journey = name;
-  const visit = app.visit, body = await journey(name);
-  if (visit !== app.visit || sessionStorage.journey !== name) return;
+  const visit = visiting(), body = await journey(name);
+  if (stale(visit) || sessionStorage.journey !== name) return;
   swap(() => {
-    if (visit !== app.visit || sessionStorage.journey !== name) return;
+    if (stale(visit) || sessionStorage.journey !== name) return;
     $('journey')?.replaceChildren(body);
     markTiers(name);
     $('expression')!.textContent = button.firstChild!.textContent;
@@ -50,25 +50,25 @@ const Home = ({ code, name, body }: { code: string; name: string; body: Node }) 
       <section>
         <h2><a href={`/${dirName(files[0])}`}>{stage}</a></h2>
         <p>{what}</p>
-        <ul>{files.filter(p => app.set.has(p)).map(p => <li><a href={urlOf(p)}>{baseName(p)}</a></li>)}</ul>
+        <ul>{files.filter(p => repo.set.has(p)).map(p => <li><a href={urlOf(p)}>{baseName(p)}</a></li>)}</ul>
       </section>
     ))}
   </div>
 </>;
 
 export function revealHome() {
-  app.at = '';
+  at.value = '';
   tree.active = -1;
   tree.render(true);
 }
 
 export async function home(top?: number) {
-  const visit = ++app.visit;
+  const visit = begin();
   const [code, name] = JOURNEYS.find(j => j[1] === sessionStorage.journey) || JOURNEYS[0];
   const [body] = await Promise.all([journey(name), booted]);
-  if (visit !== app.visit) return;
+  if (stale(visit)) return;
   return swap(() => {
-    if (visit !== app.visit) return;
+    if (stale(visit)) return;
     revealHome();
     page(<Home code={code} name={name} body={body} />, '', top);
     markTiers(name);

@@ -1,0 +1,105 @@
+import { ask } from '../search/ask.ts';
+import { visit } from '../router.tsx';
+import { head, progress, reading, view, enclosing } from '../state.ts';
+import type { SourceFile } from '../types.ts';
+import { $, baseName, urlOf } from '../ui/dom.ts';
+import { crumbs } from '../ui/format.ts';
+import { placeIcon } from '../ui/icons.tsx';
+import { type Child, mount, raw } from '../ui/jsx-runtime.ts';
+import { batch, signal } from '../ui/signal.ts';
+
+type Range = [number, number] | null;
+
+export const place = signal('');
+export const title = signal('exodon');
+export const trail = signal<Child>(null);
+export const variants = signal<Child>(null);
+export const tools = signal<Child>(null);
+
+const spot = signal<{ path: string; range: Range } | null>(null);
+const copied = signal(false);
+
+export function entitle(heading: { icon: string; name: string; trail: Child; variants?: Child; tools?: Child }) {
+  batch(() => {
+    place.value = heading.icon;
+    title.value = heading.name;
+    trail.value = heading.trail;
+    variants.value = heading.variants ?? null;
+    tools.value = heading.tools ?? null;
+  });
+}
+
+const rangeText = (range: Range, first: string, last: string) => range ? first + range[0] + (range[1] > range[0] ? last + range[1] : '') : '';
+
+const COPY = '<svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></svg>';
+const DONE = '<svg viewBox="0 0 16 16"><path d="m3 8.5 3.3 3.3L13 4.8"/></svg>';
+
+let copiedTimer = 0;
+export async function copyPlace() {
+  await navigator.clipboard.writeText(reading().path + rangeText(view.range, ':', '-'));
+  copied.value = true;
+  clearTimeout(copiedTimer);
+  copiedTimer = setTimeout(() => { copied.value = false; }, 1400);
+}
+
+export function markPlace() {
+  const now = spot.peek(), path = view.file?.path ?? '', range = view.range;
+  if (now && now.path === path && now.range?.[0] === range?.[0] && now.range?.[1] === range?.[1]) return;
+  spot.value = path ? { path, range: range && [range[0], range[1]] } : null;
+}
+
+const Copy = () => (
+  <button id="copy" title="Copiar a referência (Y)" onClick={copyPlace}
+    html={() => copied.value ? DONE + 'Copiado' : COPY + (spot.value?.range ? `Copiar ${rangeText(spot.value.range, ':', '-')}` : 'Copiar caminho')} />
+);
+
+const GitHub = () => (
+  <a class="out" target="_blank" rel="noreferrer" href={() => spot.value && `https://github.com/v8/v8/blob/${head.value}/${spot.value.path}${rangeText(spot.value.range, '#L', '-L')}`}>
+    GitHub<svg viewBox="0 0 16 16"><path d="M5 11 11.5 4.5M6 4h6v6" /></svg>
+  </a>
+);
+
+const Within = ({ file }: { file: SourceFile }) => (
+  <a id="within" href={() => enclosing.value && urlOf(file.path, enclosing.value.line)}>
+    {() => {
+      const s = enclosing.value, owner = s?.scope.split('::').pop() ?? '';
+      return s && <>{/^[A-Z]/.test(owner) && owner + '::'}<b>{s.name}</b></>;
+    }}
+  </a>
+);
+
+const Variants = ({ file }: { file: SourceFile }) => <>
+  {file.companions.length > 0 && <div class="seg">
+    {file.companions.map(([name, path]) => path === file.path ? <b>{name}</b> : <a href={urlOf(path)} title="Trocar (O)">{name}</a>)}
+  </div>}
+  {file.arches.length > 0 && <select id="arch" aria-label="Arquitetura" onChange={e => visit(urlOf((e.currentTarget as unknown as HTMLSelectElement).value))}>
+    {file.arches.map(([name, path]) => <option value={path} selected={path === file.path}>{name}</option>)}
+  </select>}
+</>;
+
+export function drawHeader(file: SourceFile) {
+  const ext = file.companions.find(c => c[1] === file.path)?.[0] || '';
+  $('map').hidden = false;
+  entitle({
+    icon: placeIcon(file.path),
+    name: baseName(file.path).slice(0, ext ? -ext.length : undefined),
+    trail: <>{raw(crumbs(file.path))}<Within file={file} /></>,
+    variants: <Variants file={file} />,
+    tools: <><Copy />{() => head.value && <GitHub />}</>,
+  });
+  markPlace();
+}
+
+export const Header = () => <>
+  <span id="place">{() => raw(place.value)}</span>
+  <div id="who">
+    <div id="title"><strong id="name">{title}</strong><div id="variants">{variants}</div></div>
+    <nav id="crumbs" aria-label="Caminho">{trail}</nav>
+  </div>
+  <button id="percent" title="Ir para uma linha (:)" onClick={() => ask(':')}>{progress}</button>
+  <div id="tools">{tools}</div>
+</>;
+
+export function mountHeader() {
+  mount($('row'), <Header />);
+}

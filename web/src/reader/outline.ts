@@ -1,9 +1,9 @@
 import { HEAD, LINE, scrolled } from './code.ts';
-import { goLine } from '../router.ts';
+import { goLine } from '../router.tsx';
 import { markTiers } from '../sidebar/tree.ts';
-import { app, view } from '../state.ts';
+import { view, enclosing } from '../state.ts';
 import type { Entry, SourceFile, Sym } from '../types.ts';
-import { $, escapeHTML, urlOf } from '../ui/dom.ts';
+import { $, escapeHTML } from '../ui/dom.ts';
 import { List } from '../ui/list.ts';
 
 export const outline = new List<Entry>($('outline'), 28, s => [
@@ -36,16 +36,11 @@ export function followOutline() {
   let lo = 0, hi = items.length;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (items[mid].line <= top) lo = mid + 1; else hi = mid; }
   if (lo - 1 !== outline.active && lo) outline.activate(lo - 1, true);
-  const s = items[lo - 1], where = $('within');
-  app.within = s?.line || 0;
-  if (where) {
-    const owner = s?.scope.split('::').pop() ?? '';
-    where.innerHTML = s ? `${/^[A-Z]/.test(owner) ? escapeHTML(owner) + '::' : ''}<b>${escapeHTML(s.name)}</b>` : '';
-    if (s) where.href = urlOf(view.file.path, s.line);
-  }
+  const s = items[lo - 1];
+  enclosing.value = s;
   markTiers(s && /^Visit[A-Z]/.test(s.name) ? s.name.slice(5) : s?.kind === 'handler' ? s.name : '');
 }
 
-export function start() {
+export function listenToOutline() {
   $('outline-filter').addEventListener('input', drawOutline);
 }

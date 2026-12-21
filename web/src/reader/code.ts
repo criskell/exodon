@@ -1,5 +1,5 @@
-import { drawCopy } from './header.ts';
-import { goLine } from '../router.ts';
+import { markPlace } from './Header.tsx';
+import { goLine } from '../router.tsx';
 import { reading, view } from '../state.ts';
 import type { SourceFile, Spot, Sym } from '../types.ts';
 import { $, closest, escapeHTML } from '../ui/dom.ts';
@@ -117,7 +117,7 @@ export function paintMarks(b: number, el: Block) {
   el.marks.innerHTML = html;
 }
 export function repaintMarks() {
-  drawCopy();
+  markPlace();
   if (!view.file) return;
   blocks.forEach((el, b) => paintMarks(b, el));
 }
@@ -272,7 +272,7 @@ export function extent(file: SourceFile, line: number, end?: number) {
   return [line, n];
 }
 
-export function start() {
+export function listenToCode() {
   sticky.addEventListener('click', e => {
     const row = closest(e, 'pre');
     if (row) goLine(+row.dataset.line!);

@@ -1,13 +1,12 @@
 import { hideCard } from './reader/card.ts';
 import { canvas, repaintMarks } from './reader/code.ts';
 import { closeFind, openFind } from './reader/find.ts';
-import { copyPlace } from './reader/header.ts';
-import { go } from './router.ts';
+import { copyPlace } from './reader/Header.tsx';
+import { go } from './router.tsx';
 import { ask, stepFunction } from './search/ask.ts';
 import { toggleSide } from './sidebar/toggle.ts';
-import { reading, view } from './state.ts';
+import { reading, sideOpen, view } from './state.ts';
 import { $, urlOf } from './ui/dom.ts';
-import { OrderSwitch } from './ui/order.tsx';
 
 export const KEYS: [title: string, rows: [keys: string, what: string][]][] = [
   ['Ir para', [['/', 'Buscar arquivo, símbolo ou texto'], [':', 'Linha deste arquivo'], ['@', 'Função deste arquivo']]],
@@ -23,15 +22,13 @@ const Keys = () => <>
   </>)}
 </>;
 
-export function start() {
+export function listenToKeys() {
   $('keys').replaceChildren(<Keys />);
   $('keys').addEventListener('click', e => { if (e.target === $('keys')) $('keys').close(); });
-  $('tree-order').replaceChildren(<OrderSwitch />);
-  $('help').onclick = () => $('keys').showModal();
   addEventListener('keydown', e => {
     const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(), typing = e.target instanceof HTMLInputElement;
     const act = (fn: () => unknown) => { e.preventDefault(); fn(); };
-    if (mod && (key === 'p' || key === 'k') || key === '/' && !mod && !typing) return act(() => { hideCard(); document.documentElement.classList.add('side'); $('q').select(); $('q').focus(); });
+    if (mod && (key === 'p' || key === 'k') || key === '/' && !mod && !typing) return act(() => { hideCard(); sideOpen.value = true; $('q').select(); $('q').focus(); });
     if ($('keys').open) return;
     if (key === '?' && !mod && !typing) return act(() => $('keys').showModal());
     if (key === 'y' && !mod && !e.altKey && !typing && view.file) return act(copyPlace);

@@ -1,8 +1,8 @@
 import { matchFiles } from '../model/match.ts';
 import { entriesOf } from '../reader/outline.ts';
-import { recent } from '../router.ts';
+import { recent } from '../router.tsx';
 import { symbolIcon } from './search.tsx';
-import { app, dirs } from '../state.ts';
+import { dirs, repo } from '../state.ts';
 import type { Choice, Place, SourceFile, Sym } from '../types.ts';
 import { baseName, dirName, urlOf } from '../ui/dom.ts';
 import { FOLDER_ICONS, icon } from '../ui/icons.tsx';
@@ -16,7 +16,7 @@ export function locator(q: string): Place | null {
   m ||= CITED.exec(q);
   return m && { name: m[1], line: +m[2] || 0, end: +m[3] || 0 };
 }
-export const lastFile = (): string | undefined => app.last || recent().find(p => app.set.has(p));
+export const lastFile = (): string | undefined => recent().find(p => repo.set.has(p));
 export async function filesNamed(name: string): Promise<string[]> {
   if (!name) {
     const last = lastFile();
@@ -25,7 +25,7 @@ export async function filesNamed(name: string): Promise<string[]> {
   const parts = name.split('/').filter(x => x && x !== '.' && x !== '..');
   if (parts.length > 1) for (let i = 0; i < parts.length; i++) {
     const path = parts.slice(i).join('/');
-    if (app.set.has(path)) return [path];
+    if (repo.set.has(path)) return [path];
   }
   return (await matchFiles(parts.join('/'))).slice(0, 10);
 }

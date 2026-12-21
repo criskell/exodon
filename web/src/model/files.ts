@@ -1,4 +1,4 @@
-import { app, dirs } from '../state.ts';
+import { dirs, repo } from '../state.ts';
 import type { Dir, Family, Pair } from '../types.ts';
 import { baseName, dirName } from '../ui/dom.ts';
 
@@ -27,7 +27,7 @@ export function familiesOf(paths: string[]): Family[] {
 export const stemOf = (path: string) => FAMILY.exec(baseName(path))?.[1] || baseName(path);
 
 export function buildDirs() {
-  const all = app.dirs = new Map<string, Dir>([['', { dirs: [], files: [] }]]);
+  const all = repo.dirs = new Map<string, Dir>([['', { dirs: [], files: [] }]]);
   const dirOf = (path: string): Dir => {
     let d = all.get(path);
     if (!d) {
@@ -36,7 +36,7 @@ export function buildDirs() {
     }
     return d;
   };
-  for (const f of app.files) dirOf(f.slice(0, Math.max(0, f.lastIndexOf('/')))).files.push(f);
+  for (const f of repo.files) dirOf(f.slice(0, Math.max(0, f.lastIndexOf('/')))).files.push(f);
 }
 
 export const sizeOf = (path: string): number => {

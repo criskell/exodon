@@ -41,6 +41,7 @@ interface Elements {
   keys: HTMLDialogElement;
   card: HTMLDivElement;
   tip: HTMLOutputElement;
+  row: HTMLDivElement;
   trunk: HTMLDivElement;
   pill: HTMLDivElement;
 }

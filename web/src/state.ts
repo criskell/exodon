@@ -1,4 +1,5 @@
-import type { Dir, HitFile, Named, SourceFile, Step } from './types.ts';
+import type { Dir, Entry, Named, SourceFile, Step } from './types.ts';
+import { signal } from './ui/signal.ts';
 
 export interface View {
   file: SourceFile | null;
@@ -17,35 +18,34 @@ export interface View {
 
 export const view: View = { file: null, char: 7.8, gutter: 60, word: '', range: null, found: [], foundLines: null, foundNow: -1, link: null, selecting: false, origin: 0 };
 
-export const app = {
+export const repo = {
   files: [] as string[],
   lower: [] as string[],
   set: new Set<string>(),
   dirs: null as Map<string, Dir> | null,
-  head: '',
   bytecodes: [] as [string, number][],
-  visit: 0,
-  last: '',
-  marks: [] as Step[],
-  at: '',
-  tier: '',
-  within: 0,
-  listing: '',
-  grow: 0,
-  shown: false,
-  motion: '',
-  searching: false,
-  chosen: 0,
-  asked: '',
-  most: 8,
-  peeked: 0,
-  layers: new Map<string, HitFile[]>(),
-  rest: { rest: [] as HitFile[], layered: false },
 };
+
+export type Order = 'weight' | 'name';
+
+export const head = signal('');
+export const order = signal<Order>(localStorage.order === 'name' ? 'name' : 'weight');
+export const theme = signal(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+export const sideOpen = signal(document.documentElement.classList.contains('side'));
+export const at = signal('');
+export const marked = signal<{ name: string; steps: Step[] }>({ name: '', steps: [] });
+export const enclosing = signal<Entry | undefined>(undefined);
+export const progress = signal('');
+
+let visits = 0;
+export const begin = () => ++visits;
+export const visiting = () => visits;
+export const stale = (visit: number) => visit !== visits;
+export const byName = () => order.value === 'name';
 
 export const reading = () => {
   if (!view.file) throw new Error('no file');
   return view.file;
 };
 
-export const dirs = () => app.dirs ?? new Map<string, Dir>();
+export const dirs = () => repo.dirs ?? new Map<string, Dir>();

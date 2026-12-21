@@ -37,7 +37,7 @@ export function closeFind() {
   code.focus({ preventScroll: true });
 }
 
-export function start() {
+export function listenToFind() {
   addEventListener('resize', () => { if (!$('find').hidden) placeFind(); });
   $('find-input').addEventListener('input', () => { findAll($('find-input').value); updateFind(); });
   $('find-input').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); updateFind(e.shiftKey ? -1 : 1); } });

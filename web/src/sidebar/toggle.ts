@@ -1,15 +1,18 @@
-import { drawSide } from './rail.ts';
+import { drawSide } from './Rail.tsx';
 import { tree } from './tree.ts';
+import { sideOpen } from '../state.ts';
 import { $ } from '../ui/dom.ts';
 import { calm } from '../ui/page.ts';
+import { watch } from '../ui/signal.ts';
 
 export const EASE = 'cubic-bezier(.2, .8, .2, 1)';
+
 export function toggleSide() {
   const from = $('main').getBoundingClientRect().left;
-  const shown = document.documentElement.classList.toggle('side');
+  sideOpen.value = !sideOpen.peek();
+  const shown = sideOpen.peek();
   if (innerWidth > 900) localStorage.side = shown ? '1' : '0';
   if (shown && tree.active >= 0) tree.activate(tree.active, true);
-  $('toggle').ariaPressed = String(shown);
   drawSide();
   if (calm.matches) return;
   const by = from - $('main').getBoundingClientRect().left;
@@ -17,7 +20,7 @@ export function toggleSide() {
   if (shown) $('side').animate({ transform: ['translateX(-28px)', 'none'], opacity: [0, 1] }, { duration: 280, easing: EASE });
 }
 
-export function start() {
-  $('toggle').onclick = toggleSide;
+export function followSide() {
+  watch(sideOpen, shown => document.documentElement.classList.toggle('side', shown));
   $('shade').onclick = toggleSide;
 }

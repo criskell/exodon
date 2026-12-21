@@ -1,10 +1,10 @@
+import { begin, stale, repo } from '../state.ts';
 import { TIERS } from '../data/stages.ts';
 import { getJSON } from '../model/api.ts';
 import { loaded } from '../model/source.ts';
 import { Excerpt } from '../reader/Excerpt.tsx';
-import { route } from '../router.ts';
+import { route } from '../router.tsx';
 import { markTiers } from '../sidebar/tree.ts';
-import { app } from '../state.ts';
 import type { Def, HitFile, Params, SourceFile, Step, Symbol as Found } from '../types.ts';
 import { urlOf } from '../ui/dom.ts';
 import { FOREIGN, count } from '../ui/format.ts';
@@ -51,9 +51,9 @@ const SymbolPage = ({ name, found, all, steps, shown, others, layers, files }: P
 </>;
 
 export async function symbol(name: string, at: Params, top?: number) {
-  const visit = ++app.visit;
+  const visit = begin();
   const found = await getJSON<Found>('symbol', { name, ...at }).catch(() => null);
-  if (visit !== app.visit) return;
+  if (stale(visit)) return;
   if (!found || !found.defs.length && !found.refs.total) return page(<><h1>{name}</h1><p>Este nome não aparece no código do V8.</p></>, name);
   const all = localStorage.everywhere === '1';
   const mine = (x: { arch: string; path: string; test?: boolean }) => all || (!x.arch || x.arch === 'x64') && !x.test && !x.path.startsWith('test/');
@@ -63,12 +63,12 @@ export async function symbol(name: string, at: Params, top?: number) {
   const others = defs.filter(d => !shown.includes(d)).slice(0, 40);
   const get = (p: string) => loaded(p).catch(() => null);
   const [stepFiles, defFiles] = await Promise.all([Promise.all(steps.map(x => get(x.path))), Promise.all(shown.map(d => get(d.path)))]);
-  if (visit !== app.visit) return;
+  if (stale(visit)) return;
   const layers = [...Map.groupBy(found.refs.files.filter(mine), f => f.layer).values()].flat();
   return swap(() => {
-    if (visit !== app.visit) return;
+    if (stale(visit)) return;
     page(<SymbolPage name={name} found={found} all={all} steps={steps.map((x, i) => [x, stepFiles[i]])} shown={shown.map((d, i) => [d, defFiles[i]])} others={others} layers={layers} files={new Set(found.defs.filter(mine).map(d => d.path)).size} />, name, top);
     const code = name.replace(/^(Visit|k)(?=[A-Z])/, '');
-    if (app.bytecodes.some(b => b[0] === code)) markTiers(code);
+    if (repo.bytecodes.some(b => b[0] === code)) markTiers(code);
   });
 }

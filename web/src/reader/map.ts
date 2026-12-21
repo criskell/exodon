@@ -1,6 +1,10 @@
+import { calm } from '../ui/page.ts';
 import { HEAD, LINE, lineAt, scrolled } from './code.ts';
-import { app, reading, view } from '../state.ts';
+import { reading, view, enclosing } from '../state.ts';
 import { $, escapeHTML } from '../ui/dom.ts';
+
+let grown = 0;
+export const growMap = () => { grown = calm.matches ? 0 : performance.now(); };
 
 export let mapInk: string[] | null = null, mapAsked = 0;
 export const mapLine = (x: number) => Math.min(reading().lines.length, 1 + Math.floor(x / $('map').clientWidth * reading().lines.length));
@@ -35,11 +39,11 @@ export function paintMap() {
     mapInk = ['--edge', '--blue', '--accent', '--head', '--row', '--string'].map(v => css.getPropertyValue(v).trim());
   }
   const g = canvas.getContext('2d')!, [rest, own, seen, name, band, hit] = mapInk;
-  const first = Math.max(0, scrolled() / LINE), last = first + (innerHeight - HEAD) / LINE, now = functionAt(app.within);
+  const first = Math.max(0, scrolled() / LINE), last = first + (innerHeight - HEAD) / LINE, now = functionAt(enclosing.peek()?.line ?? 0);
   g.setTransform(q, 0, 0, q, 0, 0);
   g.clearRect(0, 0, w, h);
-  const age = app.grow ? performance.now() - app.grow : 1e4;
-  if (age > 700) app.grow = 0;
+  const age = grown ? performance.now() - grown : 1e4;
+  if (age > 700) grown = 0;
   g.fillStyle = band;
   g.fillRect(first / n * w, 0, Math.max(3, (Math.min(n, last) - first) / n * w), h);
   for (let i = 0; i < bars; i++) {
@@ -58,14 +62,14 @@ export function paintMap() {
       if (x - last >= 2) g.fillRect(last = x, 0, 2, 9);
     }
   }
-  if (app.grow) drawMap();
+  if (grown) drawMap();
 }
 export const scrub = (e: PointerEvent) => {
   const line = mapLine(e.offsetX);
   scrollTo(0, Math.max(0, view.origin + (line - 1) * LINE - HEAD - (innerHeight - HEAD) * .3));
 };
 
-export function start() {
+export function listenToMap() {
   new MutationObserver(() => { mapInk = null; drawMap(); }).observe(document.documentElement, { attributeFilter: ['data-theme'] });
   new ResizeObserver(() => drawMap()).observe($('map'));
   $('map').addEventListener('pointerdown', e => {

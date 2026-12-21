@@ -2,10 +2,12 @@ import { RAIL } from '../data/stages.ts';
 import { within } from '../model/files.ts';
 import { EASE, toggleSide } from './toggle.ts';
 import { ROW, drawTree, opened, tree } from './tree.ts';
-import { app } from '../state.ts';
-import { $, closest } from '../ui/dom.ts';
-import { icon } from '../ui/icons.tsx';
-import { calm } from '../ui/page.ts';
+import { repo, sideOpen, theme } from '../state.ts';
+import { $ } from '../ui/dom.ts';
+import { Icon } from '../ui/icons.tsx';
+import { calm, moving, swap } from '../ui/page.ts';
+import { mount } from '../ui/jsx-runtime.ts';
+import { effect } from '../ui/signal.ts';
 
 type Box = [top: number, bottom: number];
 
@@ -62,26 +64,48 @@ export function drawIcon(svg: SVGElement, delay: number) {
   });
 }
 
-export function start() {
-  $('all-bytecodes').innerHTML = icon('bytes');
-  $('toggle').innerHTML = icon('files');
-  $('toggle').ariaPressed = String(document.documentElement.classList.contains('side'));
-  $('stages').innerHTML = RAIL.map(([name, label, dir]) => `<button data-dir="${dir}" data-name="${label}" aria-label="${label}">${icon(name)}</button>`).join('');
-  $('stages').addEventListener('click', e => {
-    const dir = closest(e, 'button')?.dataset.dir;
-    if (!dir || !app.dirs) return;
-    if (!document.documentElement.classList.contains('side')) toggleSide();
-    opened.add('src').add(dir);
-    drawTree();
-    const i = tree.items.findIndex((x: { path: string }) => x.path === dir);
-    tree.host.scrollTop = (i - tree.items[i].depth) * ROW;
-    tree.render(true);
-    pickStage(dir);
-    if (calm.matches) return;
-    for (const row of tree.inner.children as HTMLCollectionOf<HTMLElement>) {
-      const n = +row.dataset.i! - i;
-      if (n >= 0 && n < 30) row.animate({ opacity: [0, 1], transform: ['translateX(-14px)', 'none'] }, { duration: 260, delay: n * 14, easing: EASE, fill: 'backwards' });
-    }
+function openStage(dir: string) {
+  if (!repo.dirs) return;
+  if (!sideOpen.value) toggleSide();
+  opened.add('src').add(dir);
+  drawTree();
+  const i = tree.items.findIndex(x => x.path === dir);
+  tree.host.scrollTop = (i - tree.items[i].depth) * ROW;
+  tree.render(true);
+  pickStage(dir);
+  if (calm.matches) return;
+  for (const row of tree.inner.children as HTMLCollectionOf<HTMLElement>) {
+    const n = +row.dataset.i! - i;
+    if (n >= 0 && n < 30) row.animate({ opacity: [0, 1], transform: ['translateX(-14px)', 'none'] }, { duration: 260, delay: n * 14, easing: EASE, fill: 'backwards' });
+  }
+}
+
+async function flipTheme(button: HTMLElement) {
+  const root = document.documentElement, r = button.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+  await swap(() => { theme.value = theme.peek() === 'dark' ? 'light' : 'dark'; }, 'theme');
+  if (root.dataset.motion === 'theme' && moving) moving.ready.then(() => root.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${Math.hypot(innerWidth, innerHeight)}px at ${x}px ${y}px)`] }, { duration: 520, easing: 'cubic-bezier(.4, 0, .2, 1)', pseudoElement: '::view-transition-new(root)' })).catch(() => {});
+}
+
+export const Rail = () => <>
+  <i id="spot" />
+  <a id="home" href="/" data-name="Início" aria-label="Início">
+    <svg viewBox="0 0 16 16"><path d="M0 1h4v5H0zM12 1h4v5h-4zM2 6h4v4H2zM10 6h4v4h-4z" /><path class="tip" d="M5 10h6v5H5z" /></svg>
+  </a>
+  <button id="toggle" data-name="Arquivos (Ctrl B)" aria-label="Árvore de arquivos" aria-pressed={sideOpen} onClick={toggleSide}><Icon name="files" /></button>
+  <div id="stages">
+    {RAIL.map(([name, label, dir]) => <button data-dir={dir} data-name={label} aria-label={label} onClick={() => openStage(dir)}><Icon name={name} /></button>)}
+  </div>
+  <a id="all-bytecodes" href="/bytecodes" data-name="Bytecodes" aria-label="Bytecodes"><Icon name="bytes" /></a>
+  <button id="theme" aria-label={() => theme.value === 'dark' ? 'Tema claro' : 'Tema escuro'} title={() => theme.value === 'dark' ? 'Tema claro' : 'Tema escuro'} onClick={e => flipTheme(e.currentTarget)}>
+    <svg viewBox="0 0 16 16"><path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12z" /><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor" /></svg>
+  </button>
+</>;
+
+export function mountRail() {
+  mount($('rail'), <Rail />);
+  effect(() => {
+    document.documentElement.dataset.theme = theme.value;
+    localStorage.look = theme.value;
   });
   addEventListener('resize', drawSide);
 }

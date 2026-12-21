@@ -1,3 +1,4 @@
+import { growMap } from './reader/map.ts';
 import { booted } from './boot.ts';
 import { load } from './model/source.ts';
 import { bytecodes } from './pages/bytecodes.tsx';
@@ -6,15 +7,15 @@ import { home } from './pages/home.tsx';
 import { symbol } from './pages/symbol.tsx';
 import { hideCard } from './reader/card.ts';
 import { code, repaintMarks, reveal, show } from './reader/code.ts';
-import { drawHeader } from './reader/header.ts';
+import { drawHeader } from './reader/Header.tsx';
 import { drawOutline, followOutline } from './reader/outline.ts';
-import { openSearch } from './search/search.tsx';
-import { drawSide } from './sidebar/rail.ts';
+import { openSearch, results } from './search/search.tsx';
+import { drawSide } from './sidebar/Rail.tsx';
 import { revealInTree } from './sidebar/tree.ts';
-import { app, dirs, reading, view } from './state.ts';
+import { dirs, reading, view, begin, stale, sideOpen } from './state.ts';
 import type { SourceFile } from './types.ts';
-import { $, baseName, closest, escapeHTML, urlOf } from './ui/dom.ts';
-import { calm, drawProgress, page, swap } from './ui/page.ts';
+import { $, baseName, closest, urlOf } from './ui/dom.ts';
+import { drawProgress, page, swap, motion } from './ui/page.ts';
 
 declare global {
   interface Window {
@@ -40,36 +41,35 @@ export function remember() {
 
 export async function go(path: string, line: number, { replace = false, top, end, response, col }: Going = {}): Promise<unknown> {
   hideCard();
-  const visit = ++app.visit;
+  const visit = begin();
   if (!replace) remember();
   let file: SourceFile;
   try {
     file = await load(path, response);
   } catch {
     await booted;
-    if (visit !== app.visit) return;
+    if (stale(visit)) return;
     if (dirs().has(path)) return directory(path, top);
-    return page(`<h1>Arquivo não encontrado</h1><p>${escapeHTML(path)} não existe nesta revisão. Procure pelo nome no topo da página.</p>`, 'Não encontrado');
+    return page(<><h1>Arquivo não encontrado</h1><p>{path} não existe nesta revisão. Procure pelo nome no topo da página.</p></>, 'Não encontrado');
   }
-  if (visit !== app.visit) return;
+  if (stale(visit)) return;
   if (line) line = Math.min(line, file.lines.length);
   if (end) end = Math.min(end, file.lines.length);
   const url = urlOf(path, line) + (end && end !== line ? '-L' + end : '');
   if (replace) history.replaceState(history.state, '', url);
   else history.pushState(null, '', url);
   const change = () => {
-    if (visit !== app.visit) return;
+    if (stale(visit)) return;
     if (view.file !== file) {
       $('page').hidden = $('find').hidden = true;
       $('file').hidden = false;
       view.word = '';
       drawHeader(file);
       show(file, top);
-      app.grow = calm.matches ? 0 : performance.now();
+      growMap();
       $('outline-filter').value = '';
       drawOutline();
       document.title = `${baseName(path)} · exodon`;
-      app.last = path;
       localStorage.recent = JSON.stringify([path, ...recent().filter(p => p !== path)].slice(0, 20));
       drawSide();
       revealInTree(path);
@@ -95,12 +95,12 @@ export function visit(url: string) {
 
 export function route(state?: Visited | null): unknown {
   hideCard();
-  if (innerWidth <= 900 && !document.activeElement?.matches('#q')) document.documentElement.classList.remove('side');
+  if (innerWidth <= 900 && !document.activeElement?.matches('#q')) sideOpen.value = false;
   const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/)?(blob\/[^/]+\/)?/, '');
   const range = /^#L?(\d+)(?:-L?(\d+))?/.exec(location.hash);
   const top = state?.top, params = Object.fromEntries(new URLSearchParams(location.search));
   if (path !== 'search') {
-    app.searching = false;
+    results.searching = false;
     $('q').value = '';
   }
   if (!path) return home(top);
@@ -116,9 +116,9 @@ export let saveTimer = 0;
 
 export const isPage = (path: string) => !path || /^(search|bytecodes|symbol\/.*|.*\/)$/.test(path);
 
-export function start() {
+export function listenToNavigation() {
   addEventListener('popstate', e => {
-    app.motion = 'back';
+    motion.next = 'back';
     route(e.state);
   });
   history.scrollRestoration = 'manual';

@@ -1,13 +1,13 @@
+import { repo } from '../state.ts';
 import { ESSENTIALS } from '../data/essentials.ts';
 import { KNOWN_AS } from '../data/stages.ts';
 import { stemOf } from './files.ts';
 import { essentials, soon, weigh, weights } from './relevance.ts';
-import { runSearch } from '../search/search.tsx';
-import { app } from '../state.ts';
+import { runSearch, results } from '../search/search.tsx';
 import { $, baseName, dirName } from '../ui/dom.ts';
 
 export function scoreFile(q: string, i: number) {
-  const path = app.files[i], low = app.lower[i];
+  const path = repo.files[i], low = repo.lower[i];
   if (q.length > low.length) return -1;
   const at = low.lastIndexOf(q), base = low.lastIndexOf('/') + 1;
   let n = -path.length / 4 + (low.startsWith('src/') || low.startsWith('include/') ? 60 : 0) - (low.startsWith('test/') ? 60 : 0);
@@ -27,16 +27,16 @@ type Scored = [score: number, path: string];
 export function rankFiles(q: string): [string, Scored[]] {
   const hits: Scored[] = [], loose: Scored[] = [];
   q = q.toLowerCase().replace(/\s+/g, '');
-  for (let i = 0; i < app.files.length; i++) {
+  for (let i = 0; i < repo.files.length; i++) {
     const n = scoreFile(q, i);
-    if (n >= 0) (app.lower[i].includes(q) ? hits : loose).push([n, app.files[i]]);
+    if (n >= 0) (repo.lower[i].includes(q) ? hits : loose).push([n, repo.files[i]]);
   }
   return [q, (hits.length ? hits : loose).sort((a, b) => b[0] - a[0])];
 }
 export async function matchFiles(name: string) {
   const [q, hits] = rankFiles(name), asked = $('q').value.trim();
   const work = Promise.all([...new Set(hits.slice(0, 300).map(([, path]) => dirName(path).slice(0, -1)))].slice(0, 8).map(weigh));
-  if (!await soon(work, 150)) work.then(() => { if (location.pathname === '/search' && $('q').value.trim() === asked) runSearch(app.chosen); });
+  if (!await soon(work, 150)) work.then(() => { if (location.pathname === '/search' && $('q').value.trim() === asked) runSearch(results.chosen); });
   const full = ([n, path]: Scored) => n + (stemOf(path).toLowerCase() === q || baseName(path).toLowerCase() === q ? 400 : 0) + (essentials.has(path) ? 160 : Math.max(-2, weights.get(path) ?? 0) * 8);
   return hits.map((x): Scored => [full(x), x[1]]).sort((a, b) => b[0] - a[0]).map(([, path]) => path);
 }

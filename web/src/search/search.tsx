@@ -3,12 +3,13 @@ import { KNOWN_AS } from '../data/stages.ts';
 import { getJSON, query } from '../model/api.ts';
 import { familiesOf } from '../model/files.ts';
 import { matchFiles, subsystem } from '../model/match.ts';
-import { byName, essentialsOf } from '../model/relevance.ts';
+import { essentialsOf } from '../model/relevance.ts';
 import { loaded } from '../model/source.ts';
-import { recent, remember, visit } from '../router.ts';
+import { recent, remember, visit } from '../router.tsx';
 import { filesNamed, foldersNamed, innerChoices, lastFile, locator } from './locator.ts';
 import { peek } from './peek.ts';
-import { app } from '../state.ts';
+import { ask } from './ask.ts';
+import { begin, repo, byName } from '../state.ts';
 import type { Choice, Def, Family, HitFile, Hits as Found, Params } from '../types.ts';
 import { $, baseName, closest, dirName, urlOf } from '../ui/dom.ts';
 import { count } from '../ui/format.ts';
@@ -17,7 +18,8 @@ import { fileIcon, icon } from '../ui/icons.tsx';
 import { raw } from '../ui/jsx-runtime.ts';
 import { extLinks } from '../ui/names.tsx';
 import { OrderSwitch } from '../ui/order.tsx';
-import { page } from '../ui/page.ts';
+import { calm, motion, page } from '../ui/page.ts';
+import { title, tools } from '../reader/Header.tsx';
 import type { Child } from '../ui/jsx-runtime.ts';
 
 interface Asked extends Params {
@@ -29,6 +31,7 @@ interface Asked extends Params {
 }
 
 export let searchAbort: AbortController | undefined;
+export const results = { searching: false, chosen: 0, asked: '', most: 8, layers: new Map<string, HitFile[]>() };
 export const searchParams = (): Asked => ({ q: $('q').value, path: $('s-path')?.value, re: $('s-re')?.checked, case: $('s-case')?.checked, tests: $('s-tests')?.checked });
 
 const Option = ({ id, children }: { id: string; children: Child }) => <label class="option"><input type="checkbox" id={id} /> {children}</label>;
@@ -48,7 +51,7 @@ const SearchPage = () => <>
 </>;
 
 export function drawSearch(p: Record<string, string>) {
-  ++app.visit;
+  begin();
   page(<SearchPage />, 'Procurar');
   $('s-path')!.value = p.path || '';
   for (const k of ['re', 'case', 'tests'] as const) $(`s-${k}`)!.checked = p[k] === 'true';
@@ -56,7 +59,7 @@ export function drawSearch(p: Record<string, string>) {
 
 export async function openSearch(p: Record<string, string>, top?: number) {
   $('q').value = p.q || '';
-  app.shown = true;
+  motion.shown = true;
   drawSearch(p);
   $('q').focus();
   await runSearch();
@@ -108,7 +111,7 @@ const Start = ({ list, sample }: { list: string[]; sample: string }) => <>
   <div>
     <h2>Vá direto</h2>
     <ul class="tips">
-      {TIPS(sample).map(([text, what, key]) => <li><button data-try={text}><b>{text}</b><span>{what}</span>{key && <kbd>{key}</kbd>}</button></li>)}
+      {TIPS(sample).map(([text, what, key]) => <li><button data-try={text} onClick={() => ask(text)}><b>{text}</b><span>{what}</span>{key && <kbd>{key}</kbd>}</button></li>)}
     </ul>
     <p>Também dá para colar um link do GitHub ou uma linha de erro do compilador. Lendo um arquivo, <kbd>[</kbd> e <kbd>]</kbd> pulam entre funções.</p>
   </div>
@@ -121,7 +124,7 @@ const Groups = ({ groups, left }: { groups: Group[]; left: number }) => (
     {groups.map(([title, items, q]) => <>
       <div class="group"><h2>{title}</h2>{title === 'Arquivos' && <OrderSwitch />}</div>
       <Choices items={items} q={q} />
-      {title === 'Arquivos' && left > 0 && <button id="more-files">Mostrar mais {Math.min(40, left)} de {left.toLocaleString('pt-BR')}</button>}
+      {title === 'Arquivos' && left > 0 && <button id="more-files" onClick={() => { results.most += 40; runSearch(); }}>Mostrar mais {Math.min(40, left)} de {left.toLocaleString('pt-BR')}</button>}
     </>)}
   </div>
 );
@@ -131,8 +134,8 @@ export async function runSearch(keep?: number) {
   const { signal } = searchAbort = new AbortController();
   const found = () => $('found')!;
   const p = searchParams(), q = p.q.trim();
-  $('tools').replaceChildren();
-  const entitle = (text: string) => { $('asked')!.textContent = $('name').textContent = text; };
+  tools.value = null;
+  const entitle = (text: string) => { $('asked')!.textContent = title.value = text; };
   entitle(q || 'Procurar');
   history.replaceState(history.state, '', '/search?' + query(p));
   const link = /(?:\/blob\/[^/]+\/|\+\/[^:]+:(?:v8\/)?)([\w./+-]+)/.exec(q);
@@ -147,7 +150,7 @@ export async function runSearch(keep?: number) {
   if (link) return only(<Choices items={[fileChoice(+(/(?:#L?|;l=)(\d+)/.exec(q)?.[1] || 0))({ path: link[1] })]} />);
   await booted;
   if (signal.aborted) return;
-  if (!q) return only(<Start list={recent().filter(x => app.set.has(x)).slice(0, 12)} sample={baseName(lastFile() || 'src/heap/heap.cc')} />);
+  if (!q) return only(<Start list={recent().filter(x => repo.set.has(x)).slice(0, 12)} sample={baseName(lastFile() || 'src/heap/heap.cc')} />);
   const place = p.re ? null : locator(q), paths = place ? await filesNamed(place.name) : [];
   if (signal.aborted) return;
   if (place && paths.length && place.inner !== undefined) {
@@ -167,13 +170,13 @@ export async function runSearch(keep?: number) {
   const name = q;
   const all = p.re ? [] : await matchFiles(name), part = p.re ? '' : subsystem(name), key = essentialsOf(part);
   if (signal.aborted) return;
-  if (app.asked !== q) {
-    app.asked = q;
-    app.most = 8;
+  if (results.asked !== q) {
+    results.asked = q;
+    results.most = 8;
   }
   const rest: Family[] = familiesOf(all.filter(path => !key.some(x => x.path === path)));
   if (byName()) rest.sort((a, b) => a.label.localeCompare(b.label));
-  const files = rest.slice(0, app.most);
+  const files = rest.slice(0, results.most);
   const [symbols, text] = await Promise.all([
     p.re || /[/.]|-/.test(name) ? [] : getJSON<Def[]>('symbols', { q: name }, signal).catch((): Def[] => []),
     q.length < 2 ? null : getJSON<Found>('search', p, signal).catch((e: Error) => ({ failed: e.message })),
@@ -194,33 +197,33 @@ export async function runSearch(keep?: number) {
   if (failed) $('status')!.textContent = p.re ? 'Regex inválida: ' + failed.split('\n').pop()!.replace('error: ', '') : 'A busca falhou. O servidor ainda está rodando?';
   else if (hit) $('status')!.textContent = hit.total ? `${count(hit.total, 'linha', 'linhas')} de código` + (hit.shown < hit.total ? `, as primeiras ${hit.shown.toLocaleString('pt-BR')} abaixo` : '') : 'Nenhuma linha de código';
   const hits = (files: HitFile[]) => files.reduce((n, f) => n + f.hits.length, 0);
-  app.layers = new Map([...Map.groupBy(hit?.files || [], f => f.layer)].sort((a, b) => hits(b[1]) - hits(a[1])));
-  if (hit?.total && groups.length) $('tools').replaceChildren(
-    <button id="to-lines">{count(hit.total, 'linha', 'linhas')} de código<svg viewBox="0 0 16 16"><path d="M8 3v9.5M4 8.8l4 4 4-4" /></svg></button>,
+  results.layers = new Map([...Map.groupBy(hit?.files || [], f => f.layer)].sort((a, b) => hits(b[1]) - hits(a[1])));
+  if (hit?.total && groups.length) tools.value = (
+    <button id="to-lines" onClick={() => $('options')?.scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth' })}>{count(hit.total, 'linha', 'linhas')} de código<svg viewBox="0 0 16 16"><path d="M8 3v9.5M4 8.8l4 4 4-4" /></svg></button>
   );
   drawSpread('');
   choose(keep ?? 0);
 }
 
 export function drawSpread(only: string) {
-  const layers = [...app.layers].map(([layer, files]) => [layer, files.reduce((n, f) => n + f.hits.length, 0)] as const);
+  const layers = [...results.layers].map(([layer, files]) => [layer, files.reduce((n, f) => n + f.hits.length, 0)] as const);
   $('spread')!.replaceChildren(...layers.length > 1 ? layers.map(([layer, n]) => (
     <button data-layer={layer} aria-pressed={layer === only} onClick={e => { drawSpread(e.currentTarget.getAttribute('aria-pressed') === 'true' ? '' : layer); choose(0); }}>{layer} <small>{n}</small></button>
   )) : []);
-  $('lines')!.replaceChildren(<Hits files={only ? app.layers.get(only) ?? [] : [...app.layers.values()].flat()} limit={150} layered />);
+  $('lines')!.replaceChildren(<Hits files={only ? results.layers.get(only) ?? [] : [...results.layers.values()].flat()} limit={150} layered />);
 }
 
 export function choose(i: number) {
   const all = document.querySelectorAll<HTMLAnchorElement>('.results li > a, #lines .hit');
   document.querySelector('.chosen')?.classList.remove('chosen');
-  app.chosen = Math.max(0, Math.min(i, all.length - 1));
-  const a = all[app.chosen];
+  results.chosen = Math.max(0, Math.min(i, all.length - 1));
+  const a = all[results.chosen];
   a?.classList.add('chosen');
   if (i) a?.scrollIntoView({ block: 'nearest' });
   if (!a || a.closest('.results')) peek(a);
 }
 
-export function start() {
+export function listenToSearch() {
   document.addEventListener('pointermove', e => {
     const a = closest(e, '.peeking .results li > a');
     if (a && !a.classList.contains('chosen') && (e.movementX || e.movementY)) choose([...document.querySelectorAll('.results li > a')].indexOf(a));
@@ -229,7 +232,7 @@ export function start() {
     if (location.pathname !== '/search') {
       remember();
       history.pushState(null, '', '/search');
-      app.searching = true;
+      results.searching = true;
       drawSearch({});
     }
     runSearch();
@@ -237,15 +240,14 @@ export function start() {
   $('q').addEventListener('keydown', async e => {
     if (e.key === 'Escape') {
       $('q').blur();
-      if (app.searching) history.back();
+      if (results.searching) history.back();
     } else if (location.pathname !== '/search') {
       if (e.key === 'Enter' && !$('q').value) visit('/search');
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      choose(app.chosen + (e.key === 'ArrowDown' ? 1 : -1));
+      choose(results.chosen + (e.key === 'ArrowDown' ? 1 : -1));
     } else if (e.key === 'Enter') {
       document.querySelector<HTMLElement>('.chosen')?.click();
     }
   });
-  $('top').addEventListener('submit', e => e.preventDefault());
 }

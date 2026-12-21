@@ -1,17 +1,16 @@
+import { repo, byName } from '../state.ts';
 import { ESSENTIALS } from '../data/essentials.ts';
 import { getJSON } from './api.ts';
 import { HOUSEKEEPING, stemOf } from './files.ts';
-import { drawListing } from '../pages/folder.tsx';
+import { drawListing, listing } from '../pages/folder.tsx';
 import { drawTree, opened } from '../sidebar/tree.ts';
-import { app } from '../state.ts';
 import type { Family, Hits } from '../types.ts';
 import { baseName, dirName } from '../ui/dom.ts';
 
 export const essentials = new Map<string, { dir: string; name: string; what: string; i: number }>(Object.entries(ESSENTIALS).flatMap(([dir, list]) => list.map(([name, what], i) => [`${dir}/${name}`, { dir, name, what, i }])));
-export const essentialsOf = (dir: string) => (ESSENTIALS[dir] ?? []).map(([name, what]) => ({ path: `${dir}/${name}`, name, what })).filter(x => app.set.has(x.path));
+export const essentialsOf = (dir: string) => (ESSENTIALS[dir] ?? []).map(([name, what]) => ({ path: `${dir}/${name}`, name, what })).filter(x => repo.set.has(x.path));
 export const ARCH = /^(arm|arm64|ia32|x64|riscv|loong64|mips64|ppc|s390)$/;
 export const late = (path: string) => !byName() && ARCH.test(baseName(path));
-export const byName = () => localStorage.order === 'name';
 
 export const weights = new Map<string, number>(), weighing = new Map<string, Promise<void>>();
 export async function gather(names: string[], ask: (start: string) => Promise<Hits>, keep: (hits: Hits) => void) {
@@ -31,7 +30,7 @@ export async function gather(names: string[], ask: (start: string) => Promise<Hi
 export function weigh(dir: string): Promise<void> {
   const known = weighing.get(dir);
   if (known) return known;
-  const files = app.dirs?.get(dir)?.files;
+  const files = repo.dirs?.get(dir)?.files;
   if (!files || !/^(src|include)(\/|$)/.test(dir)) return Promise.resolve();
   const names = files.map(baseName), uses = new Map<string, number>(), bodies = new Map<string, number>();
   const add = (map: Map<string, number>, path: string, n: number) => map.set(stemOf(path), (map.get(stemOf(path)) || 0) + n);
@@ -50,7 +49,7 @@ export function weigh(dir: string): Promise<void> {
     }
     if (byName()) return;
     if (opened.has(dir)) drawTree();
-    if (app.listing === dir) drawListing();
+    if (listing.peek() === dir) drawListing();
   }).catch(() => { weighing.delete(dir); });
   weighing.set(dir, work);
   return work;

@@ -2,13 +2,15 @@ import { familiesOf, sizeOf } from '../model/files.ts';
 import { loaded } from '../model/source.ts';
 import { lineStart, lineText, paint } from '../reader/code.ts';
 import { entriesOf } from '../reader/outline.ts';
-import { app, dirs } from '../state.ts';
+import { dirs } from '../state.ts';
 import { $, baseName, escapeHTML, urlOf } from '../ui/dom.ts';
 import { count } from '../ui/format.ts';
 import { FOLDER_ICONS, fileIcon, icon } from '../ui/icons.tsx';
 
+let peeked = 0;
+
 export async function peek(a: HTMLAnchorElement | undefined) {
-  const host = $('peek'), turn = app.peeked = (app.peeked || 0) + 1;
+  const host = $('peek'), turn = ++peeked;
   if (!host) return;
   if (!a) return host.replaceChildren();
   const path = decodeURIComponent(a.pathname).slice(1), range = /^#L(\d+)(?:-L(\d+))?/.exec(a.hash);
@@ -19,7 +21,7 @@ export async function peek(a: HTMLAnchorElement | undefined) {
     return;
   }
   const file = await loaded(path).catch(() => null);
-  if (!file || turn !== app.peeked || !host.isConnected) return;
+  if (!file || turn !== peeked || !host.isConnected) return;
   const total = file.lines.length, line = Math.min(+(range?.[1] ?? 1) || 1, total), end = Math.min(+(range?.[2] ?? line) || line, total);
   const start = range ? line - 8 : (entriesOf(file).find(s => s.kind !== 'macro')?.line || 1) - 3;
   const from = Math.max(1, Math.min(start, total - 26)), to = Math.min(total, from + 26);

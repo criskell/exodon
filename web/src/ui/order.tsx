@@ -1,20 +1,25 @@
-import { byName } from '../model/relevance.ts';
-import { drawListing } from '../pages/folder.tsx';
+import { drawListing, listing } from '../pages/folder.tsx';
 import { runSearch } from '../search/search.tsx';
 import { drawTree } from '../sidebar/tree.ts';
-import { app } from '../state.ts';
+import { type Order, order } from '../state.ts';
+import { watch } from './signal.ts';
 
-export function setOrder(order: 'weight' | 'name') {
-  localStorage.order = order;
-  for (const b of document.querySelectorAll<HTMLElement>('[data-order]')) b.setAttribute('aria-pressed', String(b.dataset.order === order));
-  drawTree();
-  if (location.pathname === '/search') runSearch();
-  else if (app.listing) drawListing();
-}
+const Choice = ({ value, label, hint }: { value: Order; label: string; hint?: string }) => (
+  <button data-order={value} aria-pressed={() => order.value === value} title={hint} onClick={() => { order.value = value; }}>{label}</button>
+);
 
 export const OrderSwitch = () => (
   <div class="order" role="group" aria-label="Ordem dos arquivos">
-    <button data-order="weight" aria-pressed={!byName()} title="Essenciais primeiro, depois os mais usados e com mais código" onClick={() => setOrder('weight')}>Relevância</button>
-    <button data-order="name" aria-pressed={byName()} onClick={() => setOrder('name')}>A–Z</button>
+    <Choice value="weight" label="Relevância" hint="Essenciais primeiro, depois os mais usados e com mais código" />
+    <Choice value="name" label="A–Z" />
   </div>
 );
+
+export function followOrder() {
+  watch(order, value => {
+    localStorage.order = value;
+    drawTree();
+    if (location.pathname === '/search') runSearch();
+    else if (listing.peek()) drawListing();
+  });
+}

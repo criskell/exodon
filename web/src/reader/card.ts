@@ -59,14 +59,14 @@ export async function showCard(at: Named, key: string, from: string, r: Rect) {
   if (!d || hoverAt !== key) return;
   const file = await load(d.path);
   if (hoverAt !== key) return;
-  const others = defs.filter(x => x !== d && !x.exact && (x.path !== from || x.line !== at.line));
-  card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">Também pode ser ${others.map(x => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split('::').pop() || baseName(x.path))}</a>`).join('')}</p>` : ''}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a><a href="${symbolURL(at.name, { qual: at.qual, path: from, line: at.line })}">Ver usos</a></p>`;
+  const others = defs.filter(x => x !== d && (x.path !== from || x.line !== at.line));
+  card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">${others.every(x => x.exact) ? 'Também chamado neste build:' : 'Também pode ser'} ${others.map(x => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split('::').pop() || baseName(x.path))}</a>`).join('')}</p>` : ''}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a><a href="${symbolURL(at.name, { qual: at.qual, path: from, line: at.line })}">Ver usos</a></p>`;
   card.hidden = false;
   card.style.left = Math.max(12, Math.min(r.left - 16, innerWidth - card.offsetWidth - 12)) + 'px';
   card.style.top = (r.bottom + 4 + card.offsetHeight < innerHeight ? r.bottom + 4 : Math.max(HEAD, r.top - card.offsetHeight - 4)) + 'px';
 }
 
-export function start() {
+export function listenForCards() {
   card.addEventListener('pointerenter', () => clearTimeout(leaveTimer));
   card.addEventListener('pointerleave', leaveCard);
   code.addEventListener('pointermove', e => {
