@@ -41,6 +41,14 @@ test('bytecodes, Maglev nodes and deopt reasons point into V8', async t => {
   assert.equal(result.reasons['not a Smi']?.path, 'src/deoptimizer/deoptimize-reason.h');
 });
 
+test('what a script prints is kept apart from its bytecode', async t => {
+  const result = await run(t, 'print("hr/")');
+  if (!result) return;
+  assert.deepEqual(result.sections.map(s => s.kind), ['bytecode', 'output']);
+  assert.equal(result.sections[1]?.text.trim(), 'hr/');
+  assert.ok(!result.sections[0]?.text.trimEnd().endsWith('\nhr/'));
+});
+
 test('a script that never ends is stopped', async t => {
   const result = await run(t, 'while (true) {}');
   if (!result) return;
