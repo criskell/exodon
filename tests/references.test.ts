@@ -41,3 +41,30 @@ test('a name the index does not know returns nothing', async () => {
   const query = new URLSearchParams({ path: 'src/objects/visitors.h', line: '1', name: 'zzqq' });
   assert.equal(await (await fetch(`${SERVER}/api/refs?${query}`)).json(), null);
 });
+
+interface Class {
+  name: string;
+  path: string;
+}
+
+interface Family {
+  class: Class;
+  bases: Class[];
+  derived: { depth: number; class: Class }[];
+  more: number;
+}
+
+const familyOf = async (name: string): Promise<Family> => (await fetch(`${SERVER}/api/family?${new URLSearchParams({ name, path: 'src/objects/map.h', line: '1' })}`)).json();
+
+test('a class shows the chain of classes above it, Torque bases included', async () => {
+  const family = await familyOf('JSObject');
+  assert.equal(family.class.path, 'src/objects/js-objects.h');
+  assert.deepEqual(family.bases.map(b => b.name).slice(0, 2), ['JSReceiver', 'HeapObject']);
+});
+
+test('a class shows every class below it, at its depth', async () => {
+  const { derived } = await familyOf('JSObject');
+  const array = derived.find(d => d.class.name === 'JSArray');
+  assert.equal(array?.depth, 1);
+  assert.ok(derived.some(d => d.depth > 1));
+});
