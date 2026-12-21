@@ -39,7 +39,7 @@ export function remember() {
   history.replaceState({ ...history.state, top: scrollY }, '');
 }
 
-export async function go(path: string, line: number, { replace = false, top, end, response, col }: Going = {}): Promise<unknown> {
+export async function go(path: string, line = 0, { replace = false, top, end, response, col }: Going = {}): Promise<unknown> {
   hideCard();
   const visit = begin();
   if (!replace) remember();

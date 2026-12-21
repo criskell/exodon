@@ -1878,7 +1878,7 @@
   function remember() {
     history.replaceState({ ...history.state, top: scrollY }, "");
   }
-  async function go(path, line, { replace = false, top, end, response, col } = {}) {
+  async function go(path, line = 0, { replace = false, top, end, response, col } = {}) {
     hideCard();
     const visit2 = begin();
     if (!replace) remember();
@@ -2557,19 +2557,20 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
   }
 
   // src/debug.ts
+  var app = {
+    get set() {
+      return repo.set;
+    },
+    get files() {
+      return repo.files;
+    },
+    get marks() {
+      return marked.peek().steps;
+    }
+  };
+  var exposed = () => ({ app, view, tree, opened, essentials, weights, STAGES, ESSENTIALS, JOURNEYS, ROW, LINE, blocks, code, draw, lineAt, lineStart, lineText, go, visit, route, home, symbol, getJSON, $ });
   function exposeForTests() {
-    const app = {
-      get set() {
-        return repo.set;
-      },
-      get files() {
-        return repo.files;
-      },
-      get marks() {
-        return marked.peek().steps;
-      }
-    };
-    Object.assign(window, { app, view, tree, opened, essentials, weights, STAGES, ESSENTIALS, JOURNEYS, ROW, LINE, blocks, code, draw, lineAt, lineStart, lineText, go, visit, route, home, symbol, getJSON, $ });
+    Object.assign(window, exposed());
   }
 
   // src/reader/find.ts
