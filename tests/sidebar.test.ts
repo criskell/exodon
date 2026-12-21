@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { lineIn, openReader } from './support/reader.js';
+import { lineIn, openReader } from './support/reader.ts';
 
 const HEAP = '/src/heap/heap.cc';
 const BUILDER = 'src/maglev/maglev-graph-builder.cc';
 const SPARKPLUG = 'src/baseline/baseline-compiler.cc';
 const SPARKPLUG_URL = `/${SPARKPLUG}#L${await lineIn(SPARKPLUG, 'BaselineCompiler::VisitGetNamedProperty()')}`;
 
-const folderRow = name => `#tree .row.dir:has(span:text-is("${name}"))`;
+const folderRow = (name: string) => `#tree .row.dir:has(span:text-is("${name}"))`;
 
 test('the tree reveals the open file', async t => {
   const reader = await openReader(t, HEAP);

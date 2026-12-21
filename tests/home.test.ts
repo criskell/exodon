@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { openReader } from './support/reader.js';
+import { openReader } from './support/reader.ts';
 
 test('every journey shows the four tiers', async t => {
   const reader = await openReader(t, '/');

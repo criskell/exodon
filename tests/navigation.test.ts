@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { lineIn, openReader } from './support/reader.js';
+import { lineIn, openReader } from './support/reader.ts';
 
 const BUILDER = 'src/maglev/maglev-graph-builder.cc';
 const VISIT_LINE = await lineIn(BUILDER, 'MaglevGraphBuilder::VisitGetNamedProperty()');
@@ -36,9 +36,9 @@ test('hovering a name shows a card that stays while the pointer is on it', async
 
   await page.mouse.move(x, y);
   await page.waitForSelector('#card:not([hidden])');
-  assert.match(await page.textContent('#card'), /ToObject_Inline/);
+  assert.match(await page.textContent('#card') ?? '', /ToObject_Inline/);
 
-  const card = await page.locator('#card').boundingBox();
+  const card = (await page.locator('#card').boundingBox())!;
   await page.mouse.move(x, card.y + 20, { steps: 4 });
   await page.waitForTimeout(300);
   assert.ok(await page.isVisible('#card'));

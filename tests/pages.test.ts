@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { openReader } from './support/reader.js';
+import { openReader } from './support/reader.ts';
 
 test('a folder lists its files, with or without the trailing slash', async t => {
   for (const url of ['/src/maglev/', '/src/maglev']) {
@@ -23,7 +23,7 @@ test('a plain symbol shows its definitions and uses', async t => {
 
 test('a missing file says so', async t => {
   const { page } = await openReader(t, '/src/nope.cc');
-  assert.match(await page.textContent('#page h1'), /não encontrado/);
+  assert.match(await page.textContent('#page h1') ?? '', /não encontrado/);
 });
 
 test('a folder opens with its essential files and can be sorted by name', async t => {
@@ -45,15 +45,14 @@ test('a folder opens with its essential files and can be sorted by name', async 
 
 test('a slow server never holds the folder back, and the order settles later', async t => {
   const { page } = await openReader(t, '/bytecodes');
-  let release;
-  const gate = new Promise(done => { release = done; });
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
   await page.route(url => url.pathname === '/api/search', async route => {
     await gate;
     await route.continue();
   });
   await page.evaluate(() => visit('/src/maglev/'));
   await page.waitForSelector('#listing li');
-  const after = place => page.evaluate(place => {
+  const after = (place: 'tree' | 'list') => page.evaluate(place => {
     const names = place === 'tree' ? tree.items.filter(x => !x.dir && x.path.startsWith('src/maglev/')).map(x => x.label) : [...document.querySelectorAll('#listing li > a:not(.dir) span')].slice(1).map(x => x.textContent);
     return names.indexOf('maglev-assembler') < names.indexOf('hamt.h');
   }, place);

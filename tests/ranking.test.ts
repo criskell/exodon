@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SERVER } from './support/config.js';
+import type { Def } from '../web/src/types.ts';
+import { SERVER } from './support/config.ts';
 
 const FIRST = {
   'a class beats its uses': ['scavenger', 'Scavenger'],
@@ -13,7 +14,7 @@ const FIRST = {
   'a V8 concept opens its class': ['hidden class', 'Map'],
 };
 
-const find = async query => (await fetch(`${SERVER}/api/symbols?q=${encodeURIComponent(query)}`)).json();
+const find = async (query: string): Promise<Def[]> => (await fetch(`${SERVER}/api/symbols?q=${encodeURIComponent(query)}`)).json();
 
 for (const [title, [query, name]] of Object.entries(FIRST)) {
   test(title, async () => {

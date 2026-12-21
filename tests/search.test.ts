@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { openReader } from './support/reader.js';
+import type { Page } from 'playwright-core';
+import { openReader } from './support/reader.ts';
 
 test('fuzzy search finds a symbol and Escape returns to the file', async t => {
   const reader = await openReader(t, '/src/heap/heap.cc');
@@ -64,7 +65,7 @@ test('results can be narrowed to one layer', async t => {
   assert.equal(await reader.page.locator('#lines h3').count(), 1);
 });
 
-const chosenLink = page => page.getAttribute('.chosen', 'href');
+const chosenLink = async (page: Page) => await page.getAttribute('.chosen', 'href') ?? '';
 
 test('a file and line open together, with a preview first', async t => {
   const reader = await openReader(t, '/src/ic/ic.cc');
@@ -98,7 +99,7 @@ test('colon and Ctrl G jump to a line of the open file, never past its end', asy
   await page.waitForSelector('#peek .aim');
   await page.keyboard.press('Enter');
   await reader.waitForFile('src/ic/ic.cc');
-  assert.equal(await reader.location(), '/src/ic/ic.cc#L' + await page.evaluate(() => view.file.lines.length));
+  assert.equal(await reader.location(), '/src/ic/ic.cc#L' + await page.evaluate(() => view.file!.lines.length));
 });
 
 test('at sign finds a function inside a file', async t => {
@@ -153,7 +154,7 @@ test('ordinary results preview the chosen one and skip loose matches', async t =
 
   const before = await page.textContent('#peek p');
   await page.keyboard.press('ArrowDown');
-  await page.waitForFunction(before => document.querySelector('#peek p').textContent !== before, before);
+  await page.waitForFunction(before => document.querySelector('#peek p')?.textContent !== before, before);
 });
 
 test('searching a subsystem starts with its essential files', async t => {

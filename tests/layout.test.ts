@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PHONE } from './support/config.js';
-import { openReader } from './support/reader.js';
+import { PHONE } from './support/config.ts';
+import { openReader } from './support/reader.ts';
 
 test('nothing overflows on a phone', async t => {
   for (const url of ['/', '/src/objects/map.h']) {
