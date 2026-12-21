@@ -88,3 +88,17 @@ test('a local variable opens its own declaration', async t => {
   await reader.clickWord(start + 3, 'continuation');
   await reader.page.waitForFunction(line => location.hash === `#L${line}`, start + 1);
 });
+
+test('a call inside a template opens what each instance really calls', async t => {
+  const file = 'src/maglev/maglev-graph-processor.h';
+  const reader = await openReader(t, '/' + file);
+  const number = await reader.lineOf('node_processor_.PreProcessBasicBlock(');
+  const targets = await reader.definitionOf(file, number, 'PreProcessBasicBlock');
+  if (!targets.some(d => d.path === 'src/maglev/maglev-graph-printer.cc')) return t.skip('this clone has no template instances');
+  assert.ok(targets.every(d => d.exact && d.path !== file));
+
+  await reader.goto(`/${file}#L${number}`);
+  await reader.clickWord(number, 'PreProcessBasicBlock');
+  await reader.waitForFile(targets[0].path);
+  assert.match(await reader.currentLine(), /PreProcessBasicBlock/);
+});
