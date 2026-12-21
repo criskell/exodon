@@ -3,6 +3,7 @@ mod exact;
 mod index;
 mod history;
 mod infer;
+mod run;
 mod instances;
 mod lexer;
 mod macros;
@@ -224,6 +225,24 @@ async fn blame(State(app): State<App>, Query(q): Query<BlameQuery>) -> Response 
     }
 }
 
+#[derive(serde::Deserialize)]
+struct RunQuery {
+    code: String,
+}
+
+async fn run_js(State(app): State<App>, Json(q): Json<RunQuery>) -> Response {
+    let ix = app.load();
+    let Some(d8) = run::d8() else {
+        return (StatusCode::NOT_FOUND, "compile o d8 em out/d8.release para ver o código gerado").into_response();
+    };
+    let answer = tokio::task::spawn_blocking(move || run::run(&ix, &d8, &q.code).map(|r| serde_json::to_value(r).unwrap_or_default())).await;
+    match answer {
+        Ok(Ok(r)) => Json(r).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
 async fn family(State(app): State<App>, Query(w): Query<search::Where>) -> Response {
     let ix = app.load();
     let Some(f) = search::family(&ix, &w) else { return Json(serde_json::Value::Null).into_response() };
@@ -300,6 +319,7 @@ async fn main() {
     let repo = Path::new(&repo).canonicalize().unwrap_or_else(|e| fail(format!("{repo}: {e}")));
     let app: App = Arc::new(ArcSwap::from_pointee(Index::build(&repo).unwrap_or_else(|e| fail(e))));
     history::start(repo.clone());
+    run::start(repo.clone());
     tokio::spawn(follow_head(app.clone(), repo));
 
     let router = Router::new()
@@ -311,6 +331,7 @@ async fn main() {
         .route("/api/refs", get(refs))
         .route("/api/family", get(family))
         .route("/api/blame", get(blame))
+        .route("/api/run", axum::routing::post(run_js))
         .route("/api/symbols", get(symbols))
         .route("/api/search", get(text_search))
         .route("/_/{asset}", get(asset))
