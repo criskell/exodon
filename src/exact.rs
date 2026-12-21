@@ -1,3 +1,4 @@
+use rayon::prelude::*;
 use crate::clang::{Clang, Cursor, Place};
 use crate::index::{Index, Res};
 use crate::torque::{self, Script};
@@ -57,6 +58,7 @@ pub struct Exact {
     symbols: Vec<Symbol>,
     overrides: Vec<(u32, u32)>,
     by_path: FxHashMap<String, u32>,
+    uses: Vec<(u32, u32, u32)>,
 }
 
 pub struct Target<'a> {
@@ -139,6 +141,15 @@ impl Exact {
                 current += !f.refs.is_empty() as usize;
             }
         }
+        let mut uses: Vec<(u32, u32, u32)> = exact
+            .by_path
+            .values()
+            .flat_map(|&file| exact.files[file as usize].refs.iter().filter(|r| r.1 & GUESS == 0).map(move |r| (r.1, file, r.0)))
+            .map(|(id, file, at)| (exact.canonical(id), file, at))
+            .collect();
+        uses.par_sort_unstable();
+        uses.dedup();
+        exact.uses = uses;
         eprintln!("índice exato: {current} arquivos em {:?}", started.elapsed());
         exact
     }
@@ -154,6 +165,44 @@ impl Exact {
             return (!self.files[at.0 as usize].path.starts_with("out/")).then_some(Answer::Outside);
         };
         Some(Answer::Found(Target { path: &self.files[at.0 as usize].path, offset: at.1 as usize, sure }))
+    }
+
+    fn canonical(&self, id: u32) -> u32 {
+        match self.symbols[id as usize].twin {
+            NONE => id,
+            twin => twin,
+        }
+    }
+
+    pub fn symbol_at(&self, path: &str, offset: usize) -> Option<u32> {
+        let f = &self.files[*self.by_path.get(path)? as usize];
+        let i = f.refs.binary_search_by_key(&(offset as u32), |r| r.0).ok()?;
+        (f.refs[i].1 & GUESS == 0).then(|| self.canonical(f.refs[i].1))
+    }
+
+    pub fn uses_of(&self, id: u32) -> impl Iterator<Item = (&str, usize)> {
+        let start = self.uses.partition_point(|u| u.0 < id);
+        self.uses[start..].iter().take_while(move |u| u.0 == id).map(|u| (self.files[u.1 as usize].path.as_str(), u.2 as usize))
+    }
+
+    pub fn where_is(&self, id: u32) -> Option<(&str, usize)> {
+        let symbol = self.implemented(id);
+        [symbol.def, symbol.decl].into_iter().find(|at| at.0 != NONE && self.by_path.contains_key(&self.files[at.0 as usize].path)).map(|at| (self.files[at.0 as usize].path.as_str(), at.1 as usize))
+    }
+
+    pub fn overrides_of(&self, id: u32) -> Vec<(&str, usize)> {
+        let ids: Vec<u32> = (0..self.symbols.len() as u32).filter(|&i| i == id || self.symbols[i as usize].twin == id).collect();
+        let mut found: Vec<(&str, usize)> = ids
+            .iter()
+            .flat_map(|&base| {
+                let start = self.overrides.partition_point(|o| o.0 < base);
+                self.overrides[start..].iter().take_while(move |o| o.0 == base)
+            })
+            .filter_map(|o| self.where_is(o.1))
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
     }
 
     fn implemented(&self, id: u32) -> Symbol {
@@ -225,7 +274,7 @@ impl Exact {
             let path = std::str::from_utf8(take(path)?).ok()?.to_string();
             files.push(Source { path, hash, unit, state, refs: pairs(take(refs * 8)?) });
         }
-        Some(Exact { files, symbols, overrides, by_path: FxHashMap::default() })
+        Some(Exact { files, symbols, overrides, by_path: FxHashMap::default(), uses: vec![] })
     }
 }
 
@@ -267,7 +316,7 @@ impl Merged {
         let mut overrides = self.exact.overrides.clone();
         overrides.sort_unstable();
         overrides.dedup();
-        Exact { files, symbols: self.exact.symbols.clone(), overrides, by_path: FxHashMap::default() }
+        Exact { files, symbols: self.exact.symbols.clone(), overrides, by_path: FxHashMap::default(), uses: vec![] }
     }
 
     fn file(&mut self, path: &str) -> u32 {
@@ -868,6 +917,7 @@ mod tests {
             ],
             overrides: vec![(3, 0)],
             by_path: FxHashMap::default(),
+            uses: vec![],
         };
         let mut back = Exact::decode(&exact.encode()).unwrap();
         back.by_path = [("src/a.cc".to_string(), 0), ("src/a.h".to_string(), 1)].into_iter().collect();

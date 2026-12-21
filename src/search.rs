@@ -31,14 +31,7 @@ pub enum Click<'a> {
     Unknown,
 }
 
-pub fn click<'a>(ix: &'a Index, w: &Where) -> Click<'a> {
-    let Some(&file) = ix.by_path.get(&w.path) else { return Click::Unknown };
-    let f = &ix.files[file as usize];
-    if w.name.is_empty() || w.line == 0 || w.line as usize > f.lines.len() {
-        return Click::Unknown;
-    }
-    let line = ix.line(f, w.line);
-    let start = f.lines[w.line as usize - 1] as usize;
+fn spots(line: &[u8], w: &Where) -> Vec<usize> {
     let mut places: Vec<usize> = memchr::memmem::find_iter(line, &w.name)
         .filter(|&i| word_at(line, i).len() == w.name.len() && (i == 0 || !is_word(line[i - 1])))
         .collect();
@@ -46,6 +39,61 @@ pub fn click<'a>(ix: &'a Index, w: &Where) -> Click<'a> {
         places.sort_by_key(|i| i.abs_diff(col));
         places.truncate(1);
     }
+    places
+}
+
+#[derive(Serialize)]
+pub struct Use<'a> {
+    path: &'a str,
+    line: u32,
+    col: usize,
+    within: &'a str,
+    text: String,
+}
+
+#[derive(Serialize)]
+pub struct Refs<'a> {
+    def: Option<Use<'a>>,
+    total: usize,
+    uses: Vec<Use<'a>>,
+    overrides: Vec<Use<'a>>,
+}
+
+const MAX_USES: usize = 3000;
+const MAX_TEXT: usize = 160;
+
+pub fn exact_uses<'a>(ix: &'a Index, w: &Where) -> Option<Refs<'a>> {
+    let f = &ix.files[*ix.by_path.get(&w.path)? as usize];
+    if w.line == 0 || w.line as usize > f.lines.len() {
+        return None;
+    }
+    let start = f.lines[w.line as usize - 1] as usize;
+    let id = spots(ix.line(f, w.line), w).into_iter().find_map(|i| ix.exact.symbol_at(&w.path, start + i))?;
+    let at = |(path, offset): (&'a str, usize)| {
+        let file = ix.by_path[path];
+        let f = &ix.files[file as usize];
+        let line = f.line_at(offset);
+        let within = ix.file_syms(file).iter().filter(|s| s.line <= line && line <= s.end && s.end > s.line && !s.sig.is_empty()).max_by_key(|s| s.line);
+        let text = String::from_utf8_lossy(ix.line(f, line).trim_ascii()).chars().take(MAX_TEXT).collect();
+        Use { path, line, col: offset - f.lines[line as usize - 1] as usize, within: within.map_or("", |s| &*s.name), text }
+    };
+    let all: Vec<(&str, usize)> = ix.exact.uses_of(id).filter(|u| ix.by_path.contains_key(u.0)).collect();
+    Some(Refs {
+        def: ix.exact.where_is(id).filter(|d| ix.by_path.contains_key(d.0)).map(at),
+        total: all.len(),
+        uses: all.into_iter().take(MAX_USES).map(at).collect(),
+        overrides: ix.exact.overrides_of(id).into_iter().filter(|o| ix.by_path.contains_key(o.0)).map(at).collect(),
+    })
+}
+
+pub fn click<'a>(ix: &'a Index, w: &Where) -> Click<'a> {
+    let Some(&file) = ix.by_path.get(&w.path) else { return Click::Unknown };
+    let f = &ix.files[file as usize];
+    if w.name.is_empty() || w.line == 0 || w.line as usize > f.lines.len() {
+        return Click::Unknown;
+    }
+    let start = f.lines[w.line as usize - 1] as usize;
+    let places = spots(ix.line(f, w.line), w);
     let place = |(file, offset): macros::Spot, sure| {
         let f = &ix.files[file as usize];
         Place { path: &f.path, line: f.line_at(offset), sure }

@@ -205,6 +205,11 @@ fn place_out<'a>(ix: &'a Index, name: &'a str, p: &Place<'a>) -> SymOut<'a> {
     }
 }
 
+async fn refs(State(app): State<App>, Query(w): Query<search::Where>) -> Response {
+    let ix = app.load();
+    Json(search::exact_uses(&ix, &w)).into_response()
+}
+
 async fn symbols(State(app): State<App>, Query(q): Query<search::Query>) -> Response {
     let ix = app.load();
     Json(search::symbols(&ix, &q.q, 40).into_iter().map(|s| sym_out(&ix, s)).collect::<Vec<_>>()).into_response()
@@ -275,6 +280,7 @@ async fn main() {
         .route("/api/file", get(file))
         .route("/api/symbol", get(symbol))
         .route("/api/def", get(def))
+        .route("/api/refs", get(refs))
         .route("/api/symbols", get(symbols))
         .route("/api/search", get(text_search))
         .route("/_/{asset}", get(asset))
