@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { openReader } from './support/reader.ts';
+
+const LESSONS = [
+  { title: 'a keyword explains itself', file: 'src/objects/map.h', from: 'namespace v8', word: 'namespace', lesson: 'namespace' },
+  { title: 'a lambda explains its capture', file: 'src/compiler/js-call-reducer.cc', from: 'auto emit_at = [&]', word: '[&]', lesson: 'lambda' },
+  { title: 'std::move explains itself', file: 'src/compiler/js-call-reducer.cc', from: 'std::move(', word: 'move', lesson: 'std::move' },
+];
+
+for (const { title, file, from, word, lesson } of LESSONS) {
+  test(title, async t => {
+    const reader = await openReader(t, '/' + file);
+    const line = await reader.lineOf(from);
+    await reader.goto(`/${file}#L${line}`);
+    const { x, y } = await reader.positionOf(line, word);
+    await reader.page.mouse.move(x, y);
+    await reader.page.waitForSelector('#card.teaching:not([hidden]) .lesson-head code');
+    assert.match(await reader.page.textContent('.lesson-head code') ?? '', new RegExp(lesson.replace(/[[\]&]/g, '\\$&')));
+  });
+}
+
+test('a comment teaches nothing', async t => {
+  const reader = await openReader(t, '/src/objects/map.h');
+  const line = await reader.lineOf('// ');
+  const { x, y } = await reader.positionOf(line, '//');
+  await reader.page.mouse.move(x + 30, y);
+  await reader.page.waitForTimeout(600);
+  assert.ok(!await reader.page.isVisible('#card.teaching'));
+});

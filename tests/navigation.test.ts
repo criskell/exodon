@@ -60,6 +60,12 @@ test('clicking an include opens the header', async t => {
   await reader.waitForFile('src/maglev/maglev-ir.h');
 });
 
+test('a standard library include opens libc++', async t => {
+  const reader = await openReader(t, '/src/maglev/maglev-graph-builder.cc');
+  await reader.clickWord(await reader.lineOf('#include <optional>'), 'optional');
+  await reader.waitForFile('third_party/libc++/src/include/optional');
+});
+
 test('companion files are listed and O cycles through them', async t => {
   const reader = await openReader(t, '/src/maglev/maglev-ir.h');
   const { page } = reader;
