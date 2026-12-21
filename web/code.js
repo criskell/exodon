@@ -1,4 +1,4 @@
-const LINE = 24, BLOCK = 64, PAD = 14, HEAD = 56;
+const LINE = 24, BLOCK = 64, PAD = 14, HEAD = 96;
 const code = $('code'), canvas = $('canvas'), sticky = $('sticky');
 const blocks = new Map();
 const view = { file: null, char: 7.8, gutter: 60, word: '', range: null, found: [], foundNow: -1, link: null, selecting: false, origin: 0 };
@@ -107,6 +107,7 @@ function paintMarks(b, el) {
   el.marks.innerHTML = html;
 }
 function repaintMarks() {
+  drawCopy();
   if (!view.file) return;
   blocks.forEach((el, b) => paintMarks(b, el));
 }
@@ -118,7 +119,7 @@ function makeBlock(b) {
   const el = document.createElement('div');
   el.className = 'block';
   el.style.cssText = `top:${b * BLOCK * LINE}px;width:100%;height:${(last - first + 1) * LINE}px`;
-  el.innerHTML = `<pre class="gut" style="width:${view.gutter}px">${numbers}</pre><div class="body"><div></div><pre>${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
+  el.innerHTML = `<pre class="gut" style="width:${view.gutter}px">${numbers}</pre><div class="body"><div></div><pre>\n${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
   el.marks = el.lastChild.firstChild;
   paintMarks(b, el);
   return el;
@@ -171,6 +172,7 @@ sticky.addEventListener('click', e => {
 function show(file, top) {
   view.file = file;
   view.found = [];
+  view.foundLines = null;
   view.foundNow = -1;
   view.link = null;
   view.range = null;
@@ -216,11 +218,12 @@ function locate(e) {
   if (/^\d/.test(name) || inside === 1 || inside === 2 || inside === 4 || inside === 5 || inside === 3 && !/[A-Z_]/.test(name)) return { line };
   const before = s.slice(0, a);
   const qual = /(\w+)(?:<[^<>]*>)?::$/.exec(before)?.[1] || /\b(v8_flags)\.$/.exec(before)?.[1] || '';
-  return { line, col: a, name, qual, link: inside >= 6 || !inside && /^[A-Z]\w*[a-z]/.test(name) };
+  return { line, col: a, name, qual, link: inside !== 3 };
 }
 
 function findAll(q) {
   view.found = [];
+  view.foundLines = null;
   view.foundNow = -1;
   if (q) {
     const flags = /[A-Z]/.test(q) ? 'g' : 'gi';
