@@ -69,6 +69,7 @@ pub fn click<'a>(ix: &'a Index, w: &Where) -> Click<'a> {
         }
     }
     if !linked.is_empty() {
+        linked.truncate(MAX_LINKED);
         return Click::Known(linked);
     }
     let Some(answer) = places.iter().find_map(|i| ix.exact.resolve(&w.path, start + i)) else {
@@ -261,6 +262,7 @@ fn term_in(term: &[u8], name: &[u8], lower: &[u8]) -> Option<(i32, usize)> {
     memchr::memmem::find_iter(lower, term).map(|i| (quality(i), i)).max_by_key(|&(n, i)| (n, Reverse(i)))
 }
 
+const MAX_LINKED: usize = 12;
 const WEAK: i32 = 700;
 const CONCEPT: i32 = 10_000;
 const SAME_NAME: usize = 3;

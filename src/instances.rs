@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 const MAGIC: &[u8; 8] = b"exodonL1";
+const SAVE_EVERY: usize = 40;
 const KEPT: [&str; 3] = ["src/", "include/", "test/"];
 
 type Loc = (u32, u32, u32);
@@ -97,7 +98,7 @@ struct Reading {
     file: u32,
     line: u32,
     decls: FxHashMap<u64, Loc>,
-    uses: FxHashMap<(Loc, u64), (u32, Box<str>)>,
+    uses: FxHashMap<(Loc, u64), (u32, Box<str>, bool)>,
     open: Vec<usize>,
     root: Option<(PathBuf, PathBuf)>,
     keep: Vec<Option<String>>,
@@ -201,9 +202,6 @@ impl Reading {
             }
             return;
         }
-        if self.open.is_empty() {
-            return;
-        }
         let Some(&end) = range.last() else { return };
         if self.keep[end.0 as usize].as_ref().is_none_or(|p| !KEPT.iter().any(|k| p.starts_with(k))) {
             return;
@@ -214,8 +212,9 @@ impl Reading {
             _ => None,
         };
         if let Some((name, to)) = target {
-            let seen = self.uses.entry((end, to)).or_insert((0, name.into()));
+            let seen = self.uses.entry((end, to)).or_insert((0, name.into(), false));
             seen.0 += 1;
+            seen.2 |= !self.open.is_empty();
         }
     }
 }
@@ -240,6 +239,43 @@ fn declared(s: &[u8]) -> Option<(&str, u64)> {
         }
     }
     None
+}
+
+fn in_macro_call(before: &[u8]) -> bool {
+    let mut open: Vec<bool> = vec![];
+    for (i, &b) in before.iter().enumerate() {
+        match b {
+            b'(' => {
+                let name = before[..i].trim_ascii_end();
+                let word = &name[name.iter().rposition(|&c| !is_word(c)).map_or(0, |p| p + 1)..];
+                open.push(crate::index::is_macro_name(word));
+            }
+            b')' => {
+                open.pop();
+            }
+            _ => {}
+        }
+    }
+    open.contains(&true)
+}
+
+fn in_define(text: &[u8], mut start: usize) -> bool {
+    loop {
+        let line = &text[start..];
+        let line = &line[..memchr::memchr(b'\n', line).unwrap_or(line.len())];
+        let code = line.trim_ascii_start().strip_prefix(b"#").map(|l| l.trim_ascii_start());
+        if code.is_some_and(|c| c.starts_with(b"define")) {
+            return true;
+        }
+        if start == 0 {
+            return false;
+        }
+        let before = text[..start - 1].trim_ascii_end();
+        if !before.ends_with(b"\\") {
+            return false;
+        }
+        start = text[..start - 1].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    }
 }
 
 struct Texts {
@@ -286,7 +322,7 @@ fn read_unit(unit: &Unit, repo: &Path, out: &Path) -> Res<Vec<(String, u32, Stri
         Some((path, lines.get(loc.1 as usize - 1)? + loc.2 - 1))
     };
     let mut found = vec![];
-    for ((end, to), (count, name)) in &reading.uses {
+    for ((end, to), (count, name, instance)) in &reading.uses {
         let Some(&target) = reading.decls.get(to) else { continue };
         let Some((from, at)) = offset(&mut texts, *end) else { continue };
         let Some((text, _)) = texts.get(&from) else { continue };
@@ -297,6 +333,9 @@ fn read_unit(unit: &Unit, repo: &Path, out: &Path) -> Res<Vec<(String, u32, Stri
         }) else {
             continue;
         };
+        if !instance && !in_define(text, line_start) && !in_macro_call(&text[line_start..line_start + column]) {
+            continue;
+        }
         if reading.paths[target.0 as usize].starts_with('<') {
             continue;
         }
@@ -319,47 +358,58 @@ pub fn build(repo: &Path, out: &Path, units: Vec<Unit>) -> Res<()> {
     }
     let redo: FxHashSet<&str> = units.iter().map(|u| u.path.as_str()).collect();
     known.units.retain(|u| !redo.contains(u.0.as_str()));
-    let gathered = Mutex::new(Vec::new());
+    let mut file_ids: FxHashMap<String, u32> = known.files.iter().enumerate().map(|(i, f)| (f.0.clone(), i as u32)).collect();
+    let merged: FxHashMap<(Spot, Spot), u32> = known.links.iter().map(|l| ((l.0, l.1), l.2)).collect();
+    file_ids.shrink_to_fit();
+    let state = Mutex::new((known, file_ids, merged, 0usize));
+    let save = |state: &mut (Links, FxHashMap<String, u32>, FxHashMap<(Spot, Spot), u32>, usize)| -> Res<()> {
+        let (known, _, merged, _) = state;
+        known.links = merged.iter().map(|(k, n)| (k.0, k.1, *n)).collect();
+        known.links.sort_unstable();
+        let partial = target.with_extension("links-partial");
+        fs::write(&partial, known.encode()).and_then(|_| fs::rename(&partial, &target)).map_err(|e| format!("{}: {e}", target.display()))
+    };
     let (next, failed) = (AtomicUsize::new(0), AtomicUsize::new(0));
     std::thread::scope(|s| {
         for _ in 0..workers().min(units.len()) {
             s.spawn(|| {
                 while let Some((i, unit)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, units.get(i)?))) {
                     let started = Instant::now();
-                    match read_unit(unit, repo, out) {
-                        Ok(found) => {
-                            eprintln!("{}/{} {} {} ligações {:.1?}", i + 1, units.len(), unit.path, found.len(), started.elapsed());
-                            gathered.lock().unwrap().push((unit.path.clone(), found));
-                        }
+                    let found = match read_unit(unit, repo, out) {
+                        Ok(found) => found,
                         Err(e) => {
                             failed.fetch_add(1, Ordering::Relaxed);
                             eprintln!("{}: {e}", unit.path);
+                            continue;
                         }
+                    };
+                    eprintln!("{}/{} {} {} ligações {:.1?}", i + 1, units.len(), unit.path, found.len(), started.elapsed());
+                    let mut state = state.lock().unwrap();
+                    let (known, file_ids, merged, done) = &mut *state;
+                    for (from, at, to, to_at, count) in found {
+                        let mut id = |p: String| {
+                            *file_ids.entry(p.clone()).or_insert_with(|| {
+                                known.files.push((p.clone(), hash(&p)));
+                                known.files.len() as u32 - 1
+                            })
+                        };
+                        let key = ((id(from), at), (id(to), to_at));
+                        *merged.entry(key).or_default() += count;
+                    }
+                    known.units.push((unit.path.clone(), hash(&unit.path)));
+                    *done += 1;
+                    if *done % SAVE_EVERY == 0
+                        && let Err(e) = save(&mut state)
+                    {
+                        eprintln!("{e}");
                     }
                 }
             });
         }
     });
-    let mut file_ids: FxHashMap<String, u32> = known.files.iter().enumerate().map(|(i, f)| (f.0.clone(), i as u32)).collect();
-    let mut merged: FxHashMap<(Spot, Spot), u32> = known.links.iter().map(|l| ((l.0, l.1), l.2)).collect();
-    for (unit, found) in gathered.into_inner().unwrap() {
-        for (from, at, to, to_at, count) in found {
-            let mut id = |p: String| {
-                *file_ids.entry(p.clone()).or_insert_with(|| {
-                    known.files.push((p.clone(), hash(&p)));
-                    known.files.len() as u32 - 1
-                })
-            };
-            let key = ((id(from), at), (id(to), to_at));
-            *merged.entry(key).or_default() += count;
-        }
-        let h = hash(&unit);
-        known.units.push((unit, h));
-    }
-    known.links = merged.into_iter().map(|(k, n)| (k.0, k.1, n)).collect();
-    known.links.sort_unstable();
-    let partial = target.with_extension("links-partial");
-    fs::write(&partial, known.encode()).and_then(|_| fs::rename(&partial, &target)).map_err(|e| format!("{}: {e}", target.display()))?;
+    let mut state = state.into_inner().unwrap();
+    save(&mut state)?;
+    let known = state.0;
     eprintln!("{} ligações de templates, {} arquivos com falha, em {:.0?}", known.links.len(), failed.into_inner(), started.elapsed());
     Ok(())
 }
@@ -384,9 +434,24 @@ mod tests {
         }
         let decl = |p: u64| reading.decls.get(&p).map(|l| (reading.paths[l.0 as usize].as_str(), l.1, l.2));
         assert_eq!(decl(0x40), Some(("../../src/b.h", 7, 8)));
-        let mut uses: Vec<_> = reading.uses.iter().map(|((l, to), (n, name))| (l.1, l.2, *to, *n, name.to_string())).collect();
+        let mut uses: Vec<_> = reading.uses.iter().map(|((l, to), (n, name, instance))| (l.1, l.2, *to, *n, name.to_string(), *instance)).collect();
         uses.sort();
-        assert_eq!(uses, [(4, 16, 0x40, 1, "Visit".into()), (4, 20, 0x50, 1, "kSize".into())]);
+        assert_eq!(uses, [(4, 16, 0x40, 1, "Visit".into(), true), (4, 20, 0x50, 1, "kSize".into(), true), (12, 9, 0x40, 1, "Outside".into(), false)]);
+    }
+
+    #[test]
+    fn a_define_body_spans_its_continued_lines() {
+        let text = b"int a;\n#define TWICE(x) \\\n  x.Run(); \\\n  x.Run()\nint b;\n";
+        let start = |line: usize| text.split(|&b| b == b'\n').take(line).map(|l| l.len() + 1).sum::<usize>();
+        assert_eq!((0..5).map(|l| in_define(text, start(l))).collect::<Vec<_>>(), [false, true, true, true, false]);
+    }
+
+    #[test]
+    fn a_macro_argument_is_seen_from_its_line() {
+        assert!(in_macro_call(b"  CHECK_EQ(size % 2, "));
+        assert!(in_macro_call(b"  DCHECK(Get(x) && "));
+        assert!(!in_macro_call(b"  CHECK(a); Run("));
+        assert!(!in_macro_call(b"  Call(x, "));
     }
 
     #[test]
