@@ -297,6 +297,9 @@ fn read_unit(unit: &Unit, repo: &Path, out: &Path) -> Res<Vec<(String, u32, Stri
         }) else {
             continue;
         };
+        if reading.paths[target.0 as usize].starts_with('<') {
+            continue;
+        }
         let (to_path, to_at) = offset(&mut texts, target).unwrap_or_default();
         found.push((from, (line_start + column) as u32, to_path, to_at, *count));
     }

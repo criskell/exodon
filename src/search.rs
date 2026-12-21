@@ -54,15 +54,15 @@ pub fn click<'a>(ix: &'a Index, w: &Where) -> Click<'a> {
     let mut linked: Vec<Place> = vec![];
     let links = places.iter().map(|i| ix.links.at(&w.path, start + i)).find(|l| !l.is_empty()).unwrap_or_default();
     let shown = |path: &str| ix.by_path.get(path).copied();
-    if !links.is_empty() && links.iter().all(|l| shown(l.0).is_none()) {
-        return Click::Outside;
-    }
+    let outside = !links.is_empty() && links.iter().all(|l| shown(l.0).is_none());
     for (path, at, _) in links {
         let Some(file) = shown(path) else { continue };
         let to = match ix.exact.resolve(path, at) {
             Some(Answer::Found(t)) if word_at(ix.src(&ix.files[ix.by_path[t.path] as usize]), t.offset) == w.name.as_bytes() => (ix.by_path[t.path], t.offset),
             _ => (file, at),
         };
+        let written = word_at(ix.src(&ix.files[to.0 as usize]), to.1) == w.name.as_bytes();
+        let to = if written { to } else { macros::origin(ix, to.0, to.1, &w.name).unwrap_or(to) };
         let p = place(to, true);
         if !linked.iter().any(|l| l.path == p.path && l.line == p.line) {
             linked.push(p);
@@ -80,6 +80,9 @@ pub fn click<'a>(ix: &'a Index, w: &Where) -> Click<'a> {
         });
         if let Some(spot) = spot {
             return one(place(spot, true));
+        }
+        if outside {
+            return Click::Outside;
         }
         let guess = places.first().and_then(|i| infer(ix, w, file, start + i));
         return match guess {
