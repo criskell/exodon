@@ -513,6 +513,93 @@ pub struct Query {
     pub case: bool,
     pub tests: bool,
     pub path: String,
+    pub only: String,
+    pub within: String,
+}
+
+struct Filter<'a> {
+    ix: &'a Index,
+    file: u32,
+    src: &'a [u8],
+    quiet: Vec<(usize, usize, bool)>,
+    only: &'a str,
+    within: String,
+}
+
+impl Filter<'_> {
+    fn new<'a>(ix: &'a Index, file: u32, q: &'a Query) -> Filter<'a> {
+        let f = &ix.files[file as usize];
+        let src = ix.src(f);
+        let mut quiet = vec![];
+        if !q.only.is_empty() {
+            crate::lexer::lex(src, f.lang, |start, end, class| {
+                if class == crate::lexer::COMMENT || class == crate::lexer::STRING {
+                    quiet.push((start, end, class == crate::lexer::COMMENT));
+                }
+            });
+        }
+        Filter { ix, file, src, quiet, only: &q.only, within: q.within.to_ascii_lowercase() }
+    }
+
+    fn quiet_at(&self, at: usize) -> Option<bool> {
+        let i = self.quiet.partition_point(|q| q.1 <= at);
+        self.quiet.get(i).filter(|q| q.0 <= at).map(|q| q.2)
+    }
+
+    fn names(&self, line: u32, word: &[u8], declared: bool) -> bool {
+        self.ix.file_syms(self.file).iter().any(|s| s.line == line && (declared || !s.decl) && s.name.as_bytes() == word)
+    }
+
+    fn calls(&self, end: usize) -> bool {
+        let mut at = end;
+        let skip = |at: &mut usize| {
+            while self.src.get(*at).is_some_and(|b| b.is_ascii_whitespace()) {
+                *at += 1;
+            }
+        };
+        skip(&mut at);
+        if self.src.get(at) == Some(&b'<') {
+            let mut depth = 0;
+            while let Some(&b) = self.src.get(at) {
+                at += 1;
+                match b {
+                    b'<' => depth += 1,
+                    b'>' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    b';' | b'{' | b'}' => return false,
+                    _ => {}
+                }
+            }
+            skip(&mut at);
+        }
+        self.src.get(at) == Some(&b'(')
+    }
+
+    fn keeps(&self, start: usize, len: usize) -> bool {
+        let f = &self.ix.files[self.file as usize];
+        let line = f.line_at(start);
+        if !self.within.is_empty() {
+            let inside = self.ix.file_syms(self.file).iter().filter(|s| s.line <= line && line <= s.end && s.end > s.line).max_by_key(|s| s.line);
+            if !inside.is_some_and(|s| s.name.to_ascii_lowercase().contains(&self.within)) {
+                return false;
+            }
+        }
+        let quiet = self.quiet_at(start);
+        let word_start = (0..=start).rev().take_while(|&i| i == start || is_word(self.src[i])).last().unwrap_or(start);
+        let word = word_at(self.src, word_start);
+        let end = (word_start + word.len()).max(start + len);
+        match self.only {
+            "code" => quiet.is_none(),
+            "comments" => quiet == Some(true),
+            "defs" => quiet.is_none() && self.names(line, word, false),
+            "calls" => quiet.is_none() && self.calls(end) && !self.names(line, word, true),
+            _ => true,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -598,12 +685,18 @@ pub fn text<'a>(ix: &'a Index, q: &Query) -> Result<Hits<'a>, String> {
         .filter(|(_, f)| (q.tests || v8::is_source(&f.path)) && f.path.contains(&q.path))
         .filter_map(|(i, f)| {
             let src = ix.src(f);
+            let mut filter: Option<Filter> = None;
             let mut hits = vec![];
             let mut at = 0;
             while at < src.len() && hits.len() < MAX_HITS {
                 let Some(m) = re.find_at(src, at) else { break };
                 if m.is_empty() {
                     at = m.end() + 1;
+                    continue;
+                }
+                let filter = filter.get_or_insert_with(|| Filter::new(ix, i as u32, q));
+                if (!q.only.is_empty() || !q.within.is_empty()) && !filter.keeps(m.start(), m.len()) {
+                    at = m.end().max(m.start() + 1);
                     continue;
                 }
                 hits.push((m.start(), m.len()));
