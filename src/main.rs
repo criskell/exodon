@@ -1,6 +1,7 @@
 mod clang;
 mod exact;
 mod index;
+mod history;
 mod infer;
 mod instances;
 mod lexer;
@@ -205,6 +206,24 @@ fn place_out<'a>(ix: &'a Index, name: &'a str, p: &Place<'a>) -> SymOut<'a> {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct BlameQuery {
+    path: String,
+    from: u32,
+    to: u32,
+}
+
+async fn blame(State(app): State<App>, Query(q): Query<BlameQuery>) -> Response {
+    let ix = app.load();
+    let Some(&file) = ix.by_path.get(&q.path) else { return StatusCode::NOT_FOUND.into_response() };
+    let hash = exact::fnv(ix.src(&ix.files[file as usize]));
+    match tokio::task::spawn_blocking(move || history::lines(&q.path, hash, q.from, q.to)).await {
+        Ok(Ok(b)) => Json(b).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
 async fn family(State(app): State<App>, Query(w): Query<search::Where>) -> Response {
     let ix = app.load();
     let Some(f) = search::family(&ix, &w) else { return Json(serde_json::Value::Null).into_response() };
@@ -280,6 +299,7 @@ async fn main() {
     let port: u16 = args.next().map_or(Ok(4700), |p| p.parse()).unwrap_or_else(|_| fail("porta inválida"));
     let repo = Path::new(&repo).canonicalize().unwrap_or_else(|e| fail(format!("{repo}: {e}")));
     let app: App = Arc::new(ArcSwap::from_pointee(Index::build(&repo).unwrap_or_else(|e| fail(e))));
+    history::start(repo.clone());
     tokio::spawn(follow_head(app.clone(), repo));
 
     let router = Router::new()
@@ -290,6 +310,7 @@ async fn main() {
         .route("/api/def", get(def))
         .route("/api/refs", get(refs))
         .route("/api/family", get(family))
+        .route("/api/blame", get(blame))
         .route("/api/symbols", get(symbols))
         .route("/api/search", get(text_search))
         .route("/_/{asset}", get(asset))
