@@ -1,10 +1,11 @@
 use crate::exact::{Answer, is_word, word_at};
-use crate::index::{Index, Sym, last_scope};
+use crate::index::{Index, Sym, base_names, last_scope};
 use crate::infer::{Guess, infer};
 use crate::macros;
 use crate::torque;
 use crate::v8;
 use rayon::prelude::*;
+use rustc_hash::FxHashSet;
 use regex::bytes::RegexBuilder;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -84,6 +85,58 @@ pub fn exact_uses<'a>(ix: &'a Index, w: &Where) -> Option<Refs<'a>> {
         uses: all.into_iter().take(MAX_USES).map(at).collect(),
         overrides: ix.exact.overrides_of(id).into_iter().filter(|o| ix.by_path.contains_key(o.0)).map(at).collect(),
     })
+}
+
+pub struct Family<'a> {
+    pub class: &'a Sym,
+    pub bases: Vec<&'a Sym>,
+    pub derived: Vec<(usize, &'a Sym)>,
+    pub more: usize,
+}
+
+const MAX_FAMILY: usize = 400;
+
+fn class_named<'a>(ix: &'a Index, name: &str) -> Option<&'a Sym> {
+    ix.defs_of(name).filter(|s| s.is_type() && !s.decl && s.end > s.line && !ix.files[s.file as usize].test).max_by_key(|s| weight(ix, s))
+}
+
+pub fn family<'a>(ix: &'a Index, w: &Where) -> Option<Family<'a>> {
+    let clicked = match click(ix, w) {
+        Click::Known(places) => places.first().and_then(|p| ix.file_syms(ix.by_path[p.path]).iter().find(|s| s.line == p.line && s.is_type() && *s.name == *w.name)),
+        _ => None,
+    };
+    let class = clicked.or_else(|| class_named(ix, &w.name))?;
+    let mut bases = vec![];
+    let mut seen: FxHashSet<*const Sym> = FxHashSet::default();
+    let mut up = vec![class];
+    while let Some(s) = up.pop() {
+        for base in base_names(&s.bases) {
+            if let Some(b) = class_named(ix, base).filter(|b| seen.insert(*b as *const Sym)) {
+                bases.push(b);
+                up.push(b);
+            }
+        }
+    }
+    let mut derived = vec![];
+    let mut more = 0;
+    let mut down = vec![(1, class)];
+    let mut visited: FxHashSet<*const Sym> = FxHashSet::from_iter([class as *const Sym]);
+    while let Some((depth, s)) = down.pop() {
+        let mut children: Vec<&Sym> = ix.derived.get(&s.name).into_iter().flatten().map(|&i| &ix.syms[i as usize]).filter(|c| c.is_type() && !c.decl && !ix.files[c.file as usize].test).collect();
+        children.sort_by(|a, b| b.name.cmp(&a.name));
+        for c in children {
+            if !visited.insert(c as *const Sym) {
+                continue;
+            }
+            if derived.len() >= MAX_FAMILY {
+                more += 1;
+                continue;
+            }
+            derived.push((depth, c));
+            down.push((depth + 1, c));
+        }
+    }
+    Some(Family { class, bases, derived, more })
 }
 
 pub fn click<'a>(ix: &'a Index, w: &Where) -> Click<'a> {

@@ -52,6 +52,7 @@ pub struct Sym {
     pub line: u32,
     pub end: u32,
     pub decl: bool,
+    pub bases: Box<str>,
 }
 
 impl Sym {
@@ -71,6 +72,7 @@ pub struct Index {
     pub syms: Vec<Sym>,
     pub defs: FxHashMap<Box<str>, Vec<u32>>,
     pub types: FxHashSet<Box<str>>,
+    pub derived: FxHashMap<Box<str>, Vec<u32>>,
     in_file: Vec<(u32, u32)>,
     pub sym_names: Vec<Box<str>>,
     pub sym_lower: Vec<Box<str>>,
@@ -109,6 +111,7 @@ impl Index {
             syms: vec![],
             defs: FxHashMap::default(),
             types: FxHashSet::default(),
+            derived: FxHashMap::default(),
             in_file: vec![],
             sym_names: vec![],
             sym_lower: vec![],
@@ -267,6 +270,9 @@ impl Index {
         self.in_file = vec![(0, 0); self.files.len()];
         for (i, s) in syms.iter().enumerate() {
             self.defs.entry(s.name.clone()).or_default().push(i as u32);
+            for base in base_names(&s.bases) {
+                self.derived.entry(base.into()).or_default().push(i as u32);
+            }
             if s.is_type() && !self.types.contains(&s.name) {
                 self.types.insert(s.name.clone());
             }
@@ -288,8 +294,8 @@ impl Index {
             return Ok(vec![]);
         }
         let mut child = Command::new("ctags")
-            .args(["--options=NONE", "--language-force=C++", "--kinds-C++=+p", "--fields=+neS", "--sort=no"])
-            .args(["-I", v8::CTAGS_IGNORE, "-x", "--_xformat=%N\t%K\t%n\t%{end}\t%s\t%{signature}\t%F", "-L", "-"])
+            .args(["--options=NONE", "--language-force=C++", "--kinds-C++=+p", "--fields=+neSi", "--sort=no"])
+            .args(["-I", v8::CTAGS_IGNORE, "-x", "--_xformat=%N\t%K\t%n\t%{end}\t%s\t%{signature}\t%{inherits}\t%F", "-L", "-"])
             .current_dir(repo)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -309,7 +315,7 @@ impl Index {
 
     fn parse_tag(&self, line: &str) -> Option<Sym> {
         let mut p = line.split('\t');
-        let (name, kind, ln, end, scope, sig) = (p.next()?, p.next()?, p.next()?, p.next()?, p.next()?, p.next()?);
+        let (name, kind, ln, end, scope, sig, bases) = (p.next()?, p.next()?, p.next()?, p.next()?, p.next()?, p.next()?, p.next()?);
         let file = *self.by_path.get(p.next_back()?)?;
         let (kind, callable) = match kind {
             "function" | "prototype" => ("function", true),
@@ -338,6 +344,7 @@ impl Index {
             line: ln,
             end: end.parse().unwrap_or(ln).max(ln),
             decl: line.contains("\tprototype\t"),
+            bases: if bases == "-" { "".into() } else { bases.into() },
         })
     }
 }
@@ -403,6 +410,34 @@ fn load(repo: &Path, headers: &[String]) -> Res<(Vec<u8>, Vec<File>)> {
         })
         .collect();
     Ok((blob, files))
+}
+
+pub fn base_names(bases: &str) -> Vec<&str> {
+    let mut parts = vec![];
+    let (mut depth, mut start) = (0, 0);
+    for (i, c) in bases.char_indices() {
+        match c {
+            '<' | '(' => depth += 1,
+            '>' | ')' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(&bases[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&bases[start..]);
+    parts.into_iter().filter_map(|part| {
+        let part = part.trim().trim_start_matches("virtual ").trim_start_matches("public ").trim_start_matches("protected ").trim_start_matches("private ").trim();
+        let (head, args) = part.split_once('<').unwrap_or((part, ""));
+        let head = head.trim();
+        let name = if head.rsplit("::").next().is_some_and(|h| h.starts_with("TorqueGenerated")) {
+            base_names(args.strip_suffix('>').unwrap_or(args)).pop()?
+        } else {
+            head.rsplit("::").next()?
+        };
+        (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')).then_some(name)
+    }).collect()
 }
 
 pub fn is_macro_name(s: &[u8]) -> bool {

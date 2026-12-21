@@ -205,6 +205,14 @@ fn place_out<'a>(ix: &'a Index, name: &'a str, p: &Place<'a>) -> SymOut<'a> {
     }
 }
 
+async fn family(State(app): State<App>, Query(w): Query<search::Where>) -> Response {
+    let ix = app.load();
+    let Some(f) = search::family(&ix, &w) else { return Json(serde_json::Value::Null).into_response() };
+    let derived: Vec<_> = f.derived.iter().map(|(depth, s)| serde_json::json!({ "depth": depth, "class": sym_out(&ix, s) })).collect();
+    let bases: Vec<_> = f.bases.iter().map(|s| sym_out(&ix, s)).collect();
+    Json(serde_json::json!({ "class": sym_out(&ix, f.class), "bases": bases, "derived": derived, "more": f.more })).into_response()
+}
+
 async fn refs(State(app): State<App>, Query(w): Query<search::Where>) -> Response {
     let ix = app.load();
     Json(search::exact_uses(&ix, &w)).into_response()
@@ -281,6 +289,7 @@ async fn main() {
         .route("/api/symbol", get(symbol))
         .route("/api/def", get(def))
         .route("/api/refs", get(refs))
+        .route("/api/family", get(family))
         .route("/api/symbols", get(symbols))
         .route("/api/search", get(text_search))
         .route("/_/{asset}", get(asset))
