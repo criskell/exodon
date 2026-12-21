@@ -1,0 +1,16 @@
+{
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#ui/jsx-runtime": "./src/ui/jsx-runtime.ts"
+  },
+  "scripts": {
+    "check": "tsrs --noEmit",
+    "build": "node build.js",
+    "dev": "node build.js --watch"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "tsrs": "7.1.0"
+  }
+}
