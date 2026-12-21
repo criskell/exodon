@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { openReader, readSource } from './support/reader.js';
+import { lineIn, openReader, readSource } from './support/reader.js';
 
 const BUILDER = 'src/maglev/maglev-graph-builder.cc';
-const VISIT_LINE = 6509;
+const VISIT_LINE = await lineIn(BUILDER, 'MaglevGraphBuilder::VisitGetNamedProperty()');
 const VISIT_URL = `/${BUILDER}#L${VISIT_LINE}`;
 
 test('a link to a line opens with that line on screen', async t => {
@@ -64,7 +64,7 @@ test('dragging while scrolling copies across blocks', async t => {
 });
 
 test('the enclosing class stays pinned and the outline follows', async t => {
-  const { page } = await openReader(t, '/src/maglev/maglev-ir.h#L7150');
+  const { page } = await openReader(t, `/src/maglev/maglev-ir.h#L${await lineIn('src/maglev/maglev-ir.h', 'class CheckMaps :') + 25}`);
   await page.waitForSelector('#sticky:not([hidden])');
   assert.match(await page.textContent('#sticky'), /CheckMaps/);
   assert.equal(await page.locator('#outline .on').count(), 1);
@@ -82,4 +82,25 @@ test('find in file counts the matches', async t => {
   await page.keyboard.press('Control+f');
   await page.keyboard.type('instance_size');
   assert.match(await page.textContent('#find-count'), /^\d+ de \d+$/);
+});
+
+test('the place being read can be copied, and GitHub opens the same lines', async t => {
+  const { page } = await openReader(t, '/src/objects/map.h#L254-L260');
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await page.click('#copy');
+  await page.waitForFunction(() => $('copy').textContent === 'Copiado');
+  assert.equal(await clipboard(), 'src/objects/map.h:254-260');
+  assert.match(await page.getAttribute('#tools .out', 'href'), /src\/objects\/map\.h#L254-L260$/);
+
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('y');
+  await page.waitForFunction(async () => await navigator.clipboard.readText() === 'src/objects/map.h');
+});
+
+test('question mark lists the shortcuts and Escape closes them', async t => {
+  const { page } = await openReader(t, '/src/objects/map.h');
+  await page.keyboard.press('?');
+  await page.waitForSelector('#keys[open]');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#keys', { state: 'hidden' });
 });

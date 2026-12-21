@@ -10,6 +10,13 @@ after(() => browser.close());
 
 export const readSource = path => readFile(join(V8, path), 'utf8');
 
+export async function lineIn(path, text) {
+  const source = await readSource(path);
+  const at = source.indexOf(text);
+  assert.ok(at >= 0, `${path} has no "${text}"`);
+  return source.slice(0, at).split('\n').length;
+}
+
 export async function openReader(t, url, viewport = DESKTOP) {
   const context = await browser.newContext({
     viewport,
@@ -77,6 +84,18 @@ class Reader {
     }, [line, word]);
   }
 
+  definitionOf(path, line, name) {
+    return this.page.evaluate(query => getJSON('def', query), { path, line, name });
+  }
+
+  textOf(line) {
+    return this.page.evaluate(line => lineText(view.file, line), line);
+  }
+
+  async currentLine() {
+    return this.textOf(await this.page.evaluate(() => Number(location.hash.slice(2))));
+  }
+
   async clickWord(line, word) {
     const { x, y } = await this.positionOf(line, word);
     await this.page.mouse.click(x, y);
@@ -92,7 +111,7 @@ class Reader {
   }
 
   hasTreeItem(path) {
-    return this.page.evaluate(path => tree.items.some(item => item.path === path), path);
+    return this.page.evaluate(path => tree.items.some(item => item.path === path || item.files?.some(file => file[1] === path)), path);
   }
 
   isFolderOpen(path) {

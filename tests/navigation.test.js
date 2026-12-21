@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { openReader } from './support/reader.js';
+import { lineIn, openReader } from './support/reader.js';
 
-const VISIT_LINE = 6509;
-const VISIT_URL = `/src/maglev/maglev-graph-builder.cc#L${VISIT_LINE}`;
-const SPARKPLUG_URL = '/src/baseline/baseline-compiler.cc#L1453';
+const BUILDER = 'src/maglev/maglev-graph-builder.cc';
+const VISIT_LINE = await lineIn(BUILDER, 'MaglevGraphBuilder::VisitGetNamedProperty()');
+const VISIT_URL = `/${BUILDER}#L${VISIT_LINE}`;
+const SPARKPLUG = 'src/baseline/baseline-compiler.cc';
+const SPARKPLUG_URL = `/${SPARKPLUG}#L${await lineIn(SPARKPLUG, 'BaselineCompiler::VisitGetNamedProperty()')}`;
 
 test('clicking a definition opens its page, and back restores the line', async t => {
   const reader = await openReader(t, VISIT_URL);

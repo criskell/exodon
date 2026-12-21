@@ -25,3 +25,46 @@ test('a missing file says so', async t => {
   const { page } = await openReader(t, '/src/nope.cc');
   assert.match(await page.textContent('#page h1'), /não encontrado/);
 });
+
+test('a folder opens with its essential files and can be sorted by name', async t => {
+  const { page } = await openReader(t, '/src/maglev/');
+  const files = () => page.locator('#listing li > a:not(.dir) span').allTextContents();
+  const inTree = () => page.evaluate(() => tree.items.filter(x => !x.dir && x.path.startsWith('src/maglev/')).map(x => x.label));
+  assert.equal(await page.textContent('#essentials b'), 'maglev-graph-builder.cc');
+  await page.waitForFunction(() => tree.items.find(x => !x.dir && x.path.startsWith('src/maglev/'))?.label === 'maglev-graph-builder');
+  await page.waitForFunction(() => document.querySelectorAll('#listing li > a:not(.dir) span')[1]?.textContent === 'maglev-graph-builder');
+
+  await page.click('#tools [data-order="name"]');
+  const names = (await inTree()).filter(name => name.startsWith('maglev-'));
+  assert.deepEqual(names.map(name => name.replace(/\..*/, '')), names.map(name => name.replace(/\..*/, '')).toSorted());
+  assert.notEqual((await files())[1], 'maglev-graph-builder');
+
+  await page.reload();
+  await page.waitForSelector('#tools [data-order="name"][aria-pressed="true"]');
+});
+
+test('a slow server never holds the folder back, and the order settles later', async t => {
+  const { page } = await openReader(t, '/bytecodes');
+  let release;
+  const gate = new Promise(done => { release = done; });
+  await page.route(url => url.pathname === '/api/search', async route => {
+    await gate;
+    await route.continue();
+  });
+  await page.evaluate(() => visit('/src/maglev/'));
+  await page.waitForSelector('#listing li');
+  const after = place => page.evaluate(place => {
+    const names = place === 'tree' ? tree.items.filter(x => !x.dir && x.path.startsWith('src/maglev/')).map(x => x.label) : [...document.querySelectorAll('#listing li > a:not(.dir) span')].slice(1).map(x => x.textContent);
+    return names.indexOf('maglev-assembler') < names.indexOf('hamt.h');
+  }, place);
+  assert.equal(await after('tree'), false);
+  release();
+  await page.waitForFunction(() => weights.has('src/maglev/maglev-ir.h'));
+  assert.equal(await after('tree'), true);
+  assert.equal(await after('list'), true);
+});
+
+test('every essential file exists in this revision', async t => {
+  const { page } = await openReader(t, '/src/maglev/');
+  assert.deepEqual(await page.evaluate(() => [...essentials.keys()].filter(path => !app.set.has(path))), []);
+});

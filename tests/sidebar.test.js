@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { openReader } from './support/reader.js';
+import { lineIn, openReader } from './support/reader.js';
 
 const HEAP = '/src/heap/heap.cc';
-const SPARKPLUG_URL = '/src/baseline/baseline-compiler.cc#L1453';
+const BUILDER = 'src/maglev/maglev-graph-builder.cc';
+const SPARKPLUG = 'src/baseline/baseline-compiler.cc';
+const SPARKPLUG_URL = `/${SPARKPLUG}#L${await lineIn(SPARKPLUG, 'BaselineCompiler::VisitGetNamedProperty()')}`;
 
 const folderRow = name => `#tree .row.dir:has(span:text-is("${name}"))`;
 
@@ -29,13 +31,15 @@ test('src comes first and the other folders are there', async t => {
 
 test('clicking a file opens it', async t => {
   const reader = await openReader(t, HEAP);
-  await reader.page.click('#tree .row a:text-is("heap.h")');
+  await reader.page.click('#tree .on small a:text-is(".h")');
   await reader.waitForFile('src/heap/heap.h');
   assert.equal(await reader.page.textContent('#tree .on a'), 'heap.h');
 });
 
 test('parent folders stay pinned while scrolling', async t => {
   const { page } = await openReader(t, HEAP);
+  await page.evaluate(() => { tree.host.scrollTop = (tree.active + 5) * ROW; });
+  await page.waitForSelector('#trunk .row >> nth=1');
   assert.deepEqual(await page.locator('#trunk .row span').allTextContents(), ['src', 'heap']);
 });
 
@@ -51,17 +55,17 @@ test('folders open and close with the mouse and the arrow keys', async t => {
   assert.ok(await reader.hasTreeItem('src/heap/heap.cc'));
 
   await reader.scrollTreeTo('src');
-  await page.locator(folderRow('src')).first().click();
+  await page.locator(folderRow('src') + ' .chevron').first().click();
   assert.ok(!await reader.hasTreeItem('src/heap'));
 });
 
-test('architectures are folded until one of their files is open', async t => {
+test('architecture folders sit beside the others and open with their files', async t => {
   const reader = await openReader(t, '/src/maglev/maglev-ir.h');
-  assert.ok(await reader.hasTreeItem('src/maglev/*'));
-  assert.ok(!await reader.hasTreeItem('src/maglev/arm64'));
+  assert.ok(await reader.hasTreeItem('src/maglev/arm64'));
+  assert.ok(!await reader.isFolderOpen('src/maglev/arm64'));
 
   await reader.goto('/src/maglev/arm64/maglev-ir-arm64.cc');
-  assert.ok(await reader.isFolderOpen('src/maglev/*'));
+  assert.ok(await reader.isFolderOpen('src/maglev/arm64'));
   assert.equal(await reader.selectedTreePath(), 'src/maglev/arm64/maglev-ir-arm64.cc');
 });
 
@@ -79,7 +83,7 @@ test('the bytecode being read is marked in every tier', async t => {
   await reader.scrollTreeTo('src/maglev');
   await page.click(`${folderRow('maglev')} .mark`);
   await reader.waitForFile('src/maglev/maglev-graph-builder.cc');
-  assert.equal(await reader.location(), '/src/maglev/maglev-graph-builder.cc#L6509');
+  assert.equal(await reader.location(), `/${BUILDER}#L${await lineIn(BUILDER, 'MaglevGraphBuilder::VisitGetNamedProperty()')}`);
 
   await page.click('#tracked a');
   await reader.waitForPath('/symbol/GetNamedProperty');
