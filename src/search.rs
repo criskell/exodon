@@ -48,12 +48,29 @@ pub struct Use<'a> {
     col: usize,
     within: &'a str,
     text: String,
+    how: &'static str,
+}
+
+pub fn access(src: &[u8], offset: usize) -> &'static str {
+    let name = word_at(src, offset).len();
+    let after = src.get(offset + name..).unwrap_or_default().trim_ascii_start();
+    let before = src[..offset.min(src.len())].trim_ascii_end();
+    if before.ends_with(b"++") || before.ends_with(b"--") || after.starts_with(b"++") || after.starts_with(b"--") {
+        return "write";
+    }
+    let op: &[u8] = &after[..after.iter().position(|&b| b != b'=' && !b"+-*/%&|^<>!".contains(&b)).unwrap_or(after.len())];
+    match op {
+        b"=" | b"+=" | b"-=" | b"*=" | b"/=" | b"%=" | b"&=" | b"|=" | b"^=" | b"<<=" | b">>=" => "write",
+        _ if after.starts_with(b"(") => "call",
+        _ => "read",
+    }
 }
 
 #[derive(Serialize)]
 pub struct Refs<'a> {
     def: Option<Use<'a>>,
     total: usize,
+    writes: usize,
     uses: Vec<Use<'a>>,
     overrides: Vec<Use<'a>>,
 }
@@ -74,12 +91,14 @@ pub fn exact_uses<'a>(ix: &'a Index, w: &Where) -> Option<Refs<'a>> {
         let line = f.line_at(offset);
         let within = ix.file_syms(file).iter().filter(|s| s.line <= line && line <= s.end && s.end > s.line && !s.sig.is_empty()).max_by_key(|s| s.line);
         let text = String::from_utf8_lossy(ix.line(f, line).trim_ascii()).chars().take(MAX_TEXT).collect();
-        Use { path, line, col: offset - f.lines[line as usize - 1] as usize, within: within.map_or("", |s| &*s.name), text }
+        Use { path, line, col: offset - f.lines[line as usize - 1] as usize, within: within.map_or("", |s| &*s.name), text, how: access(ix.src(f), offset) }
     };
     let all: Vec<(&str, usize)> = ix.exact.uses_of(id).filter(|u| ix.by_path.contains_key(u.0)).collect();
+    let writes = all.iter().filter(|u| access(ix.src(&ix.files[ix.by_path[u.0] as usize]), u.1) == "write").count();
     Some(Refs {
         def: ix.exact.where_is(id).filter(|d| ix.by_path.contains_key(d.0)).map(at),
         total: all.len(),
+        writes,
         uses: all.into_iter().take(MAX_USES).map(at).collect(),
         overrides: ix.exact.overrides_of(id).into_iter().filter(|o| ix.by_path.contains_key(o.0)).map(at).collect(),
     })
@@ -184,6 +203,10 @@ pub fn is_builtin(name: &str) -> bool {
     ["__builtin_", "__has_", "__sync_", "__atomic_"].iter().any(|p| name.starts_with(p)) || BUILTINS.contains(&name)
 }
 
+fn live(ix: &Index, f: &crate::index::File, line: u32) -> bool {
+    ix.exact.compiles(&f.path) && !crate::dead::dead(ix.src(f), |a, b| ix.exact.touched(&f.path, a, b)).iter().any(|&(a, b)| (a..=b).contains(&line))
+}
+
 pub fn click<'a>(ix: &'a Index, w: &Where) -> Click<'a> {
     let Some(&file) = ix.by_path.get(&w.path) else { return Click::Unknown };
     let f = &ix.files[file as usize];
@@ -235,6 +258,12 @@ pub fn click<'a>(ix: &'a Index, w: &Where) -> Click<'a> {
             return Click::Outside;
         }
         let guess = places.first().and_then(|i| infer(ix, w, file, start + i));
+        if !matches!(guess, Some(Guess::At(_, true, _)) | Some(Guess::Outside))
+            && let Some((path, offset)) = ix.exact.only(&w.name)
+            && let Some(&to) = ix.by_path.get(path)
+        {
+            return one(place((to, offset), live(ix, f, w.line)));
+        }
         return match guess {
             Some(Guess::At(spot, sure, others)) => Click::Known(std::iter::once(place(spot, sure)).chain(others.into_iter().map(|o| place(o, false))).collect()),
             Some(Guess::Outside) => Click::Outside,
@@ -828,6 +857,19 @@ pub fn text<'a>(ix: &'a Index, q: &Query) -> Result<Hits<'a>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_calls_and_reads_are_told_apart() {
+        let at = |src: &str| access(src.as_bytes(), src.find("x_").unwrap());
+        assert_eq!(at("x_ = 1;"), "write");
+        assert_eq!(at("x_ += n;"), "write");
+        assert_eq!(at("++x_;"), "write");
+        assert_eq!(at("x_--;"), "write");
+        assert_eq!(at("if (x_ == 1)"), "read");
+        assert_eq!(at("a <= x_ >= b"), "read");
+        assert_eq!(at("x_(3);"), "call");
+        assert_eq!(at("return x_;"), "read");
+    }
 
     #[test]
     fn compiler_builtins_are_known() {
