@@ -14,6 +14,7 @@ export interface View {
   selecting: boolean;
   origin: number;
   all?: boolean;
+  blame?: boolean;
 }
 
 export const view: View = { file: null, char: 7.8, gutter: 60, word: '', range: null, found: [], foundLines: null, foundNow: -1, link: null, selecting: false, origin: 0 };

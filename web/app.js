@@ -215,6 +215,157 @@
   }
   var loaded = (path) => Promise.resolve(load(path));
 
+  // src/ui/jsx-runtime.ts
+  var SVG = "http://www.w3.org/2000/svg";
+  var DRAWN = /* @__PURE__ */ new Set(["svg", "path", "circle", "rect", "line", "polyline", "g"]);
+  var live = (fn) => fn instanceof Signal || typeof fn === "function";
+  var read = (v) => v instanceof Signal ? v.value : v();
+  function bind(node, fn) {
+    let seen = false;
+    effect((stop) => {
+      if (node.isConnected) seen = true;
+      else if (seen) return stop();
+      fn();
+    });
+  }
+  function setAttribute(el, key, value) {
+    if (key === "html") el.innerHTML = String(value ?? "");
+    else if (key === "hidden" && el instanceof HTMLElement) el.hidden = !!value;
+    else if (key.startsWith("aria-") && value !== null && value !== void 0) el.setAttribute(key, String(value));
+    else if (value === null || value === void 0 || value === false) el.removeAttribute(key);
+    else el.setAttribute(key, value === true ? "" : String(value));
+  }
+  function nodesOf(child, out = []) {
+    if (child === null || child === void 0 || child === false || child === true) return out;
+    if (Array.isArray(child)) for (const c of child) nodesOf(c, out);
+    else if (live(child)) {
+      const start = document.createComment(""), end = document.createComment("");
+      let first = [], initial = true;
+      bind(start, () => {
+        const nodes = nodesOf(read(child));
+        if (initial) {
+          initial = false;
+          first = nodes;
+          return;
+        }
+        const parent = end.parentNode;
+        if (!parent) return;
+        while (start.nextSibling && start.nextSibling !== end) start.nextSibling.remove();
+        for (const n of nodes) parent.insertBefore(n, end);
+      });
+      out.push(start, ...first, end);
+    } else out.push(child instanceof Node ? child : document.createTextNode(String(child)));
+    return out;
+  }
+  function append(parent, child) {
+    for (const n of nodesOf(child)) parent.appendChild(n);
+  }
+  function jsx(type, props) {
+    if (typeof type === "function") return type(props);
+    const el = DRAWN.has(type) ? document.createElementNS(SVG, type) : document.createElement(type);
+    for (const key in props) {
+      const value = props[key];
+      if (key === "children") continue;
+      if (key === "ref") value(el);
+      else if (key[0] === "o" && key[1] === "n" && typeof value === "function") el.addEventListener(key.slice(2).toLowerCase(), value);
+      else if (live(value)) bind(el, () => setAttribute(el, key, read(value)));
+      else setAttribute(el, key, value);
+    }
+    if (props.html === void 0) append(el, props.children);
+    return el;
+  }
+  var jsxs = jsx;
+  function Fragment({ children }) {
+    const fragment = document.createDocumentFragment();
+    append(fragment, children);
+    return fragment;
+  }
+  function raw(html) {
+    const t = document.createElement("template");
+    t.innerHTML = html;
+    return t.content;
+  }
+  function mount(host, node) {
+    host.replaceChildren(node);
+  }
+
+  // src/reader/blame.tsx
+  var BLAME = 232;
+  var CHUNK = 200;
+  var YEARS = 8 * 365 * 86400;
+  var known = /* @__PURE__ */ new Map();
+  var blaming = signal(localStorage.blame === "1");
+  view.blame = blaming.peek();
+  var MONTH = new Intl.DateTimeFormat("pt-BR", { month: "short", year: "numeric" });
+  var DAY = new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "long", year: "numeric" });
+  var monthOf = (c) => MONTH.format(c.time * 1e3).replace(" de ", " ").replace(".", "");
+  var dayOf = (c) => DAY.format(c.time * 1e3);
+  var knownOf = (path) => {
+    let k = known.get(path);
+    if (!k) known.set(path, k = { lines: /* @__PURE__ */ new Map(), asked: /* @__PURE__ */ new Set() });
+    return k;
+  };
+  var commitAt = (path, line) => known.get(path)?.lines.get(line);
+  function blameHTML(file, first, last) {
+    const lines = known.get(file.path)?.lines, now = Date.now() / 1e3;
+    let html = "";
+    for (let n = first; n <= last; n++) {
+      const c = lines?.get(n);
+      if (!c) {
+        html += '<i class="wait"></i>';
+        continue;
+      }
+      const age = Math.min(1, Math.max(0, (now - c.time) / YEARS)).toFixed(2);
+      html += lines.get(n - 1) === c ? `<i data-l="${n}" class="same" style="--age:${age}"></i>` : `<i data-l="${n}" style="--age:${age}"><b>${escapeHTML(c.author)}</b><time>${monthOf(c)}</time></i>`;
+    }
+    return html;
+  }
+  function repaint(path, from, to) {
+    const file = view.file;
+    if (!file || file.path !== path || !view.blame) return;
+    for (const [b, el] of blocks) {
+      const first = b * BLOCK + 1, last = Math.min(file.lines.length, first + BLOCK - 1);
+      if (last < from || first > to + 1) continue;
+      const column = el.querySelector(".blame");
+      if (column) column.innerHTML = blameHTML(file, first, last);
+    }
+  }
+  async function ask(file, chunk) {
+    const from = chunk * CHUNK + 1, to = Math.min(file.lines.length, from + CHUNK - 1), k = knownOf(file.path);
+    k.asked.add(chunk);
+    const got = await getJSON("blame", { path: file.path, from, to }).catch(() => null);
+    if (!got) {
+      k.asked.delete(chunk);
+      return;
+    }
+    for (const [line, i] of got.lines) k.lines.set(line, got.commits[i]);
+    repaint(file.path, from, to);
+  }
+  function wantBlame(file, fromBlock, toBlock) {
+    const k = knownOf(file.path);
+    const first = Math.max(0, Math.floor(fromBlock * BLOCK / CHUNK) - 1);
+    const last = Math.min(Math.floor((file.lines.length - 1) / CHUNK), Math.floor((toBlock + 1) * BLOCK / CHUNK) + 1);
+    for (let c = first; c <= last; c++) if (!k.asked.has(c)) ask(file, c);
+  }
+  function toggleBlame() {
+    blaming.value = !blaming.peek();
+    view.blame = blaming.peek();
+    localStorage.blame = view.blame ? "1" : "0";
+    regutter();
+  }
+  var CommitCard = ({ commit }) => /* @__PURE__ */ jsxs("div", { class: "commit", children: [
+    /* @__PURE__ */ jsx("p", { class: "commit-sum", children: commit.summary }),
+    /* @__PURE__ */ jsxs("p", { class: "commit-meta", children: [
+      /* @__PURE__ */ jsx("span", { children: commit.author }),
+      /* @__PURE__ */ jsx("time", { children: dayOf(commit) })
+    ] }),
+    /* @__PURE__ */ jsxs("p", { class: "commit-links", children: [
+      /* @__PURE__ */ jsx("code", { children: commit.hash.slice(0, 11) }),
+      commit.review && /* @__PURE__ */ jsx("a", { href: commit.review, target: "_blank", rel: "noreferrer", children: "Gerrit" }),
+      /* @__PURE__ */ jsx("a", { href: `https://github.com/v8/v8/commit/${commit.hash}`, target: "_blank", rel: "noreferrer", children: "GitHub" })
+    ] })
+  ] });
+
   // src/data/cpp.ts
   var CPP = "https://en.cppreference.com/w/cpp/";
   var lesson = (title2, ref, text) => ({ title: title2, text, ref: CPP + ref });
@@ -523,80 +674,6 @@
       "Uma função sem nome escrita no lugar. Os colchetes dizem o que ela pega de fora: [&] tudo por referência, [=] tudo por cópia, [this] o objeto atual, [x, &y] só x por cópia e y por referência. Cuidado ao guardar uma lambda com [&] para depois: as referências podem apontar para variáveis que já deixaram de existir."
     )
   };
-
-  // src/ui/jsx-runtime.ts
-  var SVG = "http://www.w3.org/2000/svg";
-  var DRAWN = /* @__PURE__ */ new Set(["svg", "path", "circle", "rect", "line", "polyline", "g"]);
-  var live = (fn) => fn instanceof Signal || typeof fn === "function";
-  var read = (v) => v instanceof Signal ? v.value : v();
-  function bind(node, fn) {
-    let seen = false;
-    effect((stop) => {
-      if (node.isConnected) seen = true;
-      else if (seen) return stop();
-      fn();
-    });
-  }
-  function setAttribute(el, key, value) {
-    if (key === "html") el.innerHTML = String(value ?? "");
-    else if (key === "hidden" && el instanceof HTMLElement) el.hidden = !!value;
-    else if (key.startsWith("aria-") && value !== null && value !== void 0) el.setAttribute(key, String(value));
-    else if (value === null || value === void 0 || value === false) el.removeAttribute(key);
-    else el.setAttribute(key, value === true ? "" : String(value));
-  }
-  function nodesOf(child, out = []) {
-    if (child === null || child === void 0 || child === false || child === true) return out;
-    if (Array.isArray(child)) for (const c of child) nodesOf(c, out);
-    else if (live(child)) {
-      const start = document.createComment(""), end = document.createComment("");
-      let first = [], initial = true;
-      bind(start, () => {
-        const nodes = nodesOf(read(child));
-        if (initial) {
-          initial = false;
-          first = nodes;
-          return;
-        }
-        const parent = end.parentNode;
-        if (!parent) return;
-        while (start.nextSibling && start.nextSibling !== end) start.nextSibling.remove();
-        for (const n of nodes) parent.insertBefore(n, end);
-      });
-      out.push(start, ...first, end);
-    } else out.push(child instanceof Node ? child : document.createTextNode(String(child)));
-    return out;
-  }
-  function append(parent, child) {
-    for (const n of nodesOf(child)) parent.appendChild(n);
-  }
-  function jsx(type, props) {
-    if (typeof type === "function") return type(props);
-    const el = DRAWN.has(type) ? document.createElementNS(SVG, type) : document.createElement(type);
-    for (const key in props) {
-      const value = props[key];
-      if (key === "children") continue;
-      if (key === "ref") value(el);
-      else if (key[0] === "o" && key[1] === "n" && typeof value === "function") el.addEventListener(key.slice(2).toLowerCase(), value);
-      else if (live(value)) bind(el, () => setAttribute(el, key, read(value)));
-      else setAttribute(el, key, value);
-    }
-    if (props.html === void 0) append(el, props.children);
-    return el;
-  }
-  var jsxs = jsx;
-  function Fragment({ children }) {
-    const fragment = document.createDocumentFragment();
-    append(fragment, children);
-    return fragment;
-  }
-  function raw(html) {
-    const t = document.createElement("template");
-    t.innerHTML = html;
-    return t.content;
-  }
-  function mount(host, node) {
-    host.replaceChildren(node);
-  }
 
   // src/reader/lesson.tsx
   var KEYWORD = 1;
@@ -1019,10 +1096,10 @@
     return [q, (hits.length ? hits : loose).sort((a, b) => b[0] - a[0])];
   }
   async function matchFiles(name) {
-    const [q, hits] = rankFiles(name), asked = $("q").value.trim();
+    const [q, hits] = rankFiles(name), asked2 = $("q").value.trim();
     const work = Promise.all([...new Set(hits.slice(0, 300).map(([, path]) => dirName(path).slice(0, -1)))].slice(0, 8).map(weigh));
     if (!await soon(work, 150)) work.then(() => {
-      if (location.pathname === "/search" && $("q").value.trim() === asked) runSearch(results.chosen);
+      if (location.pathname === "/search" && $("q").value.trim() === asked2) runSearch(results.chosen);
     });
     const full = ([n, path]) => n + (stemOf(path).toLowerCase() === q || baseName(path).toLowerCase() === q ? 400 : 0) + (essentials.has(path) ? 160 : Math.max(-2, weights.get(path) ?? 0) * 8);
     return hits.map((x) => [full(x), x[1]]).sort((a, b) => b[0] - a[0]).map(([, path]) => path);
@@ -1252,9 +1329,32 @@
   }
 
   // src/search/search.tsx
+  var ONLY = [["", "Tudo"], ["calls", "Chamadas"], ["defs", "Definições"], ["code", "Código"], ["comments", "Comentários"]];
+  var TYPED = /^(calls|defs|code|comments):(.*)$/;
+  function typedFilters(q) {
+    let only = "", within2 = "";
+    const words = q.split(/\s+/).filter(Boolean).flatMap((w) => {
+      const inside2 = /^in:(.*)$/.exec(w);
+      if (inside2) {
+        within2 = inside2[1];
+        return [];
+      }
+      const kind = TYPED.exec(w);
+      if (kind) {
+        only = kind[1];
+        return kind[2] ? [kind[2]] : [];
+      }
+      return [w];
+    });
+    return { q: words.join(" "), only, within: within2, typed: !!(only || within2) };
+  }
+  var chosenOnly = () => $("s-only")?.querySelector("[aria-pressed=true]")?.getAttribute("data-only") ?? "";
+  function showOnly(value) {
+    for (const b of $("s-only")?.querySelectorAll("button") ?? []) b.setAttribute("aria-pressed", String(b.dataset.only === value));
+  }
   var searchAbort;
   var results = { searching: false, chosen: 0, asked: "", most: 8, layers: /* @__PURE__ */ new Map() };
-  var searchParams = () => ({ q: $("q").value, path: $("s-path")?.value, re: $("s-re")?.checked, case: $("s-case")?.checked, tests: $("s-tests")?.checked });
+  var searchParams = () => ({ q: $("q").value, path: $("s-path")?.value, re: $("s-re")?.checked, case: $("s-case")?.checked, tests: $("s-tests")?.checked, only: chosenOnly(), within: $("s-within")?.value });
   var Option = ({ id, children }) => /* @__PURE__ */ jsxs("label", { class: "option", children: [
     /* @__PURE__ */ jsx("input", { type: "checkbox", id }),
     " ",
@@ -1265,10 +1365,15 @@
     /* @__PURE__ */ jsx("div", { id: "found" }),
     /* @__PURE__ */ jsxs("form", { id: "options", onInput: () => runSearch(), onSubmit: (e) => e.preventDefault(), children: [
       /* @__PURE__ */ jsx("h2", { id: "status", role: "status" }),
+      /* @__PURE__ */ jsx("div", { class: "order", id: "s-only", role: "group", "aria-label": "Mostrar só", children: ONLY.map(([value, label]) => /* @__PURE__ */ jsx("button", { type: "button", "data-only": value, "aria-pressed": !value, onClick: () => {
+        showOnly(value);
+        runSearch();
+      }, children: label })) }),
       /* @__PURE__ */ jsx(Option, { id: "s-re", children: "Regex" }),
       /* @__PURE__ */ jsx(Option, { id: "s-case", children: "Diferenciar maiúsculas" }),
       /* @__PURE__ */ jsx(Option, { id: "s-tests", children: "Incluir testes" }),
-      /* @__PURE__ */ jsx("input", { id: "s-path", placeholder: "Só em caminhos com…", "aria-label": "Só em caminhos com", autocomplete: "off", spellcheck: "false" })
+      /* @__PURE__ */ jsx("input", { id: "s-path", placeholder: "Só em caminhos com…", "aria-label": "Só em caminhos com", autocomplete: "off", spellcheck: "false" }),
+      /* @__PURE__ */ jsx("input", { id: "s-within", placeholder: "Dentro de função…", "aria-label": "Só dentro de funções ou classes com", autocomplete: "off", spellcheck: "false" })
     ] }),
     /* @__PURE__ */ jsx("p", { id: "spread" }),
     /* @__PURE__ */ jsx("div", { id: "lines" })
@@ -1277,6 +1382,8 @@
     begin();
     page(/* @__PURE__ */ jsx(SearchPage, {}), "Procurar");
     $("s-path").value = p.path || "";
+    $("s-within").value = p.within || "";
+    showOnly(p.only || "");
     for (const k of ["re", "case", "tests"]) $(`s-${k}`).checked = p[k] === "true";
   }
   async function openSearch(p, top) {
@@ -1331,7 +1438,7 @@
     ] }),
     /* @__PURE__ */ jsxs("div", { children: [
       /* @__PURE__ */ jsx("h2", { children: "Vá direto" }),
-      /* @__PURE__ */ jsx("ul", { class: "tips", children: TIPS(sample).map(([text, what, key]) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { "data-try": text, onClick: () => ask(text), children: [
+      /* @__PURE__ */ jsx("ul", { class: "tips", children: TIPS(sample).map(([text, what, key]) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { "data-try": text, onClick: () => ask2(text), children: [
         /* @__PURE__ */ jsx("b", { children: text }),
         /* @__PURE__ */ jsx("span", { children: what }),
         key && /* @__PURE__ */ jsx("kbd", { children: key })
@@ -1365,13 +1472,16 @@
     searchAbort?.abort();
     const { signal: signal2 } = searchAbort = new AbortController();
     const found = () => $("found");
-    const p = searchParams(), q = p.q.trim();
+    const asked2 = searchParams(), typed = typedFilters(asked2.q.trim());
+    const p = { ...asked2, q: typed.q, only: typed.only || asked2.only, within: typed.within || asked2.within }, q = p.q;
+    if (typed.only) showOnly(typed.only);
+    $("s-within")?.setAttribute("placeholder", typed.within ? `in:${typed.within}` : "Dentro de função…");
     tools.value = null;
     const entitle2 = (text2) => {
       $("asked").textContent = title.value = text2;
     };
     entitle2(q || "Procurar");
-    history.replaceState(history.state, "", "/search?" + query(p));
+    history.replaceState(history.state, "", "/search?" + query(asked2));
     const link = /(?:\/blob\/[^/]+\/|\+\/[^:]+:(?:v8\/)?)([\w./+-]+)/.exec(q);
     const only = (body, look) => {
       found().classList.toggle("peeking", !!look);
@@ -1381,11 +1491,11 @@
       $("lines").replaceChildren();
       choose(0);
     };
-    if (link) return only(/* @__PURE__ */ jsx(Choices, { items: [fileChoice(+(/(?:#L?|;l=)(\d+)/.exec(q)?.[1] || 0))({ path: link[1] })] }));
+    if (link && !typed.typed) return only(/* @__PURE__ */ jsx(Choices, { items: [fileChoice(+(/(?:#L?|;l=)(\d+)/.exec(q)?.[1] || 0))({ path: link[1] })] }));
     await booted;
     if (signal2.aborted) return;
     if (!q) return only(/* @__PURE__ */ jsx(Start, { list: recent().filter((x) => repo.set.has(x)).slice(0, 12), sample: baseName(lastFile() || "src/heap/heap.cc") }));
-    const place2 = p.re ? null : locator(q), paths = place2 ? await filesNamed(place2.name) : [];
+    const place2 = p.re || typed.typed ? null : locator(q), paths = place2 ? await filesNamed(place2.name) : [];
     if (signal2.aborted) return;
     if (place2 && paths.length && place2.inner !== void 0) {
       const file = await loaded(paths[0]).catch(() => null);
@@ -1403,7 +1513,7 @@
       const { line = 0, end = 0 } = place2;
       return only(/* @__PURE__ */ jsx(Choices, { items: paths.map((path) => ({ href: urlOf(path, line) + (end > line ? "-L" + end : ""), name: baseName(path) + (line ? ":" + line + (end > line ? "-" + end : "") : ""), note: dirName(path).slice(0, -1) })) }), true);
     }
-    const folders = p.re ? [] : foldersNamed(q, q.endsWith("/") ? 12 : 4);
+    const folders = p.re || typed.typed ? [] : foldersNamed(q, q.endsWith("/") ? 12 : 4);
     if (q.endsWith("/") && folders.length) return only(/* @__PURE__ */ jsx(Choices, { items: folders }), true);
     const name = q;
     const all = p.re ? [] : await matchFiles(name), part = p.re ? "" : subsystem(name), key = essentialsOf(part);
@@ -1610,23 +1720,23 @@
   var late = (path) => !byName() && ARCH.test(baseName(path));
   var weights = /* @__PURE__ */ new Map();
   var weighing = /* @__PURE__ */ new Map();
-  async function gather(names, ask2, keep) {
-    const r = await ask2("");
+  async function gather(names, ask3, keep) {
+    const r = await ask3("");
     if (r.total <= r.shown) return keep(r);
     const split = async (prefix, list) => {
-      let size = prefix.length;
-      while (list[0].length > size && list.every((name) => name[size] === list[0][size])) size++;
-      const next = Map.groupBy(list, (name) => name.slice(0, size + 1));
+      let size2 = prefix.length;
+      while (list[0].length > size2 && list.every((name) => name[size2] === list[0][size2])) size2++;
+      const next = Map.groupBy(list, (name) => name.slice(0, size2 + 1));
       await Promise.all([...next].map(async ([start, group]) => {
-        const r2 = await ask2(start);
+        const r2 = await ask3(start);
         return r2.total <= r2.shown || start.length > 24 || group.every((name) => name === start) ? keep(r2) : split(start, group);
       }));
     };
     await split("", names);
   }
   function weigh(dir) {
-    const known = weighing.get(dir);
-    if (known) return known;
+    const known2 = weighing.get(dir);
+    if (known2) return known2;
     const files = repo.dirs?.get(dir)?.files;
     if (!files || !/^(src|include)(\/|$)/.test(dir)) return Promise.resolve();
     const names = files.map(baseName), uses = /* @__PURE__ */ new Map(), bodies = /* @__PURE__ */ new Map();
@@ -1890,8 +2000,8 @@
   function drawIcon(svg, delay) {
     svg.animate({ transform: ["scale(.8)", "scale(1.1)", "none"] }, { duration: 420, delay, easing: "ease-out", fill: "backwards" });
     [...svg.querySelectorAll("path, circle, rect")].filter((x) => !x.matches(".solid, .dot")).forEach((x, i) => {
-      const size = Math.ceil(x.getTotalLength()) + 1;
-      x.animate({ strokeDasharray: [`${size} ${size}`, `${size} ${size}`], strokeDashoffset: [size, 0] }, { duration: 460, delay: delay + i * 45, easing: "cubic-bezier(.5, 0, .2, 1)", fill: "backwards" });
+      const size2 = Math.ceil(x.getTotalLength()) + 1;
+      x.animate({ strokeDasharray: [`${size2} ${size2}`, `${size2} ${size2}`], strokeDashoffset: [size2, 0] }, { duration: 460, delay: delay + i * 45, easing: "cubic-bezier(.5, 0, .2, 1)", fill: "backwards" });
     });
   }
   function openStage(dir) {
@@ -1926,6 +2036,7 @@
     /* @__PURE__ */ jsx("button", { id: "toggle", "data-name": "Arquivos (Ctrl B)", "aria-label": "Árvore de arquivos", "aria-pressed": sideOpen, onClick: toggleSide, children: /* @__PURE__ */ jsx(Icon, { name: "files" }) }),
     /* @__PURE__ */ jsx("div", { id: "stages", children: RAIL.map(([name, label, dir]) => /* @__PURE__ */ jsx("button", { "data-dir": dir, "data-name": label, "aria-label": label, onClick: () => openStage(dir), children: /* @__PURE__ */ jsx(Icon, { name }) })) }),
     /* @__PURE__ */ jsx("a", { id: "all-bytecodes", href: "/bytecodes", "data-name": "Bytecodes", "aria-label": "Bytecodes", children: /* @__PURE__ */ jsx(Icon, { name: "bytes" }) }),
+    /* @__PURE__ */ jsx("a", { id: "lab", href: "/run", "data-name": "Laboratório", "aria-label": "Laboratório", children: /* @__PURE__ */ jsx(Icon, { name: "play" }) }),
     /* @__PURE__ */ jsx("button", { id: "theme", "aria-label": () => theme.value === "dark" ? "Tema claro" : "Tema escuro", title: () => theme.value === "dark" ? "Tema claro" : "Tema escuro", onClick: (e) => flipTheme(e.currentTarget), children: /* @__PURE__ */ jsxs("svg", { viewBox: "0 0 16 16", children: [
       /* @__PURE__ */ jsx("path", { d: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12z" }),
       /* @__PURE__ */ jsx("path", { d: "M8 2a6 6 0 0 1 0 12z", fill: "currentColor" })
@@ -1963,7 +2074,7 @@
     return mine.updateCallbackDone;
   }
   var motion = { next: "", shown: false };
-  var pageIcon = (title2) => /^\/search/.test(location.pathname) ? icon("lens") : location.pathname === "/bytecodes" ? icon("bytes") : /^\/symbol/.test(location.pathname) ? icon("cube") : placeIcon(title2);
+  var pageIcon = (title2) => /^\/search/.test(location.pathname) ? icon("lens") : location.pathname === "/bytecodes" ? icon("bytes") : location.pathname === "/run" ? icon("play") : /^\/symbol/.test(location.pathname) ? icon("cube") : placeIcon(title2);
   function page(body, name, top, trail2 = name ? '<a href="/">v8</a>' : `${count(repo.files.length, "arquivo", "arquivos")} na revisão ${head.peek().slice(0, 12)}`) {
     $("file").hidden = $("find").hidden = true;
     view.file = null;
@@ -2017,7 +2128,7 @@
         for (let l = from; l < to; l++) sum += Math.min(80, (file.lines[l + 1] ?? file.text.length) - file.lines[l] - 1);
         file.shape[i] = Math.max(0, sum) / (to - from) / 80;
       }
-      const shape = file.shape, sorted = shape.slice().sort(), low = sorted[bars * 0.03 | 0], span = sorted[bars * 0.98 | 0] - low || 1;
+      const shape = file.shape, sorted2 = shape.slice().sort(), low = sorted2[bars * 0.03 | 0], span = sorted2[bars * 0.98 | 0] - low || 1;
       file.shape = shape.map((v) => 0.08 + 0.92 * Math.min(1, Math.max(0, (v - low) / span)));
     }
     if (!mapInk) {
@@ -2093,6 +2204,179 @@
     const usual = repo.bytecodes.map((b) => b[0]).filter((n) => !/^(Star\d|DebugBreak|Wide|ExtraWide|Illegal)/.test(n));
     const groups = Map.groupBy(usual, (n) => FAMILIES.find(([, re]) => re.test(n))[0]);
     return swap(() => !stale(visit2) && page(/* @__PURE__ */ jsx(Bytecodes, { groups }), "Bytecodes", top));
+  }
+
+  // src/pages/run.tsx
+  var SAMPLE = `function add(a, b) { return a + b; }
+for (let i = 0; i < 2000000; i++) add(i, 1);
+print(add("a", 1));
+`;
+  var SHOWN = {
+    bytecode: ["Bytecode do Ignition", true],
+    maglev: ["Grafo do Maglev", false],
+    code: ["Código de máquina do Maglev", false],
+    turbofan: ["Código do TurboFan", false]
+  };
+  var TIERS2 = [["Ignition", "ignition"], ["Maglev", "maglev"], ["TurboFan", "turbofan"]];
+  var asking2;
+  var nameLink = (name, at2) => `<a href="${at2.path === "src/interpreter/bytecodes.h" ? symbolURL(name) : urlOf(at2.path, at2.line)}" title="${escapeHTML(at2.path)}">${name}</a>`;
+  var HEADER = /^(\[generated|Bytecode length|Parameter count|Register count|Frame size|Constant pool|Handler Table|Source Position|Compiling|-----)/;
+  function linked(text, run) {
+    return text.split("\n").map((line) => HEADER.test(line) ? escapeHTML(line) : escapeHTML(line).replace(/\b[A-Z][A-Za-z0-9_]*\b/g, (w) => run.names[w] ? nameLink(w, run.names[w]) : w)).join("\n");
+  }
+  function reasonLink(reason, run) {
+    const at2 = run.reasons[reason];
+    return at2 ? /* @__PURE__ */ jsx("a", { class: "reason", href: urlOf(at2.path, at2.line), title: at2.path, children: reason }) : /* @__PURE__ */ jsx("span", { class: "reason", children: reason });
+  }
+  var target = (s) => /TURBOFAN/.test(s) ? "TurboFan" : /MAGLEV/.test(s) ? "Maglev" : /SPARKPLUG/.test(s) ? "Sparkplug" : s;
+  function TierLine({ line, run }) {
+    const marking = /^\[marking .* for optimization to (\w+).*reason: ([^\]]+)\]/.exec(line);
+    if (marking) return /* @__PURE__ */ jsxs("li", { children: [
+      /* @__PURE__ */ jsxs("b", { children: [
+        "Marcada para o ",
+        target(marking[1])
+      ] }),
+      reasonLink(marking[2].trim(), run)
+    ] });
+    const compiling = /^\[compiling method .*\(target (\w+)\)( OSR)?/.exec(line);
+    if (compiling) return /* @__PURE__ */ jsxs("li", { children: [
+      /* @__PURE__ */ jsxs("b", { children: [
+        "Compilando com o ",
+        target(compiling[1])
+      ] }),
+      compiling[2] && /* @__PURE__ */ jsx("span", { children: "no meio de um laço (OSR)" })
+    ] });
+    const done = /^\[completed compiling .*\(target (\w+)\)( OSR)? - took ([\d., ]+) ms\]/.exec(line);
+    if (done) {
+      const ms = done[3].split(",").reduce((n, x) => n + +x, 0);
+      return /* @__PURE__ */ jsxs("li", { class: "done", children: [
+        /* @__PURE__ */ jsxs("b", { children: [
+          "Pronto no ",
+          target(done[1])
+        ] }),
+        /* @__PURE__ */ jsxs("span", { children: [
+          ms.toLocaleString("pt-BR", { maximumFractionDigits: 2 }),
+          " ms"
+        ] })
+      ] });
+    }
+    return /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("span", { children: line }) });
+  }
+  function Deopt({ line, run }) {
+    const m = /^\[bailout \(kind: ([^,]+), reason: ([^)]+)\).*?<Code (\w+)>.*?bytecode offset (\d+)/.exec(line);
+    if (!m) return /* @__PURE__ */ jsx("li", { class: "deopt", children: /* @__PURE__ */ jsx("span", { children: line }) });
+    return /* @__PURE__ */ jsxs("li", { class: "deopt", children: [
+      /* @__PURE__ */ jsxs("b", { children: [
+        "Desotimizou do ",
+        target(m[3])
+      ] }),
+      reasonLink(m[2], run),
+      /* @__PURE__ */ jsxs("span", { children: [
+        m[1],
+        ", volta ao bytecode no offset ",
+        m[4]
+      ] })
+    ] });
+  }
+  function Section({ s, run, top }) {
+    if (s.kind === "tier") return /* @__PURE__ */ jsx("ul", { class: "lab-events", children: s.text.split("\n").filter(Boolean).map((l) => /* @__PURE__ */ jsx(TierLine, { line: l, run })) });
+    if (s.kind === "deopt") return /* @__PURE__ */ jsx("ul", { class: "lab-events", children: s.text.split("\n").filter(Boolean).map((l) => /* @__PURE__ */ jsx(Deopt, { line: l, run })) });
+    const [label, open2] = SHOWN[s.kind] ?? [s.kind, false];
+    return /* @__PURE__ */ jsxs("details", { class: `lab-code k-${s.kind}`, open: open2 && !top, children: [
+      /* @__PURE__ */ jsxs("summary", { children: [
+        /* @__PURE__ */ jsx("span", { children: label }),
+        /* @__PURE__ */ jsxs("small", { children: [
+          s.text.split("\n").length,
+          " linhas"
+        ] })
+      ] }),
+      /* @__PURE__ */ jsx("pre", { html: linked(s.text, run) })
+    ] });
+  }
+  function reached(sections) {
+    const all = sections.map((s) => s.kind + " " + s.text).join("\n");
+    return {
+      ignition: sections.some((s) => s.kind === "bytecode"),
+      maglev: sections.some((s) => s.kind === "maglev") || /completed compiling .*target MAGLEV/.test(all),
+      turbofan: sections.some((s) => s.kind === "turbofan") || /completed compiling .*target TURBOFAN/.test(all),
+      deopts: sections.filter((s) => s.kind === "deopt").reduce((n, s) => n + s.text.split("\n").filter(Boolean).length, 0)
+    };
+  }
+  function Fn({ title: title2, sections, run }) {
+    const got = reached(sections);
+    return /* @__PURE__ */ jsxs("section", { class: "lab-fn", children: [
+      /* @__PURE__ */ jsxs("header", { children: [
+        /* @__PURE__ */ jsx("h3", { children: title2 ? /* @__PURE__ */ jsx("code", { children: title2 }) : "Código de topo" }),
+        /* @__PURE__ */ jsxs("ol", { class: "lab-track", children: [
+          TIERS2.map(([label, key]) => /* @__PURE__ */ jsx("li", { class: got[key] ? "on" : "", children: label })),
+          got.deopts > 0 && /* @__PURE__ */ jsx("li", { class: "back", children: got.deopts === 1 ? "1 desotimização" : `${got.deopts} desotimizações` })
+        ] })
+      ] }),
+      sections.map((s) => /* @__PURE__ */ jsx(Section, { s, run, top: !title2 }))
+    ] });
+  }
+  function Result({ run }) {
+    const printed = run.sections.filter((s) => s.kind === "output").map((s) => s.text).join("");
+    const fns = Map.groupBy(run.sections.filter((s) => s.kind !== "output"), (s) => s.title);
+    const order2 = [...fns.keys()].sort((a, b) => +!a - +!b);
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsxs("p", { class: "lab-status", children: [
+        run.timeout ? "Passou de 10 s e foi encerrado." : `Rodou em ${run.ms.toLocaleString("pt-BR")} ms.`,
+        run.truncated && " A saída foi cortada."
+      ] }),
+      printed && /* @__PURE__ */ jsxs("section", { class: "lab-print", children: [
+        /* @__PURE__ */ jsx("h3", { children: "Saída" }),
+        /* @__PURE__ */ jsx("pre", { children: printed })
+      ] }),
+      order2.map((t) => /* @__PURE__ */ jsx(Fn, { title: t, sections: fns.get(t), run }))
+    ] });
+  }
+  async function execute() {
+    const code2 = $("lab-code")?.value ?? "", out = $("lab-out");
+    if (!out) return;
+    localStorage.lab = code2;
+    asking2?.abort();
+    const { signal: signal2 } = asking2 = new AbortController();
+    out.setAttribute("aria-busy", "true");
+    $("lab-run").textContent = "Executando…";
+    const answer = await fetch("/api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code2 }), signal: signal2 }).then(async (r) => r.ok ? r.json() : r.status === 404 ? "Não há um d8 compilado neste V8. Compile com o gn e o ninja em out/ e tente de novo." : r.status === 400 ? "O código passa de 200 KB." : `O servidor respondeu ${r.status}.`).catch((e) => e.name === "AbortError" ? null : "Não consegui falar com o servidor.");
+    if (signal2.aborted || answer === null || !$("lab-out")) return;
+    out.removeAttribute("aria-busy");
+    $("lab-run").replaceChildren("Executar", /* @__PURE__ */ jsx("kbd", { children: "Ctrl" }), /* @__PURE__ */ jsx("kbd", { children: "Enter" }));
+    out.replaceChildren(typeof answer === "string" ? /* @__PURE__ */ jsx("p", { class: "lab-status fail", children: answer }) : /* @__PURE__ */ jsx(Result, { run: answer }));
+  }
+  function onKey(e) {
+    const area = e.currentTarget;
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      execute();
+    } else if (e.key === "Tab" && !e.shiftKey) {
+      e.preventDefault();
+      area.setRangeText("  ", area.selectionStart, area.selectionEnd, "end");
+    }
+  }
+  var Lab = () => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx("h1", { children: "Laboratório" }),
+    /* @__PURE__ */ jsx("p", { class: "lead", children: "Escreva JavaScript e rode no d8 deste V8. Cada função aparece com o bytecode do Ignition, a passagem pelo Maglev e pelo TurboFan e as desotimizações, com cada nome levando ao código que o implementa." }),
+    /* @__PURE__ */ jsxs("div", { class: "lab", children: [
+      /* @__PURE__ */ jsxs("div", { class: "lab-editor", children: [
+        /* @__PURE__ */ jsxs("div", { class: "lab-bar", children: [
+          /* @__PURE__ */ jsx("span", { children: "JavaScript" }),
+          /* @__PURE__ */ jsxs("button", { type: "button", id: "lab-run", onClick: execute, children: [
+            "Executar",
+            /* @__PURE__ */ jsx("kbd", { children: "Ctrl" }),
+            /* @__PURE__ */ jsx("kbd", { children: "Enter" })
+          ] })
+        ] }),
+        /* @__PURE__ */ jsx("textarea", { id: "lab-code", spellcheck: false, "aria-label": "Código JavaScript", onKeyDown: onKey, children: localStorage.lab || SAMPLE })
+      ] }),
+      /* @__PURE__ */ jsx("div", { id: "lab-out" })
+    ] })
+  ] });
+  function lab(top) {
+    begin();
+    page(/* @__PURE__ */ jsx(Lab, {}), "Laboratório", top);
+    execute();
   }
 
   // src/reader/Excerpt.tsx
@@ -2190,10 +2474,70 @@
     });
   }
 
+  // src/ui/lineage.tsx
+  function treeOf(derived) {
+    const roots = [], path = [];
+    for (const { depth: depth2, class: def } of derived) {
+      const node = { def, kids: [] };
+      path.length = depth2 - 1;
+      (path[depth2 - 2]?.kids ?? roots).push(node);
+      path[depth2 - 1] = node;
+    }
+    return sorted(roots);
+  }
+  var size = (n) => n.kids.reduce((s, k) => s + 1 + size(k), 0);
+  function sorted(nodes) {
+    const sizes = new Map(nodes.map((n) => [n, size(n)]));
+    for (const n of nodes) sorted(n.kids);
+    return nodes.sort((a, b) => sizes.get(b) - sizes.get(a) || a.def.name.localeCompare(b.def.name));
+  }
+  var ClassLink = ({ def }) => /* @__PURE__ */ jsx("a", { href: urlOf(def.path, def.line), title: def.path, children: def.name });
+  function Branch({ node }) {
+    if (!node.kids.length) return /* @__PURE__ */ jsx("li", { class: "leaf", children: /* @__PURE__ */ jsx(ClassLink, { def: node.def }) });
+    return /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("details", { children: [
+      /* @__PURE__ */ jsxs("summary", { children: [
+        /* @__PURE__ */ jsx(ClassLink, { def: node.def }),
+        /* @__PURE__ */ jsx("span", { children: size(node) })
+      ] }),
+      /* @__PURE__ */ jsx("ul", { children: node.kids.map((k) => /* @__PURE__ */ jsx(Branch, { node: k })) })
+    ] }) });
+  }
+  function LineageView({ lineage }) {
+    const roots = treeOf(lineage.derived), chain = [...lineage.bases].reverse();
+    return /* @__PURE__ */ jsxs("div", { class: "lineage", children: [
+      /* @__PURE__ */ jsx("h3", { children: "Herda de" }),
+      chain.length ? /* @__PURE__ */ jsxs("p", { class: "lineage-chain", children: [
+        chain.map((d) => /* @__PURE__ */ jsxs(Fragment, { children: [
+          /* @__PURE__ */ jsx(ClassLink, { def: d }),
+          /* @__PURE__ */ jsx("i", { children: "›" })
+        ] })),
+        /* @__PURE__ */ jsx("strong", { children: lineage.class.name })
+      ] }) : /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
+        "Nenhuma classe acima de ",
+        lineage.class.name,
+        "."
+      ] }),
+      /* @__PURE__ */ jsxs("h3", { children: [
+        "Herdada por",
+        /* @__PURE__ */ jsx("span", { children: lineage.derived.length + lineage.more || "" })
+      ] }),
+      roots.length ? /* @__PURE__ */ jsx("ul", { class: "lineage-tree", children: roots.map((n) => /* @__PURE__ */ jsx(Branch, { node: n })) }) : /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
+        "Nenhuma classe herda de ",
+        lineage.class.name,
+        "."
+      ] }),
+      lineage.more > 0 && /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
+        "Mais ",
+        count(lineage.more, "classe", "classes"),
+        " não mostradas."
+      ] })
+    ] });
+  }
+
   // src/pages/symbol.tsx
   var scopeOf = (d) => d.scope.split("::").filter((x) => x && !x.startsWith("__anon") && x !== "v8" && x !== "internal").join("::");
   var Lead = ({ found, files }) => /* @__PURE__ */ jsx("p", { class: "lead", children: found.trail ? `${found.trail.title}. Abaixo, o código de cada etapa por onde ele passa.` : found.defs.length ? `Definido em ${count(files, "arquivo", "arquivos")}.` : "Sem definição no índice, só usos." });
-  var SymbolPage = ({ name, found, all, steps, shown, others, layers, files }) => /* @__PURE__ */ jsxs(Fragment, { children: [
+  var SymbolPage = ({ name, found, all, steps, shown, others, layers, files, lineage }) => /* @__PURE__ */ jsxs(Fragment, { children: [
     /* @__PURE__ */ jsx("h1", { class: "quiet", children: name }),
     /* @__PURE__ */ jsx(Lead, { found, files }),
     steps.length > 0 && /* @__PURE__ */ jsx("div", { class: "steps", children: steps.map(([x, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: x.line, most: 28, title: x.label, note: TIERS[x.label] || x.note })) }),
@@ -2207,6 +2551,10 @@
         /* @__PURE__ */ jsx("span", { children: d.path })
       ] })) })
     ] }),
+    lineage && /* @__PURE__ */ jsxs("section", { class: "lineage-part", children: [
+      /* @__PURE__ */ jsx("h2", { children: "Hierarquia" }),
+      /* @__PURE__ */ jsx(LineageView, { lineage })
+    ] }),
     /* @__PURE__ */ jsx("h2", { children: count(layers.reduce((n, f) => n + f.hits.length, 0), "uso", "usos") }),
     /* @__PURE__ */ jsxs("label", { class: "option", children: [
       /* @__PURE__ */ jsx("input", { type: "checkbox", id: "everywhere", checked: all, onChange: (e) => {
@@ -2219,6 +2567,7 @@
   ] });
   async function symbol(name, at2, top) {
     const visit2 = begin();
+    const family = getJSON("family", { name, ...at2 }).catch(() => null);
     const found = await getJSON("symbol", { name, ...at2 }).catch(() => null);
     if (stale(visit2)) return;
     if (!found || !found.defs.length && !found.refs.total) return page(/* @__PURE__ */ jsxs(Fragment, { children: [
@@ -2232,12 +2581,12 @@
     const real = defs.filter((d) => !d.decl), shown = steps.length ? [] : (real.length ? real : defs).slice(0, 3);
     const others = defs.filter((d) => !shown.includes(d)).slice(0, 40);
     const get = (p) => loaded(p).catch(() => null);
-    const [stepFiles, defFiles] = await Promise.all([Promise.all(steps.map((x) => get(x.path))), Promise.all(shown.map((d) => get(d.path)))]);
+    const [stepFiles, defFiles, lineage] = await Promise.all([Promise.all(steps.map((x) => get(x.path))), Promise.all(shown.map((d) => get(d.path))), found.defs.some((d) => /^(class|struct)$/.test(d.kind)) ? family : null]);
     if (stale(visit2)) return;
     const layers = [...Map.groupBy(found.refs.files.filter(mine), (f) => f.layer).values()].flat();
     return swap(() => {
       if (stale(visit2)) return;
-      page(/* @__PURE__ */ jsx(SymbolPage, { name, found, all, steps: steps.map((x, i) => [x, stepFiles[i]]), shown: shown.map((d, i) => [d, defFiles[i]]), others, layers, files: new Set(found.defs.filter(mine).map((d) => d.path)).size }), name, top);
+      page(/* @__PURE__ */ jsx(SymbolPage, { name, found, all, steps: steps.map((x, i) => [x, stepFiles[i]]), shown: shown.map((d, i) => [d, defFiles[i]]), others, layers, files: new Set(found.defs.filter(mine).map((d) => d.path)).size, lineage }), name, top);
       const code2 = name.replace(/^(Visit|k)(?=[A-Z])/, "");
       if (repo.bytecodes.some((b) => b[0] === code2)) markTiers(code2);
     });
@@ -2318,6 +2667,7 @@
     if (!path) return home(top);
     if (path === "search") return openSearch(params, top);
     if (path === "bytecodes") return bytecodes(top);
+    if (path === "run") return lab(top);
     if (path.startsWith("symbol/")) return symbol(path.slice(7), params, top);
     if (path.endsWith("/")) return directory(path.slice(0, -1), top);
     const response = window.early?.path === path ? window.early.response : void 0;
@@ -2325,7 +2675,7 @@
     return go(path, range ? +range[1] : 0, { replace: true, top, end: range?.[2] ? +range[2] : 0, response });
   }
   var saveTimer = 0;
-  var isPage = (path) => !path || /^(search|bytecodes|symbol\/.*|.*\/)$/.test(path);
+  var isPage = (path) => !path || /^(search|bytecodes|run|symbol\/.*|.*\/)$/.test(path);
   function listenToNavigation() {
     addEventListener("popstate", (e) => {
       motion.next = "back";
@@ -2356,24 +2706,24 @@
   // src/reader/follow.ts
   var columnOf = (at2) => at2.col === void 0 ? {} : { col: at2.col };
   async function follow(at2, from, apart) {
-    let target;
+    let target2;
     if (at2.include) {
       const path = [at2.name, "include/" + at2.name, dirName(from) + at2.name, "src/" + at2.name, "third_party/libc++/src/include/" + at2.name].find((p) => repo.set.has(p));
       if (!path) return;
-      target = urlOf(path);
+      target2 = urlOf(path);
     } else {
       const where = { qual: at2.qual, path: from, line: at2.line };
       const defs = await getJSON("def", { name: at2.name, ...where, ...columnOf(at2) }).catch(() => []);
       const here = defs.find((d) => d.path === from && d.line === at2.line);
       const there = defs.find((d) => d !== here);
-      target = there && (!here || here.decl && !there.decl) ? urlOf(there.path, there.line) : symbolURL(at2.name, where);
+      target2 = there && (!here || here.decl && !there.decl) ? urlOf(there.path, there.line) : symbolURL(at2.name, where);
     }
     if (apart) {
-      open(target, "_blank");
+      open(target2, "_blank");
       return;
     }
     remember();
-    history.pushState(null, "", target);
+    history.pushState(null, "", target2);
     await route();
     if (!view.file || at2.include) return;
     view.word = at2.name;
@@ -2382,11 +2732,22 @@
   var press = null;
   function listenForLinks() {
     code.addEventListener("pointerdown", (e) => {
-      if (e.button) return;
+      if (e.button || closest(e, ".blame")) return;
       view.all = false;
       press = { x: e.clientX, y: e.clientY };
       view.selecting = true;
       hideCard();
+    });
+    code.addEventListener("mousedown", (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
+    code.addEventListener("auxclick", (e) => {
+      if (e.button !== 1) return;
+      const at2 = locate(e);
+      if (!at2?.link || at2.name === void 0) return;
+      e.preventDefault();
+      hideCard();
+      openRefs({ ...at2, name: at2.name }, reading().path);
     });
     addEventListener("pointerup", (e) => {
       view.selecting = false;
@@ -2400,9 +2761,126 @@
         const start = e.shiftKey && view.range ? view.range[0] : at2.line;
         return go(reading().path, Math.min(start, at2.line), { end: Math.max(start, at2.line), top: scrollY });
       }
+      if (e.shiftKey && at2.link && at2.name !== void 0) return openRefs({ ...at2, name: at2.name }, reading().path);
       if ((at2.link || at2.include) && at2.name !== void 0) return follow({ ...at2, name: at2.name }, reading().path, e.ctrlKey || e.metaKey);
       view.word = at2.name || "";
       repaintMarks();
+    });
+  }
+
+  // src/reader/refs.tsx
+  var refsOf = (at2, from) => getJSON("refs", { name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) }).catch(() => null);
+  var same = (a, b) => !!a && a.path === b.path && a.line === b.line;
+  function Snippet({ use, name }) {
+    const m = new RegExp(`\\b${name.replace(/\W/g, "\\$&")}\\b`).exec(use.text);
+    if (!m) return /* @__PURE__ */ jsx("code", { children: use.text });
+    return /* @__PURE__ */ jsxs("code", { children: [
+      use.text.slice(0, m.index),
+      /* @__PURE__ */ jsx("b", { children: name }),
+      use.text.slice(m.index + name.length)
+    ] });
+  }
+  function Group({ path, uses, name, def }) {
+    return /* @__PURE__ */ jsxs("div", { class: "refs-file", children: [
+      /* @__PURE__ */ jsxs("a", { class: "refs-path", href: "/" + path, "data-path": path, "data-line": "0", title: path, children: [
+        /* @__PURE__ */ jsx(FileIcon, { path }),
+        /* @__PURE__ */ jsx("span", { children: dirName(path).slice(0, -1) }),
+        /* @__PURE__ */ jsx("strong", { children: baseName(path) }),
+        /* @__PURE__ */ jsx("em", { children: uses.length })
+      ] }),
+      uses.map((u) => /* @__PURE__ */ jsxs("a", { class: "refs-use", href: `/${path}#L${u.line}`, "data-path": path, "data-line": u.line, "data-col": u.col, children: [
+        /* @__PURE__ */ jsx("span", { class: "refs-line", children: u.line }),
+        /* @__PURE__ */ jsxs("span", { class: "refs-body", children: [
+          /* @__PURE__ */ jsx("span", { class: "refs-within", children: same(def, u) ? "definição" : u.within || "fora de função" }),
+          /* @__PURE__ */ jsx(Snippet, { use: u, name })
+        ] })
+      ] }))
+    ] });
+  }
+  function Section2({ title: title2, uses, name, def }) {
+    const files = /* @__PURE__ */ new Map();
+    for (const u of uses) {
+      const list = files.get(u.path);
+      if (list) list.push(u);
+      else files.set(u.path, [u]);
+    }
+    return /* @__PURE__ */ jsxs("section", { class: "refs-part", children: [
+      /* @__PURE__ */ jsxs("h3", { children: [
+        title2,
+        /* @__PURE__ */ jsx("span", { children: uses.length })
+      ] }),
+      [...files].map(([path, list]) => /* @__PURE__ */ jsx(Group, { path, uses: list, name, def }))
+    ] });
+  }
+  var Head = ({ label, name }) => /* @__PURE__ */ jsxs("header", { class: "refs-head", children: [
+    /* @__PURE__ */ jsxs("div", { children: [
+      /* @__PURE__ */ jsx("small", { children: label }),
+      /* @__PURE__ */ jsx("code", { children: name })
+    ] }),
+    /* @__PURE__ */ jsx("button", { type: "button", class: "refs-close", title: "Fechar (Esc)", "aria-label": "Fechar referências", children: /* @__PURE__ */ jsx("svg", { viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M4 4l8 8M12 4l-8 8" }) }) })
+  ] });
+  function Panel({ name, refs }) {
+    const calls = refs?.uses ?? [];
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx(Head, { label: "Referências", name }),
+      /* @__PURE__ */ jsx("div", { class: "refs-list", children: !refs ? /* @__PURE__ */ jsx("p", { class: "refs-none", children: "O índice exato não conhece este nome." }) : /* @__PURE__ */ jsxs(Fragment, { children: [
+        refs.overrides.length ? /* @__PURE__ */ jsx(Section2, { title: "Sobrescrito em", uses: refs.overrides, name, def: null }) : null,
+        /* @__PURE__ */ jsx(Section2, { title: "Chamado em", uses: calls, name, def: refs.def }),
+        refs.total > calls.length ? /* @__PURE__ */ jsxs("p", { class: "refs-more", children: [
+          "Mostrando ",
+          calls.length.toLocaleString("pt-BR"),
+          " de ",
+          refs.total.toLocaleString("pt-BR"),
+          " usos."
+        ] }) : null
+      ] }) })
+    ] });
+  }
+  var asked = 0;
+  var refsOpen = () => !$("refs").hidden;
+  function closeRefs() {
+    asked++;
+    $("refs").hidden = true;
+    $("file").classList.remove("referring");
+  }
+  async function openPanel(asking3, draw2) {
+    const n = ++asked, host = $("refs");
+    host.hidden = false;
+    $("file").classList.add("referring");
+    host.setAttribute("aria-busy", "true");
+    const data = await asking3;
+    if (n !== asked) return;
+    host.removeAttribute("aria-busy");
+    host.replaceChildren(draw2(data));
+    host.querySelector(".refs-list").scrollTop = 0;
+  }
+  var openRefs = (at2, from, known2) => openPanel(known2 !== void 0 ? known2 : refsOf(at2, from), (refs) => /* @__PURE__ */ jsx(Panel, { name: at2.name, refs }));
+  var lineageOf = (at2, from) => getJSON("family", { name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) }).catch(() => null);
+  var openLineage = (at2, from, known2) => openPanel(known2 !== void 0 ? known2 : lineageOf(at2, from), (lineage) => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx(Head, { label: "Hierarquia", name: lineage?.class.name ?? at2.name }),
+    /* @__PURE__ */ jsx("div", { class: "refs-list", children: lineage ? /* @__PURE__ */ jsx(LineageView, { lineage }) : /* @__PURE__ */ jsxs("p", { class: "refs-none", children: [
+      "Não achei a classe ",
+      at2.name,
+      "."
+    ] }) })
+  ] }));
+  function listenToRefs() {
+    $("refs").addEventListener("click", (e) => {
+      const t = e.target;
+      if (t.closest(".refs-close")) return closeRefs();
+      const a = t.closest("a[data-path]");
+      if (t.closest("summary") && !t.closest("a")) return;
+      if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+      e.preventDefault();
+      $("refs").querySelector(".on")?.classList.remove("on");
+      a.classList.add("on");
+      const line = +a.dataset.line;
+      const name = $("refs").querySelector(".refs-head code")?.textContent ?? "";
+      go(a.dataset.path, line, a.dataset.col ? { col: +a.dataset.col } : {}).then(() => {
+        if (!line || !view.file) return;
+        view.word = name;
+        repaintMarks();
+      });
     });
   }
 
@@ -2455,20 +2933,37 @@
     return { token, path, at: at2 };
   };
   async function showCard(at2, key, from, r) {
+    const refs = refsOf(at2, from);
     const defs = await getJSON("def", { name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) }).catch(() => []);
     const d = defs.find((d2) => d2.path !== from || d2.line !== at2.line);
     if (!d || hoverAt !== key) return;
-    const file = await load(d.path);
+    const [file, uses] = await Promise.all([load(d.path), refs]);
     if (hoverAt !== key) return;
     const others = defs.filter((x) => x !== d && (x.path !== from || x.line !== at2.line));
     card.className = "";
-    card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">${others.every((x) => x.exact) ? "Também chamado neste build:" : "Também pode ser"} ${others.map((x) => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split("::").pop() || baseName(x.path))}</a>`).join("")}</p>` : ""}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a><a href="${symbolURL(at2.name, { qual: at2.qual, path: from, line: at2.line })}">Ver usos</a></p>`;
+    card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">${others.every((x) => x.exact) ? "Também chamado neste build:" : "Também pode ser"} ${others.map((x) => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split("::").pop() || baseName(x.path))}</a>`).join("")}</p>` : ""}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a>${/^(class|struct)$/.test(d.kind) ? '<a href="#" class="card-lineage">Hierarquia</a>' : ""}${uses ? `<a href="#" class="card-refs">${uses.total.toLocaleString("pt-BR")} ${uses.total === 1 ? "uso" : "usos"}</a>` : `<a href="${symbolURL(at2.name, { qual: at2.qual, path: from, line: at2.line })}">Ver usos</a>`}</p>`;
+    card.querySelector(".card-lineage")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      hideCard();
+      openLineage(at2, from);
+    });
+    card.querySelector(".card-refs")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      hideCard();
+      openRefs(at2, from, uses);
+    });
     placeCard(r);
   }
   function placeCard(r) {
     card.hidden = false;
     card.style.left = Math.max(12, Math.min(r.left - 16, innerWidth - card.offsetWidth - 12)) + "px";
     card.style.top = (r.bottom + 4 + card.offsetHeight < innerHeight ? r.bottom + 4 : Math.max(HEAD, r.top - card.offsetHeight - 4)) + "px";
+  }
+  function showCommit(commit, key, r) {
+    if (hoverAt !== key) return;
+    card.className = "committed";
+    card.replaceChildren(/* @__PURE__ */ jsx(CommitCard, { commit }));
+    placeCard({ left: r.left + 16, top: r.top, bottom: r.bottom });
   }
   function showLesson(lesson2, key, r) {
     if (hoverAt !== key) return;
@@ -2493,6 +2988,12 @@
       if (view.selecting) return;
       const at2 = locate(e);
       setLink(at2);
+      const row = closest(e.target instanceof Element ? e.target : null, ".blame i[data-l]"), path = view.file?.path;
+      const commit = row && path ? commitAt(path, +row.dataset.l) : void 0;
+      if (row && commit) {
+        const key = `blame:${commit.hash}:${row.dataset.l}`;
+        return hover(key, () => showCommit(commit, key, row.getBoundingClientRect()));
+      }
       const p = pointAt(e), taught2 = p && lessonAt(p.file, p.line, p.s, p.i);
       if (p && taught2) {
         const key = `lesson:${p.line}:${taught2.col}`;
@@ -2527,7 +3028,7 @@
   }
 
   // src/search/ask.ts
-  function ask(text) {
+  function ask2(text) {
     hideCard();
     if (!sideOpen.value) toggleSide();
     $("q").value = text;
@@ -2585,6 +3086,16 @@
       html: () => copied.value ? DONE + "Copiado" : COPY + (spot.value?.range ? `Copiar ${rangeText(spot.value.range, ":", "-")}` : "Copiar caminho")
     }
   );
+  var History = () => /* @__PURE__ */ jsx(
+    "button",
+    {
+      id: "history",
+      title: "Histórico de cada linha (H)",
+      "aria-pressed": () => String(blaming.value),
+      onClick: toggleBlame,
+      html: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>Histórico'
+    }
+  );
   var GitHub = () => /* @__PURE__ */ jsxs("a", { class: "out", target: "_blank", rel: "noreferrer", href: () => spot.value && `https://github.com/v8/v8/blob/${head.value}/${spot.value.path}${rangeText(spot.value.range, "#L", "-L")}`, children: [
     "GitHub",
     /* @__PURE__ */ jsx("svg", { viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M5 11 11.5 4.5M6 4h6v6" }) })
@@ -2612,6 +3123,7 @@
       ] }),
       variants: /* @__PURE__ */ jsx(Variants, { file }),
       tools: /* @__PURE__ */ jsxs(Fragment, { children: [
+        /* @__PURE__ */ jsx(History, {}),
         /* @__PURE__ */ jsx(Copy, {}),
         () => head.value && /* @__PURE__ */ jsx(GitHub, {})
       ] })
@@ -2627,7 +3139,7 @@
       ] }),
       /* @__PURE__ */ jsx("nav", { id: "crumbs", "aria-label": "Caminho", children: trail })
     ] }),
-    /* @__PURE__ */ jsx("button", { id: "percent", title: "Ir para uma linha (:)", onClick: () => ask(":"), children: progress }),
+    /* @__PURE__ */ jsx("button", { id: "percent", title: "Ir para uma linha (:)", onClick: () => ask2(":"), children: progress }),
     /* @__PURE__ */ jsx("div", { id: "tools", children: tools })
   ] });
   function mountHeader() {
@@ -2756,7 +3268,8 @@
     const el = document.createElement("div");
     el.className = "block";
     el.style.cssText = `top:${b * BLOCK * LINE}px;width:100%;height:${(last - first + 1) * LINE}px`;
-    el.innerHTML = `<pre class="gut" style="width:${view.gutter}px">${numbers}</pre><div class="body"><div></div><pre>
+    const side = view.blame ? BLAME : 0;
+    el.innerHTML = `${side ? `<div class="blame" style="width:${side}px">${blameHTML(file, first, last)}</div>` : ""}<pre class="gut" style="width:${view.gutter - side}px;left:${side}px">${numbers}</pre><div class="body"><div></div><pre>
 ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
     el.marks = el.lastElementChild.firstElementChild;
     paintMarks(b, el);
@@ -2765,9 +3278,9 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
   function draw() {
     const { file } = view;
     if (!file || code.hidden) return;
-    const at2 = scrolled(), count2 = Math.ceil(file.lines.length / BLOCK), size = BLOCK * LINE;
-    const from = Math.max(0, Math.floor(at2 / size - 0.6));
-    const to = Math.min(count2 - 1, Math.floor((at2 + innerHeight) / size + 0.6));
+    const at2 = scrolled(), count2 = Math.ceil(file.lines.length / BLOCK), size2 = BLOCK * LINE;
+    const from = Math.max(0, Math.floor(at2 / size2 - 0.6));
+    const to = Math.min(count2 - 1, Math.floor((at2 + innerHeight) / size2 + 0.6));
     if (!view.selecting && getSelection()?.isCollapsed !== false) {
       for (const [b, el] of blocks) if (b < from - 1 || b > to + 1) {
         el.remove();
@@ -2785,6 +3298,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
       canvas.insertBefore(el, next);
       blocks.set(b, el);
     }
+    if (view.blame) wantBlame(file, from, to);
     code.classList.toggle("shifted", code.scrollLeft > 0);
     drawSticky();
   }
@@ -2805,6 +3319,18 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
       sticky.innerHTML = rows.map((s) => `<pre data-line="${s.line}"><span style="width:${view.gutter}px">${s.line}</span>${paint(file, lineStart(file, s.line), lineStart(file, s.line) + lineText(file, s.line).length)}</pre>`).join("");
     }
   }
+  function layout2(file) {
+    view.gutter = Math.ceil((String(file.lines.length).length + 1.5) * view.char) + PAD + (view.blame ? BLAME : 0);
+    blocks.forEach((el) => el.remove());
+    blocks.clear();
+    stickyKey = "";
+    canvas.style.width = `max(100%, ${view.gutter + (file.widest + 4) * view.char}px)`;
+  }
+  function regutter() {
+    if (!view.file) return;
+    layout2(view.file);
+    draw();
+  }
   function show(file, top) {
     view.file = file;
     view.found = [];
@@ -2813,12 +3339,9 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
     view.link = null;
     view.range = null;
     file.scopes ||= file.outline.filter(isScope).filter((s, i, all) => !i || all[i - 1].line !== s.line);
-    view.gutter = Math.ceil((String(file.lines.length).length + 1.5) * view.char) + PAD;
     getSelection()?.removeAllRanges();
-    blocks.forEach((el) => el.remove());
-    blocks.clear();
+    layout2(file);
     canvas.style.height = `calc(${file.lines.length * LINE}px + 35vh)`;
-    canvas.style.width = `max(100%, ${view.gutter + (file.widest + 4) * view.char}px)`;
     code.scrollLeft = 0;
     view.origin = code.getBoundingClientRect().top + scrollY;
     scrollTo(0, top || 0);
@@ -3043,7 +3566,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
   // src/keys.tsx
   var KEYS = [
     ["Ir para", [["/", "Buscar arquivo, símbolo ou texto"], [":", "Linha deste arquivo"], ["@", "Função deste arquivo"]]],
-    ["Lendo um arquivo", [["[ ]", "Função anterior e próxima"], ["O", "Trocar entre .cc e .h"], ["Ctrl F", "Buscar neste arquivo"], ["Y", "Copiar caminho e linha"], ["Esc", "Limpar as marcações"]]],
+    ["Lendo um arquivo", [["[ ]", "Função anterior e próxima"], ["O", "Trocar entre .cc e .h"], ["Ctrl F", "Buscar neste arquivo"], ["Y", "Copiar caminho e linha"], ["H", "Mostrar o histórico de cada linha"], ["R", "Referências do nome sob o mouse"], ["Shift Clique", "Referências de um nome"], ["Esc", "Limpar as marcações"]]],
     ["Tela", [["Ctrl B", "Mostrar ou esconder a árvore"], ["?", "Estes atalhos"]]]
   ];
   var Keys = () => /* @__PURE__ */ jsxs(Fragment, { children: [
@@ -3062,7 +3585,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
       if (e.target === $("keys")) $("keys").close();
     });
     addEventListener("keydown", (e) => {
-      const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(), typing = e.target instanceof HTMLInputElement;
+      const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(), typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
       const act = (fn) => {
         e.preventDefault();
         fn();
@@ -3076,8 +3599,8 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
       if ($("keys").open) return;
       if (key === "?" && !mod && !typing) return act(() => $("keys").showModal());
       if (key === "y" && !mod && !e.altKey && !typing && view.file) return act(copyPlace);
-      if (mod && key === "g") return act(() => ask(":"));
-      if ((key === ":" || key === "@") && !mod && !typing) return act(() => ask(key));
+      if (mod && key === "g") return act(() => ask2(":"));
+      if ((key === ":" || key === "@") && !mod && !typing) return act(() => ask2(key));
       if ((key === "[" || key === "]") && !mod && !typing && view.file) return act(() => stepFunction(key === "]" ? 1 : -1));
       if (mod && key === "b") return act(toggleSide);
       if (mod && key === "f" && view.file) return act(openFind);
@@ -3085,8 +3608,17 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
         view.all = true;
         getSelection()?.selectAllChildren(canvas);
       });
+      if (key === "h" && !mod && !e.altKey && !typing && view.file) return act(toggleBlame);
+      if (key === "r" && !mod && !e.altKey && !typing && view.file && view.link) {
+        const at2 = view.link;
+        return act(() => {
+          hideCard();
+          openRefs(at2, reading().path);
+        });
+      }
       if (e.key === "Escape") {
         hideCard();
+        if (refsOpen() && $("find").hidden) return closeRefs();
         if (!$("find").hidden) return closeFind();
         if (view.file && !typing) {
           view.word = "";
@@ -3179,7 +3711,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
         const kick = () => {
           if (!raf && depth2.length) raf = requestAnimationFrame(draw2);
         };
-        const size = () => {
+        const size2 = () => {
           W = this.clientWidth;
           H = this.clientHeight;
           if (!W) return;
@@ -3202,7 +3734,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
           tx = e.clientX / innerWidth * 2 - 1;
           ty = e.clientY / innerHeight * 2 - 1;
         };
-        const resized = new ResizeObserver(size), shown = new IntersectionObserver(([e]) => {
+        const resized = new ResizeObserver(size2), shown = new IntersectionObserver(([e]) => {
           seen = e.isIntersecting;
           if (seen) kick();
         });
@@ -3232,6 +3764,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
     listenToOutline();
     listenForLinks();
     listenForCards();
+    listenToRefs();
     listenToFind();
   }
 

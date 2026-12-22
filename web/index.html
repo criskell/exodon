@@ -12,7 +12,7 @@ document.documentElement.dataset.theme = localStorage.look || 'dark';
 document.documentElement.classList.toggle('side', innerWidth > 900 && localStorage.side !== '0');
 window.early = (() => {
   const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/)?(blob\/[^/]+\/)?/, '');
-  return path && !/^(search|bytecodes|symbol\/.*|.*\/)$/.test(path) ? { path, response: fetch('/api/file?path=' + encodeURIComponent(path)) } : null;
+  return path && !/^(search|bytecodes|run|symbol\/.*|.*\/)$/.test(path) ? { path, response: fetch('/api/file?path=' + encodeURIComponent(path)) } : null;
 })();
 </script>
 <style>/*style*/</style>
@@ -38,6 +38,7 @@ window.early = (() => {
     <aside aria-label="Neste arquivo">
       <input id="outline-filter" placeholder="Filtrar neste arquivo" aria-label="Filtrar as funções deste arquivo" autocomplete="off" spellcheck="false">
       <div id="outline"></div>
+      <section id="refs" hidden aria-label="Referências"></section>
     </aside>
   </main>
 </div>

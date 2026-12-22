@@ -6,6 +6,7 @@ import { reading, view, repo } from '../state.ts';
 import type { Def, Named, Spot } from '../types.ts';
 import { closest, dirName, urlOf } from '../ui/dom.ts';
 import { symbolURL } from '../ui/format.ts';
+import { openRefs } from './refs.tsx';
 
 export const columnOf = (at: Spot) => at.col === undefined ? {} : { col: at.col };
 export async function follow(at: Named, from: string, apart: boolean) {
@@ -37,11 +38,20 @@ export let press: { x: number; y: number } | null = null;
 
 export function listenForLinks() {
   code.addEventListener('pointerdown', e => {
-    if (e.button) return;
+    if (e.button || closest(e, '.blame')) return;
     view.all = false;
     press = { x: e.clientX, y: e.clientY };
     view.selecting = true;
     hideCard();
+  });
+  code.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
+  code.addEventListener('auxclick', e => {
+    if (e.button !== 1) return;
+    const at = locate(e);
+    if (!at?.link || at.name === undefined) return;
+    e.preventDefault();
+    hideCard();
+    openRefs({ ...at, name: at.name }, reading().path);
   });
   addEventListener('pointerup', e => {
     view.selecting = false;
@@ -55,6 +65,7 @@ export function listenForLinks() {
       const start = e.shiftKey && view.range ? view.range[0] : at.line;
       return go(reading().path, Math.min(start, at.line), { end: Math.max(start, at.line), top: scrollY });
     }
+    if (e.shiftKey && at.link && at.name !== undefined) return openRefs({ ...at, name: at.name }, reading().path);
     if ((at.link || at.include) && at.name !== undefined) return follow({ ...at, name: at.name }, reading().path, e.ctrlKey || e.metaKey);
     view.word = at.name || '';
     repaintMarks();

@@ -1,3 +1,4 @@
+import { blaming, toggleBlame } from './blame.tsx';
 import { ask } from '../search/ask.ts';
 import { visit } from '../router.tsx';
 import { head, progress, reading, view, enclosing } from '../state.ts';
@@ -53,6 +54,11 @@ const Copy = () => (
     html={() => copied.value ? DONE + 'Copiado' : COPY + (spot.value?.range ? `Copiar ${rangeText(spot.value.range, ':', '-')}` : 'Copiar caminho')} />
 );
 
+const History = () => (
+  <button id="history" title="Histórico de cada linha (H)" aria-pressed={() => String(blaming.value)} onClick={toggleBlame}
+    html={'<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>Histórico'} />
+);
+
 const GitHub = () => (
   <a class="out" target="_blank" rel="noreferrer" href={() => spot.value && `https://github.com/v8/v8/blob/${head.value}/${spot.value.path}${rangeText(spot.value.range, '#L', '-L')}`}>
     GitHub<svg viewBox="0 0 16 16"><path d="M5 11 11.5 4.5M6 4h6v6" /></svg>
@@ -85,7 +91,7 @@ export function drawHeader(file: SourceFile) {
     name: baseName(file.path).slice(0, ext ? -ext.length : undefined),
     trail: <>{raw(crumbs(file.path))}<Within file={file} /></>,
     variants: <Variants file={file} />,
-    tools: <><Copy />{() => head.value && <GitHub />}</>,
+    tools: <><History /><Copy />{() => head.value && <GitHub />}</>,
   });
   markPlace();
 }

@@ -1,3 +1,4 @@
+import { BLAME, blameHTML, wantBlame } from './blame.tsx';
 import { markPlace } from './Header.tsx';
 import { goLine } from '../router.tsx';
 import { reading, view } from '../state.ts';
@@ -129,7 +130,8 @@ export function makeBlock(b: number) {
   const el = document.createElement('div') as Block;
   el.className = 'block';
   el.style.cssText = `top:${b * BLOCK * LINE}px;width:100%;height:${(last - first + 1) * LINE}px`;
-  el.innerHTML = `<pre class="gut" style="width:${view.gutter}px">${numbers}</pre><div class="body"><div></div><pre>\n${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
+  const side = view.blame ? BLAME : 0;
+  el.innerHTML = `${side ? `<div class="blame" style="width:${side}px">${blameHTML(file, first, last)}</div>` : ''}<pre class="gut" style="width:${view.gutter - side}px;left:${side}px">${numbers}</pre><div class="body"><div></div><pre>\n${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
   el.marks = el.lastElementChild!.firstElementChild as HTMLElement;
   paintMarks(b, el);
   return el;
@@ -152,6 +154,7 @@ export function draw() {
     canvas.insertBefore(el, next);
     blocks.set(b, el);
   }
+  if (view.blame) wantBlame(file, from, to);
   code.classList.toggle('shifted', code.scrollLeft > 0);
   drawSticky();
 }
@@ -174,6 +177,20 @@ export function drawSticky() {
   }
 }
 
+function layout(file: SourceFile) {
+  view.gutter = Math.ceil((String(file.lines.length).length + 1.5) * view.char) + PAD + (view.blame ? BLAME : 0);
+  blocks.forEach(el => el.remove());
+  blocks.clear();
+  stickyKey = '';
+  canvas.style.width = `max(100%, ${view.gutter + (file.widest + 4) * view.char}px)`;
+}
+
+export function regutter() {
+  if (!view.file) return;
+  layout(view.file);
+  draw();
+}
+
 export function show(file: SourceFile, top?: number) {
   view.file = file;
   view.found = [];
@@ -182,12 +199,9 @@ export function show(file: SourceFile, top?: number) {
   view.link = null;
   view.range = null;
   file.scopes ||= file.outline.filter(isScope).filter((s, i, all) => !i || all[i - 1].line !== s.line);
-  view.gutter = Math.ceil((String(file.lines.length).length + 1.5) * view.char) + PAD;
   getSelection()?.removeAllRanges();
-  blocks.forEach(el => el.remove());
-  blocks.clear();
+  layout(file);
   canvas.style.height = `calc(${file.lines.length * LINE}px + 35vh)`;
-  canvas.style.width = `max(100%, ${view.gutter + (file.widest + 4) * view.char}px)`;
   code.scrollLeft = 0;
   view.origin = code.getBoundingClientRect().top + scrollY;
   scrollTo(0, top || 0);

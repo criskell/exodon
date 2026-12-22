@@ -3,9 +3,11 @@ import { load } from '../model/source.ts';
 import { HEAD, LINE, code, columns, extent, lineText, locate, pointAt, repaintMarks, snippet } from './code.ts';
 import { LESSONS, type Lesson } from '../data/cpp.ts';
 import { LessonCard, lessonAt, teaches } from './lesson.tsx';
+import { openLineage, openRefs, refsOf } from './refs.tsx';
+import { CommitCard, commitAt } from './blame.tsx';
 import { columnOf, follow } from './follow.ts';
 import { reading, view } from '../state.ts';
-import type { Def, Named, Spot } from '../types.ts';
+import type { Commit, Def, Named, Spot } from '../types.ts';
 import { $, baseName, closest, escapeHTML, urlOf } from '../ui/dom.ts';
 import { symbolURL } from '../ui/format.ts';
 
@@ -56,14 +58,17 @@ export const inExcerpt = (el: EventTarget | null) => {
 };
 
 export async function showCard(at: Named, key: string, from: string, r: Rect) {
+  const refs = refsOf(at, from);
   const defs = await getJSON<Def[]>('def', { name: at.name, qual: at.qual, path: from, line: at.line, ...columnOf(at) }).catch((): Def[] => []);
   const d = defs.find(d => d.path !== from || d.line !== at.line);
   if (!d || hoverAt !== key) return;
-  const file = await load(d.path);
+  const [file, uses] = await Promise.all([load(d.path), refs]);
   if (hoverAt !== key) return;
   const others = defs.filter(x => x !== d && (x.path !== from || x.line !== at.line));
   card.className = '';
-  card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">${others.every(x => x.exact) ? 'Também chamado neste build:' : 'Também pode ser'} ${others.map(x => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split('::').pop() || baseName(x.path))}</a>`).join('')}</p>` : ''}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a><a href="${symbolURL(at.name, { qual: at.qual, path: from, line: at.line })}">Ver usos</a></p>`;
+  card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">${others.every(x => x.exact) ? 'Também chamado neste build:' : 'Também pode ser'} ${others.map(x => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split('::').pop() || baseName(x.path))}</a>`).join('')}</p>` : ''}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a>${/^(class|struct)$/.test(d.kind) ? '<a href="#" class="card-lineage">Hierarquia</a>' : ''}${uses ? `<a href="#" class="card-refs">${uses.total.toLocaleString('pt-BR')} ${uses.total === 1 ? 'uso' : 'usos'}</a>` : `<a href="${symbolURL(at.name, { qual: at.qual, path: from, line: at.line })}">Ver usos</a>`}</p>`;
+  card.querySelector('.card-lineage')?.addEventListener('click', e => { e.preventDefault(); hideCard(); openLineage(at, from); });
+  card.querySelector('.card-refs')?.addEventListener('click', e => { e.preventDefault(); hideCard(); openRefs(at, from, uses); });
   placeCard(r);
 }
 
@@ -71,6 +76,13 @@ function placeCard(r: Rect) {
   card.hidden = false;
   card.style.left = Math.max(12, Math.min(r.left - 16, innerWidth - card.offsetWidth - 12)) + 'px';
   card.style.top = (r.bottom + 4 + card.offsetHeight < innerHeight ? r.bottom + 4 : Math.max(HEAD, r.top - card.offsetHeight - 4)) + 'px';
+}
+
+function showCommit(commit: Commit, key: string, r: Rect) {
+  if (hoverAt !== key) return;
+  card.className = 'committed';
+  card.replaceChildren(<CommitCard commit={commit} />);
+  placeCard({ left: r.left + 16, top: r.top, bottom: r.bottom });
 }
 
 function showLesson(lesson: Lesson, key: string, r: Rect) {
@@ -99,6 +111,12 @@ export function listenForCards() {
     if (view.selecting) return;
     const at = locate(e);
     setLink(at);
+    const row = closest<HTMLElement>(e.target instanceof Element ? e.target : null, '.blame i[data-l]'), path = view.file?.path;
+    const commit = row && path ? commitAt(path, +row.dataset.l!) : undefined;
+    if (row && commit) {
+      const key = `blame:${commit.hash}:${row.dataset.l}`;
+      return hover(key, () => showCommit(commit, key, row.getBoundingClientRect()));
+    }
     const p = pointAt(e), taught = p && lessonAt(p.file, p.line, p.s, p.i);
     if (p && taught) {
       const key = `lesson:${p.line}:${taught.col}`;

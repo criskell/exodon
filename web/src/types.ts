@@ -62,6 +62,62 @@ export interface Hits {
   files: HitFile[];
 }
 
+export interface Located {
+  path: string;
+  line: number;
+}
+
+export interface RunSection {
+  kind: 'bytecode' | 'maglev' | 'code' | 'turbofan' | 'tier' | 'deopt' | 'output';
+  title: string;
+  text: string;
+}
+
+export interface Run {
+  sections: RunSection[];
+  names: Record<string, Located>;
+  reasons: Record<string, Located>;
+  ms: number;
+  truncated: boolean;
+  timeout: boolean;
+}
+
+export interface Commit {
+  hash: string;
+  author: string;
+  time: number;
+  summary: string;
+  review: string;
+}
+
+export interface Blame {
+  commits: Commit[];
+  lines: [line: number, commit: number][];
+  whole: boolean;
+}
+
+export interface Use {
+  path: string;
+  line: number;
+  col: number;
+  within: string;
+  text: string;
+}
+
+export interface Refs {
+  def: Use | null;
+  total: number;
+  uses: Use[];
+  overrides: Use[];
+}
+
+export interface Lineage {
+  class: Def;
+  bases: Def[];
+  derived: { depth: number; class: Def }[];
+  more: number;
+}
+
 export interface Def {
   name: string;
   kind: string;

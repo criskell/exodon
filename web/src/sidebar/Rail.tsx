@@ -96,6 +96,7 @@ export const Rail = () => <>
     {RAIL.map(([name, label, dir]) => <button data-dir={dir} data-name={label} aria-label={label} onClick={() => openStage(dir)}><Icon name={name} /></button>)}
   </div>
   <a id="all-bytecodes" href="/bytecodes" data-name="Bytecodes" aria-label="Bytecodes"><Icon name="bytes" /></a>
+  <a id="lab" href="/run" data-name="Laboratório" aria-label="Laboratório"><Icon name="play" /></a>
   <button id="theme" aria-label={() => theme.value === 'dark' ? 'Tema claro' : 'Tema escuro'} title={() => theme.value === 'dark' ? 'Tema claro' : 'Tema escuro'} onClick={e => flipTheme(e.currentTarget)}>
     <svg viewBox="0 0 16 16"><path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12z" /><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor" /></svg>
   </button>

@@ -33,6 +33,7 @@ interface Elements {
   canvas: HTMLDivElement;
   'outline-filter': HTMLInputElement;
   outline: HTMLDivElement;
+  refs: HTMLElement;
   find: HTMLFormElement;
   'find-input': HTMLInputElement;
   'find-count': HTMLSpanElement;
@@ -61,6 +62,11 @@ interface Drawn {
   copy: HTMLButtonElement;
   arch: HTMLSelectElement;
   's-path': HTMLInputElement;
+  'lab-code': HTMLTextAreaElement;
+  'lab-out': HTMLDivElement;
+  'lab-run': HTMLButtonElement;
+  's-within': HTMLInputElement;
+  's-only': HTMLDivElement;
   's-re': HTMLInputElement;
   's-case': HTMLInputElement;
   's-tests': HTMLInputElement;

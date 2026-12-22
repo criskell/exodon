@@ -2,6 +2,7 @@ import { growMap } from './reader/map.ts';
 import { booted } from './boot.ts';
 import { load } from './model/source.ts';
 import { bytecodes } from './pages/bytecodes.tsx';
+import { lab } from './pages/run.tsx';
 import { directory } from './pages/folder.tsx';
 import { home } from './pages/home.tsx';
 import { symbol } from './pages/symbol.tsx';
@@ -106,6 +107,7 @@ export function route(state?: Visited | null): unknown {
   if (!path) return home(top);
   if (path === 'search') return openSearch(params, top);
   if (path === 'bytecodes') return bytecodes(top);
+  if (path === 'run') return lab(top);
   if (path.startsWith('symbol/')) return symbol(path.slice(7), params, top);
   if (path.endsWith('/')) return directory(path.slice(0, -1), top);
   const response = window.early?.path === path ? window.early.response : undefined;
@@ -114,7 +116,7 @@ export function route(state?: Visited | null): unknown {
 }
 export let saveTimer = 0;
 
-export const isPage = (path: string) => !path || /^(search|bytecodes|symbol\/.*|.*\/)$/.test(path);
+export const isPage = (path: string) => !path || /^(search|bytecodes|run|symbol\/.*|.*\/)$/.test(path);
 
 export function listenToNavigation() {
   addEventListener('popstate', e => {

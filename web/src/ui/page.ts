@@ -27,7 +27,7 @@ export function swap(change: () => unknown, kind = motion.next || 'go'): Promise
 
 export const motion = { next: '', shown: false };
 
-const pageIcon = (title: string) => /^\/search/.test(location.pathname) ? icon('lens') : location.pathname === '/bytecodes' ? icon('bytes') : /^\/symbol/.test(location.pathname) ? icon('cube') : placeIcon(title);
+const pageIcon = (title: string) => /^\/search/.test(location.pathname) ? icon('lens') : location.pathname === '/bytecodes' ? icon('bytes') : location.pathname === '/run' ? icon('play') : /^\/symbol/.test(location.pathname) ? icon('cube') : placeIcon(title);
 
 export function page(body: Node, name?: string, top?: number, trail: string = name ? '<a href="/">v8</a>' : `${count(repo.files.length, 'arquivo', 'arquivos')} na revisão ${head.peek().slice(0, 12)}`) {
   $('file').hidden = $('find').hidden = true;

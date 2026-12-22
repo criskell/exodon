@@ -28,11 +28,34 @@ interface Asked extends Params {
   re?: boolean;
   case?: boolean;
   tests?: boolean;
+  only?: string;
+  within?: string;
+}
+
+const ONLY: [value: string, label: string][] = [['', 'Tudo'], ['calls', 'Chamadas'], ['defs', 'Definições'], ['code', 'Código'], ['comments', 'Comentários']];
+const TYPED = /^(calls|defs|code|comments):(.*)$/;
+
+export function typedFilters(q: string) {
+  let only = '', within = '';
+  const words = q.split(/\s+/).filter(Boolean).flatMap(w => {
+    const inside = /^in:(.*)$/.exec(w);
+    if (inside) { within = inside[1]; return []; }
+    const kind = TYPED.exec(w);
+    if (kind) { only = kind[1]; return kind[2] ? [kind[2]] : []; }
+    return [w];
+  });
+  return { q: words.join(' '), only, within, typed: !!(only || within) };
+}
+
+const chosenOnly = () => $('s-only')?.querySelector('[aria-pressed=true]')?.getAttribute('data-only') ?? '';
+
+function showOnly(value: string) {
+  for (const b of $('s-only')?.querySelectorAll('button') ?? []) b.setAttribute('aria-pressed', String(b.dataset.only === value));
 }
 
 export let searchAbort: AbortController | undefined;
 export const results = { searching: false, chosen: 0, asked: '', most: 8, layers: new Map<string, HitFile[]>() };
-export const searchParams = (): Asked => ({ q: $('q').value, path: $('s-path')?.value, re: $('s-re')?.checked, case: $('s-case')?.checked, tests: $('s-tests')?.checked });
+export const searchParams = (): Asked => ({ q: $('q').value, path: $('s-path')?.value, re: $('s-re')?.checked, case: $('s-case')?.checked, tests: $('s-tests')?.checked, only: chosenOnly(), within: $('s-within')?.value });
 
 const Option = ({ id, children }: { id: string; children: Child }) => <label class="option"><input type="checkbox" id={id} /> {children}</label>;
 
@@ -41,10 +64,14 @@ const SearchPage = () => <>
   <div id="found" />
   <form id="options" onInput={() => runSearch()} onSubmit={e => e.preventDefault()}>
     <h2 id="status" role="status" />
+    <div class="order" id="s-only" role="group" aria-label="Mostrar só">
+      {ONLY.map(([value, label]) => <button type="button" data-only={value} aria-pressed={!value} onClick={() => { showOnly(value); runSearch(); }}>{label}</button>)}
+    </div>
     <Option id="s-re">Regex</Option>
     <Option id="s-case">Diferenciar maiúsculas</Option>
     <Option id="s-tests">Incluir testes</Option>
     <input id="s-path" placeholder="Só em caminhos com…" aria-label="Só em caminhos com" autocomplete="off" spellcheck="false" />
+    <input id="s-within" placeholder="Dentro de função…" aria-label="Só dentro de funções ou classes com" autocomplete="off" spellcheck="false" />
   </form>
   <p id="spread" />
   <div id="lines" />
@@ -54,6 +81,8 @@ export function drawSearch(p: Record<string, string>) {
   begin();
   page(<SearchPage />, 'Procurar');
   $('s-path')!.value = p.path || '';
+  $('s-within')!.value = p.within || '';
+  showOnly(p.only || '');
   for (const k of ['re', 'case', 'tests'] as const) $(`s-${k}`)!.checked = p[k] === 'true';
 }
 
@@ -133,11 +162,14 @@ export async function runSearch(keep?: number) {
   searchAbort?.abort();
   const { signal } = searchAbort = new AbortController();
   const found = () => $('found')!;
-  const p = searchParams(), q = p.q.trim();
+  const asked = searchParams(), typed = typedFilters(asked.q.trim());
+  const p: Asked = { ...asked, q: typed.q, only: typed.only || asked.only, within: typed.within || asked.within }, q = p.q;
+  if (typed.only) showOnly(typed.only);
+  $('s-within')?.setAttribute('placeholder', typed.within ? `in:${typed.within}` : 'Dentro de função…');
   tools.value = null;
   const entitle = (text: string) => { $('asked')!.textContent = title.value = text; };
   entitle(q || 'Procurar');
-  history.replaceState(history.state, '', '/search?' + query(p));
+  history.replaceState(history.state, '', '/search?' + query(asked));
   const link = /(?:\/blob\/[^/]+\/|\+\/[^:]+:(?:v8\/)?)([\w./+-]+)/.exec(q);
   const only = (body: Node, look?: unknown) => {
     found().classList.toggle('peeking', !!look);
@@ -147,11 +179,11 @@ export async function runSearch(keep?: number) {
     $('lines')!.replaceChildren();
     choose(0);
   };
-  if (link) return only(<Choices items={[fileChoice(+(/(?:#L?|;l=)(\d+)/.exec(q)?.[1] || 0))({ path: link[1] })]} />);
+  if (link && !typed.typed) return only(<Choices items={[fileChoice(+(/(?:#L?|;l=)(\d+)/.exec(q)?.[1] || 0))({ path: link[1] })]} />);
   await booted;
   if (signal.aborted) return;
   if (!q) return only(<Start list={recent().filter(x => repo.set.has(x)).slice(0, 12)} sample={baseName(lastFile() || 'src/heap/heap.cc')} />);
-  const place = p.re ? null : locator(q), paths = place ? await filesNamed(place.name) : [];
+  const place = p.re || typed.typed ? null : locator(q), paths = place ? await filesNamed(place.name) : [];
   if (signal.aborted) return;
   if (place && paths.length && place.inner !== undefined) {
     const file = await loaded(paths[0]).catch(() => null);
@@ -165,7 +197,7 @@ export async function runSearch(keep?: number) {
     const { line = 0, end = 0 } = place;
     return only(<Choices items={paths.map(path => ({ href: urlOf(path, line) + (end > line ? '-L' + end : ''), name: baseName(path) + (line ? ':' + line + (end > line ? '-' + end : '') : ''), note: dirName(path).slice(0, -1) }))} />, true);
   }
-  const folders = p.re ? [] : foldersNamed(q, q.endsWith('/') ? 12 : 4);
+  const folders = p.re || typed.typed ? [] : foldersNamed(q, q.endsWith('/') ? 12 : 4);
   if (q.endsWith('/') && folders.length) return only(<Choices items={folders} />, true);
   const name = q;
   const all = p.re ? [] : await matchFiles(name), part = p.re ? '' : subsystem(name), key = essentialsOf(part);
