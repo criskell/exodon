@@ -2,6 +2,7 @@ mod clang;
 mod exact;
 mod index;
 mod history;
+mod calls;
 mod infer;
 mod run;
 mod instances;
@@ -256,6 +257,18 @@ async fn refs(State(app): State<App>, Query(w): Query<search::Where>) -> Respons
     Json(search::exact_uses(&ix, &w)).into_response()
 }
 
+async fn calls_of(State(app): State<App>, Query(w): Query<search::Where>) -> Response {
+    tokio::task::spawn_blocking(move || {
+        let ix = app.load();
+        match calls::calls(&ix, &w) {
+            Some(c) => Json(c).into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
 async fn symbols(State(app): State<App>, Query(q): Query<search::Query>) -> Response {
     let ix = app.load();
     Json(search::symbols(&ix, &q.q, 40).into_iter().map(|s| sym_out(&ix, s)).collect::<Vec<_>>()).into_response()
@@ -329,6 +342,7 @@ async fn main() {
         .route("/api/symbol", get(symbol))
         .route("/api/def", get(def))
         .route("/api/refs", get(refs))
+        .route("/api/calls", get(calls_of))
         .route("/api/family", get(family))
         .route("/api/blame", get(blame))
         .route("/api/run", axum::routing::post(run_js))

@@ -185,6 +185,30 @@ impl Exact {
         self.uses[start..].iter().take_while(move |u| u.0 == id).map(|u| (self.files[u.1 as usize].path.as_str(), u.2 as usize))
     }
 
+    pub fn refs_between(&self, path: &str, from: usize, to: usize) -> impl Iterator<Item = (usize, u32)> + '_ {
+        let refs = self.by_path.get(path).map_or(&[][..], |&f| &self.files[f as usize].refs[..]);
+        let start = refs.partition_point(|r| (r.0 as usize) < from);
+        refs[start..].iter().take_while(move |r| (r.0 as usize) < to).filter(|r| r.1 & GUESS == 0).map(|r| (r.0 as usize, self.canonical(r.1)))
+    }
+
+    fn family_of(&self, id: u32) -> Vec<u32> {
+        let id = self.canonical(id);
+        std::iter::once(id).chain((0..self.symbols.len() as u32).filter(|&i| i != id && self.symbols[i as usize].twin == id)).collect()
+    }
+
+    pub fn places_of(&self, id: u32) -> Vec<(&str, usize)> {
+        let at = |a: At| (a.0 != NONE).then(|| (self.files[a.0 as usize].path.as_str(), a.1 as usize));
+        self.family_of(id).into_iter().flat_map(|i| [self.symbols[i as usize].def, self.symbols[i as usize].decl]).filter_map(at).collect()
+    }
+
+    pub fn overridden(&self, id: u32) -> Vec<u32> {
+        let own = self.family_of(id);
+        let mut bases: Vec<u32> = self.overrides.iter().filter(|o| own.contains(&o.1)).map(|o| self.canonical(o.0)).collect();
+        bases.sort_unstable();
+        bases.dedup();
+        bases
+    }
+
     pub fn where_is(&self, id: u32) -> Option<(&str, usize)> {
         let symbol = self.implemented(id);
         [symbol.def, symbol.decl].into_iter().find(|at| at.0 != NONE && self.by_path.contains_key(&self.files[at.0 as usize].path)).map(|at| (self.files[at.0 as usize].path.as_str(), at.1 as usize))

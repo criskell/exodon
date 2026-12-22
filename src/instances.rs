@@ -22,6 +22,7 @@ pub struct Links {
     units: Vec<(String, u64)>,
     links: Vec<(Spot, Spot, u32)>,
     by_path: FxHashMap<String, u32>,
+    by_target: Vec<u32>,
 }
 
 pub fn links_file(repo: &Path) -> PathBuf {
@@ -35,6 +36,8 @@ impl Links {
         links.links.retain(|(from, to, _)| fresh[from.0 as usize] && fresh[to.0 as usize]);
         links.links.sort_unstable_by_key(|l| (l.0, std::cmp::Reverse(l.2)));
         links.by_path = links.files.iter().enumerate().map(|(i, f)| (f.0.clone(), i as u32)).collect();
+        links.by_target = (0..links.links.len() as u32).collect();
+        links.by_target.sort_unstable_by_key(|&i| links.links[i as usize].1);
         links
     }
 
@@ -43,6 +46,19 @@ impl Links {
         let from = (file, offset as u32);
         let start = self.links.partition_point(|l| l.0 < from);
         self.links[start..].iter().take_while(|l| l.0 == from).map(|l| (&*self.files[l.1.0 as usize].0, l.1.1 as usize, l.2)).collect()
+    }
+
+    pub fn pointing_at(&self, path: &str, offset: usize) -> Vec<(&str, usize)> {
+        let Some(&file) = self.by_path.get(path) else { return vec![] };
+        let to = (file, offset as u32);
+        let start = self.by_target.partition_point(|&i| self.links[i as usize].1 < to);
+        self.by_target[start..].iter().map(|&i| &self.links[i as usize]).take_while(|l| l.1 == to).map(|l| (&*self.files[l.0.0 as usize].0, l.0.1 as usize)).collect()
+    }
+
+    pub fn between(&self, path: &str, from: usize, to: usize) -> Vec<(usize, &str, usize)> {
+        let Some(&file) = self.by_path.get(path) else { return vec![] };
+        let start = self.links.partition_point(|l| l.0 < (file, from as u32));
+        self.links[start..].iter().take_while(|l| l.0 < (file, to as u32)).map(|l| (l.0.1 as usize, &*self.files[l.1.0 as usize].0, l.1.1 as usize)).collect()
     }
 
     fn encode(&self) -> Vec<u8> {
@@ -87,7 +103,7 @@ impl Links {
         };
         let files = named(counts[0])?;
         let units = named(counts[1])?;
-        Some(Links { files, units, links, by_path: FxHashMap::default() })
+        Some(Links { files, units, links, by_path: FxHashMap::default(), by_target: vec![] })
     }
 }
 
@@ -459,7 +475,7 @@ mod tests {
 
     #[test]
     fn links_survive_the_disk() {
-        let links = Links { files: vec![("src/a.h".into(), 1), ("src/b.h".into(), 2)], units: vec![("src/a.cc".into(), 3)], links: vec![((0, 5), (1, 9), 4)], by_path: FxHashMap::default() };
+        let links = Links { files: vec![("src/a.h".into(), 1), ("src/b.h".into(), 2)], units: vec![("src/a.cc".into(), 3)], links: vec![((0, 5), (1, 9), 4)], by_path: FxHashMap::default(), by_target: vec![] };
         let back = Links::decode(&links.encode()).unwrap();
         assert_eq!((back.files, back.units, back.links), (links.files, links.units, links.links));
     }

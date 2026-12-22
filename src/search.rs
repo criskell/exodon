@@ -32,7 +32,7 @@ pub enum Click<'a> {
     Unknown,
 }
 
-fn spots(line: &[u8], w: &Where) -> Vec<usize> {
+pub fn spots(line: &[u8], w: &Where) -> Vec<usize> {
     let mut places: Vec<usize> = memchr::memmem::find_iter(line, &w.name)
         .filter(|&i| word_at(line, i).len() == w.name.len() && (i == 0 || !is_word(line[i - 1])))
         .collect();
