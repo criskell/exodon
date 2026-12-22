@@ -2511,35 +2511,60 @@ mark {
 }
 #card.teaching {
   max-width: min(440px, calc(100vw - 24px));
+  font-family: var(--sans);
 }
-.lesson .lesson-head {
+#card .lesson-head {
   justify-content: flex-start;
   gap: 10px;
   align-items: center;
   border-top: 0;
   padding: 14px 16px 0;
 }
-.lesson .lesson-head span {
-  padding: 1px 7px;
-  border-radius: 6px;
-  background: var(--picked);
-  color: var(--accent);
-  font: 600 11px/18px var(--sans);
-  letter-spacing: 0.04em;
+#card .lesson-head span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: color-mix(in srgb, var(--accent) 82%, var(--head));
+  font: 500 10.5px/18px var(--mono);
+  letter-spacing: 0.02em;
 }
-.lesson .lesson-head code {
-  font: 500 14px var(--mono);
+#card .lesson-head span::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent);
+}
+#card .lesson-head code {
+  font: 600 14px var(--mono);
   color: var(--head);
 }
-.lesson .lesson-text {
+#card .lesson-text {
   display: block;
   border-top: 0;
   padding: 10px 16px 14px;
-  font: 14px/1.55 var(--sans);
-  color: var(--text);
+  font: 400 13.5px/1.6 var(--sans);
+  color: var(--soft);
+  text-wrap: pretty;
 }
-.lesson p:last-child a {
+#card .lesson p:last-child {
+  justify-content: flex-start;
+  padding: 8px 16px;
+  font: 500 12.5px/20px var(--sans);
+}
+#card .lesson p:last-child a {
   color: var(--accent);
+}
+#card .lesson p:last-child a::after {
+  content: ' ↗';
+}
+#card .lesson p:last-child a:hover {
+  color: var(--head);
 }
 
 #rail {
