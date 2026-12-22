@@ -31,10 +31,13 @@ fn receiver(src: &[u8], offset: usize) -> &[u8] {
     let before = src[..offset].trim_ascii_end();
     let before = before.strip_suffix(b"->").or_else(|| before.strip_suffix(b".")).or_else(|| before.strip_suffix(b"::")).unwrap_or_default();
     let mut end = before.len();
-    if before.ends_with(b")") {
+    for (open, close) in [(b'(', b')'), (b'<', b'>')] {
+        if !before.ends_with(&[close]) {
+            continue;
+        }
         let mut depth = 0;
         for (i, b) in before.iter().enumerate().rev().take(200) {
-            depth += (*b == b')') as i32 - (*b == b'(') as i32;
+            depth += (*b == close) as i32 - (*b == open) as i32;
             if depth == 0 {
                 end = i;
                 break;
@@ -69,7 +72,11 @@ pub fn infer(ix: &Index, w: &Where, file: u32, offset: usize) -> Option<Guess> {
     }
     let near = match how {
         Access::Bare => local(ix, file, offset, &w.name).or_else(|| template_parameter(ix, file, offset, &w.name)),
-        Access::Scoped => listed(ix, w),
+        Access::Scoped => {
+            let owner = receiver(src, offset);
+            let dependent = std::str::from_utf8(owner).ok().filter(|o| !o.is_empty()).and_then(|o| template_parameter(ix, file, offset, o));
+            dependent.or_else(|| listed(ix, w))
+        }
         Access::Member => None,
     };
     near.map(|s| Guess::At(s, how == Access::Scoped, vec![])).or_else(|| vote(ix, w, file, how, called, receiver(src, offset)))
@@ -108,7 +115,7 @@ fn template_parameter(ix: &Index, file: u32, offset: usize, name: &str) -> Optio
     let named = |&i: &usize| {
         let before = src[..i].trim_ascii_end();
         let before = before.strip_suffix(b"...").unwrap_or(before).trim_ascii_end();
-        let keyword = [&b"typename"[..], b"class"].iter().any(|k| before.strip_suffix(*k).is_some_and(|b| matches!(b.trim_ascii_end().last(), Some(b'<' | b','))));
+        let keyword = [&b"typename"[..], b"class"].iter().any(|k| before.strip_suffix(*k).is_some_and(|b| matches!(b.trim_ascii_end().last(), Some(b'<' | b',' | b'>'))));
         keyword && word_at(src, i).len() == name.len() && matches!(src[i + name.len()..].trim_ascii_start().first(), Some(b',' | b'>' | b'='))
     };
     memchr::memmem::rfind_iter(&src[..offset + name.len()], name).find(named).map(|i| (file, i))
