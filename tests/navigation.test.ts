@@ -65,6 +65,22 @@ test('a standard library include opens libc++', async t => {
   await reader.waitForFile('third_party/libc++/src/include/optional');
 });
 
+const INCLUDES = [
+  { from: 'src/builtins/builtins-intl.cc', line: '#include "unicode/brkiter.h"', word: 'brkiter', to: 'third_party/icu/source/common/unicode/brkiter.h' },
+  { from: 'src/base/platform/platform-posix.cc', line: '#include <pthread.h>', word: 'pthread', to: 'build/linux/debian_bullseye_amd64-sysroot/usr/include/pthread.h' },
+  { from: 'src/builtins/builtins-definitions.h', line: '#include "torque-generated/builtin-definitions.h"', word: 'torque', to: 'out/x64.index/gen/torque-generated/builtin-definitions.h' },
+];
+
+for (const { from, line, word, to } of INCLUDES) {
+  test(`an include in ${from} opens the header the compiler reads`, async t => {
+    const reader = await openReader(t, `/${from}`);
+    const at = await reader.lineOf(line);
+    await reader.goto(`/${from}#L${at}`);
+    await reader.clickWord(at, word);
+    await reader.waitForFile(to);
+  });
+}
+
 test('companion files are listed and O cycles through them', async t => {
   const reader = await openReader(t, '/src/maglev/maglev-ir.h');
   const { page } = reader;

@@ -412,14 +412,14 @@
 
   // src/ui/lineage.tsx
   function treeOf(derived) {
-    const roots = [], path = [];
+    const roots2 = [], path = [];
     for (const { depth: depth2, class: def } of derived) {
       const node = { def, kids: [] };
       path.length = depth2 - 1;
-      (path[depth2 - 2]?.kids ?? roots).push(node);
+      (path[depth2 - 2]?.kids ?? roots2).push(node);
       path[depth2 - 1] = node;
     }
-    return sorted(roots);
+    return sorted(roots2);
   }
   var size = (n) => n.kids.reduce((s, k) => s + 1 + size(k), 0);
   function sorted(nodes) {
@@ -440,7 +440,7 @@
     ] }) });
   }
   function LineageView({ lineage }) {
-    const roots = treeOf(lineage.derived), chain = [...lineage.bases].reverse();
+    const roots2 = treeOf(lineage.derived), chain = [...lineage.bases].reverse();
     return /* @__PURE__ */ jsxs("div", { class: "lineage", children: [
       /* @__PURE__ */ jsx("h3", { children: "Herda de" }),
       chain.length ? /* @__PURE__ */ jsxs("p", { class: "lineage-chain", children: [
@@ -458,7 +458,7 @@
         "Herdada por",
         /* @__PURE__ */ jsx("span", { children: lineage.derived.length + lineage.more || "" })
       ] }),
-      roots.length ? /* @__PURE__ */ jsx("ul", { class: "lineage-tree", children: roots.map((n) => /* @__PURE__ */ jsx(Branch, { node: n })) }) : /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
+      roots2.length ? /* @__PURE__ */ jsx("ul", { class: "lineage-tree", children: roots2.map((n) => /* @__PURE__ */ jsx(Branch, { node: n })) }) : /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
         "Nenhuma classe herda de ",
         lineage.class.name,
         "."
@@ -783,13 +783,131 @@
   }
   var isCompilerName = (word) => lessonFor(word) !== void 0;
 
+  // src/data/torque.ts
+  var DOCS = "https://v8.dev/docs/torque";
+  var lesson2 = (title2, text, ref = DOCS) => ({ title: title2, text, ref });
+  var LABELS = lesson2(
+    "labels, goto, otherwise",
+    "Saídas alternativas de uma macro. A macro declara labels NotSmi e, lá dentro, goto NotSmi sai por esse caminho. Quem chama diz para onde ir com otherwise, como em Cast<Smi>(x) otherwise Bailout. É assim que o Torque trata o caso que falhou, como um cast que não deu certo, sem exceções e sem custo no caminho rápido."
+  );
+  var TRY = lesson2(
+    "try e label",
+    "try { ... } label Falhou { ... } cria um label local: qualquer goto Falhou, ou otherwise Falhou, dentro do try pula para o bloco do label. Não tem nada a ver com exceções do JavaScript; é só um alvo de salto. O label pode receber valores, como label Falhou(motivo: Smi)."
+  );
+  var BITFIELD = lesson2(
+    "bitfield struct",
+    "Descreve campos empacotados nos bits de um inteiro: bitfield struct Flags extends uint32 { is_strict: bool: 1 bit; kind: FunctionKind: 5 bit; }. Cada campo vira uma classe BitField do C++ (src/base/bit-field.h) com encode, decode e update, e no Torque é lido como um campo comum."
+  );
+  var IMPLICIT = lesson2(
+    "implicit",
+    "Parâmetros implicit, num parêntese antes dos normais, são passados sozinhos: quem chama não os escreve, e o Torque pega do escopo de quem chama uma variável com o mesmo nome. Quase sempre é o context, que assim não precisa aparecer em cada chamada."
+  );
+  var IF = lesson2(
+    "@if e @ifnot",
+    "Liga ou desliga uma declaração, um campo ou um trecho conforme uma flag de build, como @if(V8_ENABLE_WEBASSEMBLY). É o #ifdef do Torque: o que está desligado não existe no código gerado daquele build."
+  );
+  var TORQUE = {
+    macro: lesson2(
+      "macro",
+      "Um trecho de código que é copiado para dentro de quem o chama, como uma função inline do C++. No código gerado vira uma função C++ com sufixo de tipos, como UnsafeCast_Symbol_0, que constrói o grafo do CodeStubAssembler. Não existe sozinha no binário; por isso pode receber e devolver structs, constexpr e labels."
+    ),
+    builtin: lesson2(
+      "builtin",
+      "Uma função compilada uma vez para código de máquina, com entrada própria na tabela de builtins do isolate. Ao contrário de uma macro, não é copiada: quem chama faz uma chamada de verdade. Gera um TF_BUILTIN no C++. Os parâmetros e o retorno precisam caber em registradores, ou seja, valores tagged ou inteiros simples.",
+      "https://v8.dev/docs/torque-builtins"
+    ),
+    javascript: lesson2(
+      "javascript builtin",
+      "Um builtin que segue a convenção de chamada do JavaScript, e por isso pode ser instalado como uma função JS, como Array.prototype.at. Recebe os argumentos JS e, pelo js-implicit, o context, o receiver (o this), o target e o newTarget.",
+      "https://v8.dev/docs/torque-builtins"
+    ),
+    transitioning: lesson2(
+      "transitioning",
+      "Avisa que a macro ou o builtin pode rodar JavaScript qualquer (getters, proxies, valueOf) ou mudar o map de objetos. O Torque não deixa chamar algo transitioning de dentro de algo que não seja, então quem lê sabe exatamente onde as suposições sobre os objetos podem deixar de valer."
+    ),
+    implicit: IMPLICIT,
+    "js-implicit": lesson2(
+      "js-implicit",
+      "Os parâmetros que a convenção do JavaScript passa por fora da lista de argumentos: context, receiver (o this), target (a própria função) e newTarget. Um javascript builtin declara só os que usa.",
+      "https://v8.dev/docs/torque-builtins"
+    ),
+    extern: lesson2(
+      "extern",
+      "Declara algo que existe fora do Torque, em C++: uma macro do CodeStubAssembler, uma função do runtime, um builtin escrito em CSA, uma classe ou um enum. O Torque só confia na assinatura; o clique leva à implementação em C++."
+    ),
+    runtime: lesson2(
+      "runtime",
+      "Uma função do runtime em C++, escrita com RUNTIME_FUNCTION(Runtime_Nome) em src/runtime/. Chamar é caro: o código sai do builtin gerado e entra em C++. Por isso costuma aparecer no caminho lento."
+    ),
+    intrinsic: lesson2("intrinsic", "Uma operação que o próprio compilador do Torque implementa, escrita com %, como %RawDownCast ou %GetClassMapConstant. Não tem corpo em nenhum .tq."),
+    labels: LABELS,
+    goto: LABELS,
+    otherwise: LABELS,
+    label: TRY,
+    try: TRY,
+    typeswitch: lesson2(
+      "typeswitch",
+      "Um switch pelo tipo do valor em tempo de execução: typeswitch (x) { case (s: Smi): ... case (n: HeapNumber): ... case (Object): ... }. Cada case testa o tipo e já entrega a variável com o tipo mais estreito, sem precisar de cast."
+    ),
+    case: lesson2("case", "Um ramo do typeswitch: case (s: Smi) roda quando o valor é um Smi e liga s a ele com esse tipo."),
+    constexpr: lesson2(
+      "constexpr",
+      "Um valor conhecido quando o código é gerado, no build do V8, e não quando ele roda. constexpr int31 é um inteiro do C++ que vira constante no código de máquina. if constexpr escolhe o ramo na geração: o outro nem chega ao binário."
+    ),
+    type: lesson2(
+      "type",
+      "Declara um tipo do Torque, como type Smi extends StrongTagged generates 'TNode<Smi>' constexpr 'Smi'. extends diz o supertipo, generates diz o tipo C++ usado no código gerado e constexpr o tipo C++ dos valores conhecidos na geração. Um tipo pode ser a união de outros, como Smi | HeapNumber."
+    ),
+    generates: lesson2("generates", "Liga um tipo do Torque ao tipo C++ que o representa no código gerado, como 'TNode<Smi>'."),
+    extends: lesson2("extends", "O supertipo de um tipo ou de uma classe. Um valor do subtipo pode ser usado onde se espera o supertipo; o contrário precisa de Cast."),
+    class: lesson2(
+      "class",
+      "Descreve o layout de um objeto do heap do V8: os campos, os tipos e a ordem. O Torque gera a classe C++ TorqueGeneratedNome, com offsets, getters, setters, verificação e impressão, e a classe C++ escrita à mão herda dela. extern class diz que também existe uma classe C++ com esse nome."
+    ),
+    shape: lesson2(
+      "shape",
+      "Um layout de JSObject com campos dentro do próprio objeto, sem ser uma classe nova: não tem instance type nem map próprio. Serve para objetos como o de argumentos, que são JSObjects com um formato conhecido."
+    ),
+    struct: lesson2(
+      "struct",
+      "Um grupo de valores que não vive no heap: existe só em variáveis e registradores do código gerado. Serve para devolver vários valores de uma macro, como IteratorRecord. No C++ gerado vira TorqueStructNome."
+    ),
+    weak: lesson2("weak", "Um campo ou tipo que pode guardar uma referência fraca: o coletor de lixo pode limpar o objeto apontado, e o campo vira cleared."),
+    transient: lesson2(
+      "transient",
+      "Um tipo cuja garantia vale só até rodar algo transitioning. FastJSArray é transient: depois de chamar JavaScript qualquer, o array pode ter deixado de ser rápido, e o Torque não deixa mais usar a variável com esse tipo."
+    ),
+    deferred: lesson2("deferred", "Marca um bloco como caminho raro. O código gerado o coloca longe do caminho rápido, o que ajuda o cache de instruções."),
+    tail: lesson2("tail", "Chamada de cauda: tail Foo(...) termina o builtin atual e passa a vez para Foo, que devolve direto para quem chamou. Não ocupa outro quadro na pilha."),
+    let: lesson2("let", "Declara uma variável que pode ser reatribuída. Toda variável tem tipo, escrito ou deduzido do valor."),
+    const: lesson2("const", "Numa variável, não pode ser reatribuída. Num campo de classe, o campo não muda depois que o objeto é criado, e o Torque não gera setter para ele."),
+    namespace: lesson2("namespace", "Agrupa declarações, como no C++. No código gerado, os nomes ganham o namespace como prefixo."),
+    enum: lesson2("enum", "extern enum liga a um enum do C++, como ElementsKind, e deixa usar os valores no Torque. Um enum declarado só no Torque também gera o enum em C++."),
+    bitfield: BITFIELD,
+    bit: BITFIELD,
+    bits: BITFIELD,
+    operator: lesson2("operator", "Diz qual macro roda quando se usa um operador: extern operator '+' macro SmiAdd(Smi, Smi): Smi. Também existe operator '.campo' para acesso customizado a um campo."),
+    unreachable: lesson2("unreachable", "Diz que o ponto não pode ser alcançado. Se for, o processo cai com um erro fatal."),
+    never: lesson2("never", "O tipo de quem nunca volta normalmente: uma macro que sempre sai por goto, lança erro ou cai."),
+    dcheck: lesson2("dcheck", "Verifica a condição só em builds de debug; no release some. Para a verificação que vale sempre, use check."),
+    check: lesson2("check", "Verifica a condição em todo build e derruba o processo se ela for falsa."),
+    static_assert: lesson2("static_assert", "Verifica a condição na geração do código, com valores constexpr. Se falhar, o build do V8 para."),
+    debug: lesson2("debug", "Em builds de debug, para o programa como um breakpoint quando chega aqui."),
+    "@export": lesson2("@export", "Torna a macro chamável do C++: o código gerado ganha uma função em exported-macros-assembler.h, que o código CSA escrito à mão pode usar."),
+    "@abstract": lesson2("@abstract", "Uma classe que nunca é criada diretamente, só as que herdam dela."),
+    "@if": IF,
+    "@ifnot": IF
+  };
+
   // src/reader/lesson.tsx
   var KEYWORD = 1;
   var STRING = 2;
   var COMMENT = 3;
   var PREPROC = 5;
   var CPP_FILE = /\.(cc|cpp|cxx|c|h|hh|hpp|inc)$/;
-  var teaches = (path) => CPP_FILE.test(path) || path.startsWith("third_party/libc++/");
+  var isTorque = (path) => path.endsWith(".tq");
+  var teaches = (path) => isTorque(path) || CPP_FILE.test(path) || path.startsWith("third_party/libc++/");
+  var lessonOf = (path, word) => isTorque(path) ? TORQUE[word] : LESSONS[word];
   function tokenAt(file, offset) {
     const t = firstToken(file, offset) * 2, start = file.tokens[t];
     if (t >= file.tokens.length || start > offset) return null;
@@ -805,8 +923,25 @@
     if (!/^\s*(\(|\{|mutable\b|->|noexcept\b|constexpr\b)/.test(s.slice(close + 1))) return null;
     return taught("lambda", open2, close - open2 + 1);
   }
+  function torqueAt(file, line, s, i) {
+    const token = tokenAt(file, lineStart(file, line) + i);
+    if (token?.cls === STRING || token?.cls === COMMENT || !isWord(s[i])) return null;
+    let a = i, b = i;
+    while (isWord(s[a - 1])) a--;
+    while (isWord(s[b])) b++;
+    const word = s.slice(a, b), at2 = (key, col, len) => TORQUE[key] ? { lesson: TORQUE[key], col, len } : null;
+    if (word === "js" && s.startsWith("-implicit", b)) return at2("js-implicit", a, b - a + 9);
+    if (word === "implicit" && s.slice(a - 3, a) === "js-") return at2("js-implicit", a - 3, b - a + 3);
+    if (s[a - 1] === "@") return at2(`@${word}`, a - 1, b - a + 1);
+    if (word === "javascript" && !/^\s+builtin\b/.test(s.slice(b))) return null;
+    if (word === "builtin" && /\bjavascript\s+$/.test(s.slice(0, a))) return at2("javascript", a, b - a);
+    const statement = word === "dcheck" || word === "check" || word === "static_assert" || word === "debug";
+    if (statement && !/^\s*[(;]/.test(s.slice(b))) return null;
+    return token?.cls === KEYWORD || statement || word === "bit" || word === "bits" ? at2(word, a, b - a) : null;
+  }
   function lessonAt(file, line, s, i) {
     if (!teaches(file.path) || i >= s.length) return null;
+    if (isTorque(file.path)) return torqueAt(file, line, s, i);
     const base = lineStart(file, line), token = tokenAt(file, base + i);
     if (token?.cls === STRING || token?.cls === COMMENT) return null;
     if (token?.cls === PREPROC) {
@@ -837,10 +972,10 @@
   }
   var CODE = /(\[\[[^\]]*\]\]|#\w+|\[[&=\w, *]*\]|\b\w+(?:::~?\w+)+(?:\(\))?|\b__\w+(?:\(\([^)]*\)\)|\(\))?|\b_[A-Z]\w*|\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b|\b\w+\(\))/;
   var prose = (text) => text.split(CODE).map((part, i) => i % 2 ? /* @__PURE__ */ jsx("code", { children: part }) : part);
-  var LessonCard = ({ lesson: lesson2 }) => /* @__PURE__ */ jsxs("div", { class: "lesson", children: [
-    /* @__PURE__ */ jsx("p", { class: "lesson-head", children: /* @__PURE__ */ jsx("code", { children: lesson2.title }) }),
-    /* @__PURE__ */ jsx("p", { class: "lesson-text", children: prose(lesson2.text) }),
-    /* @__PURE__ */ jsx("p", { children: /* @__PURE__ */ jsx("a", { href: lesson2.ref, target: "_blank", rel: "noreferrer", children: "cppreference" }) })
+  var LessonCard = ({ lesson: lesson3 }) => /* @__PURE__ */ jsxs("div", { class: "lesson", children: [
+    /* @__PURE__ */ jsx("p", { class: "lesson-head", children: /* @__PURE__ */ jsx("code", { children: lesson3.title }) }),
+    /* @__PURE__ */ jsx("p", { class: "lesson-text", children: prose(lesson3.text) }),
+    /* @__PURE__ */ jsx("p", { children: /* @__PURE__ */ jsx("a", { href: lesson3.ref, target: "_blank", rel: "noreferrer", children: lesson3.ref.includes("cppreference") ? "cppreference" : "v8.dev" }) })
   ] });
 
   // src/reader/blame.tsx
@@ -1381,17 +1516,17 @@ ${f.path}:${f.line}`, children: [
     card.replaceChildren(node);
     placeCard(r);
   }
-  function pinLesson(lesson2, line, col) {
+  function pinLesson(lesson3, line, col) {
     hideCard();
     hoverAt = `pin:${line}:${col}`;
-    showLesson(lesson2, hoverAt, columnRect(line, col));
+    showLesson(lesson3, hoverAt, columnRect(line, col));
     pinned = true;
     card.classList.add("pinned");
   }
-  function showLesson(lesson2, key, r) {
+  function showLesson(lesson3, key, r) {
     if (hoverAt !== key) return;
     card.className = "teaching";
-    card.replaceChildren(/* @__PURE__ */ jsx(LessonCard, { lesson: lesson2 }));
+    card.replaceChildren(/* @__PURE__ */ jsx(LessonCard, { lesson: lesson3 }));
     placeCard(r);
   }
   var columnRect = (line, col) => {
@@ -1401,8 +1536,8 @@ ${f.path}:${f.line}`, children: [
   var lessonInExcerpt = (el) => {
     const token = closest(el instanceof Element ? el : null, "#page figure i:is(.t1, .t5)"), path = token?.closest("figure")?.dataset.path;
     if (!token || !path || !teaches(path)) return null;
-    const lesson2 = LESSONS[(token.textContent ?? "").replace(/\s+/g, "")];
-    return lesson2 ? { token, path, lesson: lesson2 } : null;
+    const lesson3 = lessonOf(path, (token.textContent ?? "").replace(/\s+/g, ""));
+    return lesson3 ? { token, path, lesson: lesson3 } : null;
   };
   function listenForCards() {
     document.addEventListener("pointerdown", (e) => {
@@ -1458,11 +1593,58 @@ ${f.path}:${f.line}`, children: [
   }
 
   // src/reader/follow.ts
+  var SEARCH = [
+    "",
+    "include/",
+    "GEN",
+    "third_party/libc++/src/include/",
+    "third_party/libc++abi/src/include/",
+    "third_party/llvm-build/Release+Asserts/lib/clang/VERSION/include/",
+    "build/linux/debian_bullseye_amd64-sysroot/usr/include/x86_64-linux-gnu/",
+    "build/linux/debian_bullseye_amd64-sysroot/usr/include/",
+    "third_party/icu/source/common/",
+    "third_party/icu/source/i18n/",
+    "third_party/abseil-cpp/",
+    "third_party/highway/src/",
+    "third_party/fp16/src/include/",
+    "third_party/simdutf/",
+    "third_party/googletest/src/googletest/include/",
+    "third_party/googletest/src/googlemock/include/",
+    "third_party/inspector_protocol/",
+    "third_party/llvm-libc/src/",
+    "third_party/rust/chromium_crates_io/vendor/temporal_capi-v0_2/bindings/cpp/",
+    "third_party/rust/chromium_crates_io/vendor/icu_capi-v2/bindings/cpp/",
+    "src/"
+  ];
+  var roots;
+  function searchRoots() {
+    if (roots) return roots;
+    let gen = "", clang = "";
+    for (const p of repo.set) {
+      const g = /^out\/[^/]+\/gen\//.exec(p)?.[0];
+      if (g && (!gen || g.length < gen.length || g.length === gen.length && g < gen)) gen = g;
+      clang ||= /^third_party\/llvm-build\/Release\+Asserts\/lib\/clang\/([^/]+)\//.exec(p)?.[1] ?? "";
+    }
+    return roots = { gen, clang };
+  }
+  function includeTarget(name, from) {
+    const { gen, clang } = searchRoots(), bare = name.replace(/^(\.\.\/)+/, "");
+    const near = dirName(from) + name;
+    if (repo.set.has(near)) return near;
+    for (const root of SEARCH) {
+      const dir = root === "GEN" ? gen : root.replace("VERSION", clang);
+      if (root === "GEN" && !gen || root.includes("VERSION") && !clang) continue;
+      if (repo.set.has(dir + bare)) return dir + bare;
+    }
+    let best;
+    for (const p of repo.set) if (p.endsWith(`/${bare}`) && (!best || p.length < best.length)) best = p;
+    return best;
+  }
   var columnOf = (at2) => at2.col === void 0 ? {} : { col: at2.col };
   async function follow(at2, from, apart) {
     let target3;
     if (at2.include) {
-      const path = [at2.name, `include/${at2.name}`, dirName(from) + at2.name, `src/${at2.name}`, `third_party/libc++/src/include/${at2.name}`].find((p) => repo.set.has(p));
+      const path = includeTarget(at2.name, from);
       if (!path) return;
       target3 = urlOf(path);
     } else {
@@ -2906,7 +3088,7 @@ ${essentialOf(x).what}` : "")
     }
   );
   function openTorque(file) {
-    const line = view.range?.[0] ?? Math.max(1, Math.floor(scrolled() / LINE) + 1), origin = torqueAt(file, line);
+    const line = view.range?.[0] ?? Math.max(1, Math.floor(scrolled() / LINE) + 1), origin = torqueAt2(file, line);
     if (origin) visit(urlOf(origin[1], origin[2]));
   }
   var TorqueOpen = ({ file }) => /* @__PURE__ */ jsx("button", { type: "button", id: "torque-open", title: "Este arquivo é gerado pelo Torque: abrir a origem da linha atual", onClick: () => openTorque(file), children: "Abrir no .tq" });
@@ -4585,7 +4767,7 @@ print(add("a", 1));
   }
   var isDead = (file, line) => file.dead.some(([a, b]) => line >= a && line <= b);
   var CRSRC = /^https:\/\/crsrc\.org\/c\/v8\/([^?#\s]+)\?l=(\d+)/;
-  function torqueAt(file, line) {
+  function torqueAt2(file, line) {
     let lo = 0, hi = file.torque.length - 1, found = -1;
     while (lo <= hi) {
       const mid = lo + hi >> 1;

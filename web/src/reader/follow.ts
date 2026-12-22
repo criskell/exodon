@@ -10,11 +10,64 @@ import { hideCard, pinLesson } from './card.tsx';
 import { code, locate, pointAt, repaintMarks } from './code.ts';
 import { openRefs } from './refs.tsx';
 
+const SEARCH = [
+  '',
+  'include/',
+  'GEN',
+  'third_party/libc++/src/include/',
+  'third_party/libc++abi/src/include/',
+  'third_party/llvm-build/Release+Asserts/lib/clang/VERSION/include/',
+  'build/linux/debian_bullseye_amd64-sysroot/usr/include/x86_64-linux-gnu/',
+  'build/linux/debian_bullseye_amd64-sysroot/usr/include/',
+  'third_party/icu/source/common/',
+  'third_party/icu/source/i18n/',
+  'third_party/abseil-cpp/',
+  'third_party/highway/src/',
+  'third_party/fp16/src/include/',
+  'third_party/simdutf/',
+  'third_party/googletest/src/googletest/include/',
+  'third_party/googletest/src/googlemock/include/',
+  'third_party/inspector_protocol/',
+  'third_party/llvm-libc/src/',
+  'third_party/rust/chromium_crates_io/vendor/temporal_capi-v0_2/bindings/cpp/',
+  'third_party/rust/chromium_crates_io/vendor/icu_capi-v2/bindings/cpp/',
+  'src/',
+];
+
+let roots: { gen: string; clang: string } | undefined;
+
+function searchRoots() {
+  if (roots) return roots;
+  let gen = '',
+    clang = '';
+  for (const p of repo.set) {
+    const g = /^out\/[^/]+\/gen\//.exec(p)?.[0];
+    if (g && (!gen || g.length < gen.length || (g.length === gen.length && g < gen))) gen = g;
+    clang ||= /^third_party\/llvm-build\/Release\+Asserts\/lib\/clang\/([^/]+)\//.exec(p)?.[1] ?? '';
+  }
+  return (roots = { gen, clang });
+}
+
+export function includeTarget(name: string, from: string): string | undefined {
+  const { gen, clang } = searchRoots(),
+    bare = name.replace(/^(\.\.\/)+/, '');
+  const near = dirName(from) + name;
+  if (repo.set.has(near)) return near;
+  for (const root of SEARCH) {
+    const dir = root === 'GEN' ? gen : root.replace('VERSION', clang);
+    if ((root === 'GEN' && !gen) || (root.includes('VERSION') && !clang)) continue;
+    if (repo.set.has(dir + bare)) return dir + bare;
+  }
+  let best: string | undefined;
+  for (const p of repo.set) if (p.endsWith(`/${bare}`) && (!best || p.length < best.length)) best = p;
+  return best;
+}
+
 export const columnOf = (at: Spot) => (at.col === undefined ? {} : { col: at.col });
 export async function follow(at: Named, from: string, apart: boolean) {
   let target: string;
   if (at.include) {
-    const path = [at.name, `include/${at.name}`, dirName(from) + at.name, `src/${at.name}`, `third_party/libc++/src/include/${at.name}`].find(p => repo.set.has(p));
+    const path = includeTarget(at.name, from);
     if (!path) return;
     target = urlOf(path);
   } else {

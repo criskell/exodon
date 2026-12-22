@@ -40,7 +40,20 @@ const LAYERS: &[(&str, &str)] = &[
     ("test/", "Testes"),
 ];
 
-pub const VENDORED: &[(&str, &str)] = &[("third_party/libc++/src", "include/")];
+pub const VENDORED: &[(&str, &str)] = &[
+    ("third_party/libc++/src", "include/"),
+    ("third_party/icu", "source/common/unicode/"),
+    ("third_party/icu", "source/i18n/unicode/"),
+    ("third_party/abseil-cpp", "absl/"),
+    ("third_party/highway/src", "hwy/"),
+    ("third_party/fp16/src", "include/"),
+    ("third_party/simdutf", "."),
+    ("third_party/googletest/src", "googletest/include/"),
+    ("third_party/googletest/src", "googlemock/include/"),
+    ("third_party/llvm-libc/src", "shared/"),
+    ("third_party/rust", "chromium_crates_io/vendor/temporal_capi-v0_2/bindings/cpp/"),
+    ("third_party/rust", "chromium_crates_io/vendor/icu_capi-v2/bindings/cpp/"),
+];
 pub const LIBCXX: &str = "third_party/libc++/src/include/";
 const SYSTEM: &[&str] = &[LIBCXX, "third_party/libc++abi/src/include/", "build/linux/debian_bullseye_amd64-sysroot/usr/include/", "third_party/llvm-build/Release+Asserts/lib/clang/"];
 
