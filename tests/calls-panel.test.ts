@@ -10,10 +10,15 @@ async function openCalls(t: Parameters<typeof openReader>[0], path: string, text
   reader.page.setDefaultTimeout(15000);
   const line = await reader.lineOf(text);
   await reader.goto(`/${path}#L${line}`);
-  const { x, y } = await reader.positionOf(line, name);
-  await reader.page.mouse.move(x, y);
-  await reader.page.keyboard.press('c');
-  await reader.page.waitForSelector(READY);
+  const panel = reader.page.locator(READY);
+  for (let tries = 0; tries < 10 && !(await panel.isVisible()); tries++) {
+    const { x, y } = await reader.positionOf(line, name);
+    await reader.page.mouse.move(0, 0);
+    await reader.page.mouse.move(x, y, { steps: 2 });
+    await reader.page.keyboard.press('c');
+    await panel.waitFor({ timeout: 3000 }).catch(() => {});
+  }
+  await panel.waitFor();
   return reader;
 }
 

@@ -115,6 +115,17 @@ class Reader {
     return this.page.evaluate(path => tree.items.some(item => item.path === path || item.files?.some(file => file[1] === path)), path);
   }
 
+  async hoverUntil(line: number, word: string, selector: string) {
+    const shown = this.page.locator(selector);
+    for (let tries = 0; tries < 10 && !(await shown.isVisible()); tries++) {
+      const { x, y } = await this.positionOf(line, word);
+      await this.page.mouse.move(0, 0);
+      await this.page.mouse.move(x, y, { steps: 2 });
+      await shown.waitFor({ timeout: 1500 }).catch(() => {});
+    }
+    await shown.waitFor();
+  }
+
   async waitForTreeItem(path: string, shown = true) {
     await this.page.waitForFunction(({ path, shown }) => tree.items.some(item => item.path === path || item.files?.some(file => file[1] === path)) === shown, { path, shown });
   }

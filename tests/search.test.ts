@@ -5,7 +5,9 @@ import { openReader } from './support/reader.ts';
 
 test('fuzzy search finds a symbol and Escape returns to the file', async t => {
   const reader = await openReader(t, '/src/heap/heap.cc');
+  reader.page.setDefaultTimeout(15000);
   await reader.page.keyboard.press('Control+p');
+  await reader.page.waitForFunction(() => document.activeElement?.id === 'q');
   await reader.page.keyboard.type('maggrabui');
   await reader.waitForText('.chosen', 'MaglevGraphBuilder');
   await reader.page.keyboard.press('Escape');
@@ -15,6 +17,7 @@ test('fuzzy search finds a symbol and Escape returns to the file', async t => {
 test('Enter opens the chosen file', async t => {
   const reader = await openReader(t, '/src/heap/heap.cc');
   await reader.page.keyboard.press('/');
+  await reader.page.waitForFunction(() => document.activeElement?.id === 'q');
   await reader.page.keyboard.type('array-at.tq');
   await reader.waitForText('.chosen', 'array-at.tq');
   await reader.page.keyboard.press('Enter');

@@ -13,9 +13,7 @@ for (const { title, file, from, word, lesson } of LESSONS) {
     const reader = await openReader(t, `/${file}`);
     const line = await reader.lineOf(from);
     await reader.goto(`/${file}#L${line}`);
-    const { x, y } = await reader.positionOf(line, word);
-    await reader.page.mouse.move(x, y);
-    await reader.page.waitForSelector('#card.teaching:not([hidden]) .lesson-head code');
+    await reader.hoverUntil(line, word, '#card.teaching:not([hidden]) .lesson-head code');
     assert.match((await reader.page.textContent('.lesson-head code')) ?? '', new RegExp(lesson.replace(/[[\]&]/g, '\\$&')));
   });
 }

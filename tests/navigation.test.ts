@@ -32,10 +32,9 @@ test('clicking a definition opens its page, and back restores the line', async t
 test('hovering a name shows a card that stays while the pointer is on it', async t => {
   const reader = await openReader(t, '/src/builtins/array-at.tq');
   const { page } = reader;
-  const { x, y } = await reader.positionOf(await reader.lineOf('ToObject_Inline'), 'ToObject_Inline');
-
-  await page.mouse.move(x, y);
-  await page.waitForSelector('#card:not([hidden])');
+  const line = await reader.lineOf('ToObject_Inline');
+  await reader.hoverUntil(line, 'ToObject_Inline', '#card:not([hidden])');
+  const { x } = await reader.positionOf(line, 'ToObject_Inline');
   assert.match((await page.textContent('#card')) ?? '', /ToObject_Inline/);
 
   const card = (await page.locator('#card').boundingBox())!;
