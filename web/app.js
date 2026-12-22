@@ -1132,16 +1132,16 @@
     ] });
   }
   function RowView({ row }) {
-    const f = row.edge.fun, scope = shortScope(f.scope), loop = recursive(row), can = expandable(row), chosen = state.chosen === row;
+    const f = row.edge.fun, scope = shortScope(f.scope), loop = recursive(row), can = expandable(row), chosen2 = state.chosen === row;
     return /* @__PURE__ */ jsxs(
       "div",
       {
-        class: `calls-row${chosen ? " on" : ""}`,
+        class: `calls-row${chosen2 ? " on" : ""}`,
         role: "treeitem",
         "data-key": row.key,
         "data-how": row.edge.how,
         "aria-level": row.depth + 1,
-        "aria-selected": chosen ? "true" : "false",
+        "aria-selected": chosen2 ? "true" : "false",
         "aria-expanded": can ? String(row.open) : false,
         "aria-busy": row.loading ? "true" : false,
         style: `--depth:${row.depth}`,
@@ -4506,6 +4506,26 @@ ${essentialOf(x).what}` : "")
     return graph.blocks.length ? graph : null;
   }
 
+  // src/lab/js.ts
+  var WORDS = new Set(
+    "async await break case catch class const continue debugger default delete do else export extends false finally for function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while with yield".split(
+      " "
+    )
+  );
+  var TOKEN = /(\/\/.*)|(\/\*[\s\S]*?(?:\*\/|$))|("(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|`(?:[^`\\]|\\.)*`?)|(\b\d[\d_]*(?:\.\d+)?(?:e[+-]?\d+)?n?\b|\b0x[\da-f]+\b)|([A-Za-z_$][\w$]*)(?=\s*\()|([A-Za-z_$][\w$]*)/gi;
+  function highlight(line) {
+    let html = "", at2 = 0, after = "";
+    for (const m of line.matchAll(TOKEN)) {
+      html += escapeHTML(line.slice(at2, m.index));
+      const [text, note, block, str, num, call, word] = m;
+      const cls = note || block ? 3 : str ? 2 : num ? 4 : WORDS.has(text) ? 1 : call || after === "function" ? 7 : word && /^[A-Z]/.test(word) ? 6 : 0;
+      html += cls ? `<i class="t${cls}">${escapeHTML(text)}</i>` : escapeHTML(text);
+      if (word || call) after = text;
+      at2 = m.index + text.length;
+    }
+    return html + escapeHTML(line.slice(at2));
+  }
+
   // src/pages/run.tsx
   var EXAMPLES = [
     {
@@ -4577,49 +4597,36 @@ print(count(10000000));
     const at2 = run.reasons[reason];
     return at2 ? /* @__PURE__ */ jsx("a", { class: "lab-reason", href: urlOf(at2.path, at2.line), title: `${at2.path}:${at2.line}`, children: reason }) : /* @__PURE__ */ jsx("code", { class: "lab-reason", children: reason });
   }
-  function Step({ step: step2, first, run }) {
-    if (step2.kind === "up") {
-      const name = TIERS2[step2.tier].name, osr = step2.osr && /* @__PURE__ */ jsxs(Fragment, { children: [
-        " ",
-        /* @__PURE__ */ jsx("abbr", { title: SECTIONS2.osr, children: "no meio do laço (OSR)" })
-      ] });
-      return /* @__PURE__ */ jsxs("li", { class: "up", "data-tier": step2.tier, children: [
-        first ? /* @__PURE__ */ jsxs(Fragment, { children: [
-          "Ficou ",
-          /* @__PURE__ */ jsx("abbr", { title: TIER_REASONS[step2.reason] ?? step2.reason, children: "quente" }),
-          " e foi otimizada pelo ",
-          /* @__PURE__ */ jsx("b", { title: TIERS2[step2.tier].what, children: name })
-        ] }) : /* @__PURE__ */ jsxs(Fragment, { children: [
-          "Otimizada de novo pelo ",
-          /* @__PURE__ */ jsx("b", { title: TIERS2[step2.tier].what, children: name })
-        ] }),
-        osr,
-        " em ",
-        ms(step2.ms),
-        "."
-      ] });
-    }
-    return /* @__PURE__ */ jsxs("li", { class: "down", children: [
-      /* @__PURE__ */ jsx("b", { class: "warn", title: `${SECTIONS2.deopt} Desotimização ${DEOPT_KINDS[step2.how] ?? step2.how}.`, children: "Desotimizou" }),
-      step2.tier ? ` do ${TIERS2[step2.tier].name}. ` : ". ",
-      deoptReason(step2.reason) ?? step2.reason,
-      " Voltou ao bytecode no ponto ",
-      step2.offset,
-      ".",
-      /* @__PURE__ */ jsxs("span", { class: "lab-cite", children: [
-        "Motivo no V8: ",
-        /* @__PURE__ */ jsx(Reason, { reason: step2.reason, run })
-      ] })
-    ] });
-  }
-  function Track({ steps }) {
+  var reachedOf = (steps) => {
     const reached = /* @__PURE__ */ new Set(["ignition"]);
     for (const s of steps) if (s.kind === "up") reached.add(s.tier);
-    const fell = new Set(steps.flatMap((s) => s.kind === "down" && s.tier ? [s.tier] : []));
-    const shown2 = ORDER.filter((key) => reached.has(key)), top = shown2[shown2.length - 1];
-    return /* @__PURE__ */ jsx("ol", { class: "lab-track", children: shown2.map((key) => /* @__PURE__ */ jsxs("li", { class: key === top ? "top" : "", "data-tier": key, title: TIERS2[key].what, children: [
-      TIERS2[key].name,
-      fell.has(key) && /* @__PURE__ */ jsx("span", { class: "warn", title: "Desotimizou deste nível", children: "↩" })
+    return ORDER.filter((key) => reached.has(key));
+  };
+  function Track({ steps }) {
+    const ups = new Map(steps.flatMap((s) => s.kind === "up" ? [[s.tier, s]] : []));
+    const firstUp = steps.find((s) => s.kind === "up");
+    return /* @__PURE__ */ jsx("ol", { class: "lab-track", children: reachedOf(steps).map((key) => {
+      const up = ups.get(key);
+      return /* @__PURE__ */ jsxs("li", { "data-tier": key, children: [
+        /* @__PURE__ */ jsx("abbr", { title: up && up === firstUp ? `${TIERS2[key].what} ${TIER_REASONS[up.reason] ?? ""}` : TIERS2[key].what, children: TIERS2[key].name }),
+        up && /* @__PURE__ */ jsx("span", { children: ms(up.ms) }),
+        up?.osr && /* @__PURE__ */ jsx("abbr", { title: SECTIONS2.osr, children: "OSR" })
+      ] });
+    }) });
+  }
+  function Falls({ steps, run }) {
+    const falls = steps.flatMap((s) => s.kind === "down" ? [s] : []);
+    return /* @__PURE__ */ jsx(Fragment, { children: falls.map((f) => /* @__PURE__ */ jsxs("p", { class: "lab-fall", children: [
+      /* @__PURE__ */ jsxs("b", { title: `${SECTIONS2.deopt} Desotimização ${DEOPT_KINDS[f.how] ?? f.how}.`, children: [
+        "Desotimizou",
+        f.tier ? ` do ${TIERS2[f.tier].name}` : ""
+      ] }),
+      " no bytecode @",
+      f.offset,
+      ". ",
+      deoptReason(f.reason) ?? "",
+      " ",
+      /* @__PURE__ */ jsx(Reason, { reason: f.reason, run })
     ] })) });
   }
   var nameLink = (name, at2, cls = "") => `<a data-name="${name}"${cls ? ` class="${cls}"` : ""} href="${at2.path === "src/interpreter/bytecodes.h" ? symbolURL(name) : urlOf(at2.path, at2.line)}">${name}</a>`;
@@ -4665,52 +4672,67 @@ print(count(10000000));
       /* @__PURE__ */ jsx("pre", { class: "lab-dump", html: kind === "bytecode" ? bytecodeHTML(text, run) : codeHTML(text, run) })
     ] });
   }
-  function Fn({ title: title2, sections, run }) {
-    const steps = story(sections), firstUp = steps.findIndex((s) => s.kind === "up");
-    const has = (kind) => sections.some((s) => s.kind === (kind === "graph" ? "maglev" : kind) && (kind !== "graph" || parseGraph(s.text)));
-    const views = VIEWS2.filter(([kind]) => has(kind));
-    const open2 = views.some(([k]) => k === "graph") ? "graph" : "";
-    return /* @__PURE__ */ jsxs("section", { class: "lab-fn", "data-fn": title2, children: [
-      /* @__PURE__ */ jsxs("div", { class: "lab-fn-head", children: [
-        /* @__PURE__ */ jsx("h3", { children: title2 ? /* @__PURE__ */ jsx("code", { children: title2 }) : "Script" }),
-        !title2 && /* @__PURE__ */ jsx("span", { title: SECTIONS2.top, children: "código fora de funções" }),
-        /* @__PURE__ */ jsx(Track, { steps })
-      ] }),
-      /* @__PURE__ */ jsxs("ul", { class: "lab-story", children: [
-        /* @__PURE__ */ jsxs("li", { class: "start", children: [
-          "Começou no ",
-          /* @__PURE__ */ jsx("b", { title: TIERS2.ignition.what, children: "Ignition" }),
-          ", interpretada."
-        ] }),
-        steps.map((step2, i) => /* @__PURE__ */ jsx(Step, { step: step2, first: i === firstUp, run })),
-        !steps.length && /* @__PURE__ */ jsx("li", { class: "calm", children: "Não ficou quente o bastante para ser otimizada." })
-      ] }),
-      views.length > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [
-        /* @__PURE__ */ jsx("div", { class: "order lab-views", role: "group", "aria-label": "Visões", children: views.map(([kind, label2]) => /* @__PURE__ */ jsx("button", { type: "button", "data-view": kind, "aria-pressed": String(kind === open2), children: label2 })) }),
-        views.map(([kind]) => /* @__PURE__ */ jsx("div", { class: "lab-view", "data-view": kind, hidden: kind !== open2, children: /* @__PURE__ */ jsx(View, { kind, sections, run }) }))
-      ] })
-    ] });
-  }
-  function Result({ run }) {
-    const printed = run.sections.filter((s) => s.kind === "output").map((s) => s.text).join("");
-    const fns = Map.groupBy(
+  var fnLine = (code2, title2) => {
+    if (!title2) return 0;
+    const name = title2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const at2 = code2.search(new RegExp(`function\\s*\\*?\\s*${name}\\b|\\b${name}\\s*[=:]\\s*(?:async\\s*)?(?:function|\\()`));
+    return at2 < 0 ? 0 : code2.slice(0, at2).split("\n").length;
+  };
+  function functionsOf(run, code2) {
+    const groups = Map.groupBy(
       run.sections.filter((s) => s.kind !== "output"),
       (s) => s.title
     );
-    const order2 = [...fns.keys()].sort((a, b) => +!a - +!b);
-    return /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsxs("h2", { class: "part lab-head", children: [
-        /* @__PURE__ */ jsx("span", { children: "Saída" }),
-        /* @__PURE__ */ jsxs("span", { class: "lab-status", children: [
-          run.timeout ? "Passou de 10 s e foi encerrado." : `Rodou em ${run.ms.toLocaleString("pt-BR")} ms.`,
-          run.truncated && " A saída foi cortada."
-        ] })
+    return [...groups].map(([title2, sections]) => ({ title: title2, sections, steps: story(sections), line: fnLine(code2, title2) })).sort((a, b) => +!a.title - +!b.title || a.line - b.line);
+  }
+  var level = (fn) => ORDER.indexOf(reachedOf(fn.steps).at(-1));
+  var fell = (fn) => fn.steps.some((s) => s.kind === "down");
+  var fnName = (fn) => fn.title || "Script";
+  function Detail({ fn, run }) {
+    const has = (kind) => fn.sections.some((s) => s.kind === (kind === "graph" ? "maglev" : kind) && (kind !== "graph" || parseGraph(s.text)));
+    const views = VIEWS2.filter(([kind]) => has(kind)), open2 = views[0]?.[0] ?? "";
+    return /* @__PURE__ */ jsxs("section", { class: "lab-fn", "data-fn": fn.title, children: [
+      /* @__PURE__ */ jsxs("div", { class: "lab-fn-head", children: [
+        /* @__PURE__ */ jsx("h2", { children: fn.title ? /* @__PURE__ */ jsx("code", { children: fn.title }) : /* @__PURE__ */ jsx("abbr", { title: SECTIONS2.top, children: "Script" }) }),
+        /* @__PURE__ */ jsx(Track, { steps: fn.steps }),
+        views.length > 0 && /* @__PURE__ */ jsx("div", { class: "order lab-views", role: "group", "aria-label": "Visões", children: views.map(([kind, label2]) => /* @__PURE__ */ jsx("button", { type: "button", "data-view": kind, "aria-pressed": String(kind === open2), children: label2 })) })
       ] }),
-      /* @__PURE__ */ jsx("div", { class: "lab-print", children: /* @__PURE__ */ jsx("pre", { children: printed || " " }) }),
-      order2.length > 0 && /* @__PURE__ */ jsx("h2", { class: "part", children: "Funções" }),
-      order2.map((t) => /* @__PURE__ */ jsx(Fn, { title: t, sections: fns.get(t), run }))
+      /* @__PURE__ */ jsx(Falls, { steps: fn.steps, run }),
+      !fn.steps.length && /* @__PURE__ */ jsx("p", { class: "lab-calm", children: "Não ficou quente o bastante para ser otimizada: rodou só no Ignition." }),
+      views.map(([kind]) => /* @__PURE__ */ jsx("div", { class: "lab-view", "data-view": kind, hidden: kind !== open2, children: /* @__PURE__ */ jsx(View, { kind, sections: fn.sections, run }) }))
     ] });
   }
+  var fns = [];
+  var chosen = null;
+  function choose3(title2) {
+    const fn = fns.find((f) => f.title === title2);
+    if (!fn || !last) return;
+    chosen = title2;
+    for (const row of document.querySelectorAll("#lab-fns [data-fn]")) row.classList.toggle("on", row.dataset.fn === title2);
+    $("lab-out").replaceChildren(/* @__PURE__ */ jsx(Detail, { fn, run: last }));
+  }
+  var Side = ({ run }) => {
+    const printed = run.sections.filter((s) => s.kind === "output").map((s) => s.text).join("");
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("p", { class: "lab-side-head", children: "Funções" }),
+      /* @__PURE__ */ jsx("ul", { id: "lab-fns", children: fns.map((fn) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { type: "button", class: `${fn.title === chosen ? "on" : ""}${fell(fn) ? " fell" : ""}`, "data-fn": fn.title, onClick: () => choose3(fn.title), children: [
+        /* @__PURE__ */ jsx("span", { children: fnName(fn) }),
+        /* @__PURE__ */ jsx(
+          "em",
+          {
+            style: `width:${8 + level(fn) * 9}px`,
+            title: reachedOf(fn.steps).map((k) => TIERS2[k].name).join(" → ")
+          }
+        )
+      ] }) })) }),
+      /* @__PURE__ */ jsxs("p", { class: "lab-side-head", children: [
+        "Saída",
+        /* @__PURE__ */ jsx("span", { children: run.timeout ? "parou em 10 s" : `${run.ms.toLocaleString("pt-BR")} ms` })
+      ] }),
+      /* @__PURE__ */ jsx("pre", { class: "lab-print", children: printed || " " }),
+      run.truncated && /* @__PURE__ */ jsx("p", { class: "lab-calm", children: "A saída foi cortada." })
+    ] });
+  };
   var ROLE = { ignition: "Ignition", maglev: "Maglev", turbofan: "TurboFan", codegen: "Codegen" };
   var NodeCard = ({ name, run, op }) => {
     const def = run.names[name], roles = run.roles?.[name] ?? [], help = op ? bytecodeHelp(name) : void 0;
@@ -4727,9 +4749,9 @@ print(count(10000000));
     ] });
   };
   function openView(tab) {
-    const fn = tab.closest(".lab-fn"), on = tab.getAttribute("aria-pressed") !== "true";
+    const fn = tab.closest(".lab-fn");
     for (const t of fn.querySelectorAll(".lab-views [data-view]")) {
-      const shown2 = on && t === tab;
+      const shown2 = t === tab;
       t.setAttribute("aria-pressed", String(shown2));
       fn.querySelector(`.lab-view[data-view="${t.dataset.view}"]`).hidden = !shown2;
     }
@@ -4754,22 +4776,50 @@ print(count(10000000));
       if (tab) openView(tab);
     });
   }
+  function notes(code2) {
+    const at2 = new Map(fns.filter((f) => f.line).map((f) => [f.line, f]));
+    return code2.split("\n").map((text, i) => {
+      const fn = at2.get(i + 1), tiers = fn && reachedOf(fn.steps);
+      const note = fn && tiers.length > 1 ? `<span class="lab-note${fell(fn) ? " fell" : ""}">${tiers.map((k) => TIERS2[k].name).join(" → ")}${fell(fn) ? " · desotimizou" : ""}</span>` : "";
+      return highlight(text) + note;
+    }).join("\n");
+  }
+  function repaint2() {
+    const area = $("lab-code");
+    if (!area) return;
+    const code2 = area.value, lines = code2.split("\n").length;
+    $("lab-lines").textContent = Array.from({ length: lines }, (_, i) => i + 1).join("\n");
+    $("lab-paint").innerHTML = `${notes(code2)}
+`;
+    area.style.height = `${lines * 24}px`;
+  }
   async function execute() {
     const code2 = $("lab-code")?.value ?? "", out = $("lab-out");
     if (!out) return;
     localStorage.lab = code2;
     asking2?.abort();
     const { signal: signal2 } = asking2 = new AbortController();
-    out.setAttribute("aria-busy", "true");
-    $("lab-run").textContent = "Executando…";
+    $("lab").setAttribute("aria-busy", "true");
     const answer = await fetch("/api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code2 }), signal: signal2 }).then(
       async (r) => r.ok ? r.json() : r.status === 404 ? "Não há um d8 compilado neste V8. Compile com o gn e o ninja em out/ e tente de novo." : r.status === 400 ? "O código passa de 200 KB." : `O servidor respondeu ${r.status}.`
     ).catch((e) => e.name === "AbortError" ? null : "Não consegui falar com o servidor.");
     if (signal2.aborted || answer === null || !$("lab-out")) return;
-    out.removeAttribute("aria-busy");
-    $("lab-run").replaceChildren("Executar", /* @__PURE__ */ jsx("kbd", { children: "Ctrl ↵" }));
-    last = typeof answer === "string" ? null : answer;
-    out.replaceChildren(typeof answer === "string" ? /* @__PURE__ */ jsx("p", { class: "lab-status fail", children: answer }) : /* @__PURE__ */ jsx(Result, { run: answer }));
+    $("lab").removeAttribute("aria-busy");
+    if (typeof answer === "string") {
+      last = null;
+      fns = [];
+      $("lab-side").replaceChildren();
+      out.replaceChildren(/* @__PURE__ */ jsx("p", { class: "lab-calm fail", children: answer }));
+      return repaint2();
+    }
+    last = answer;
+    fns = functionsOf(answer, code2);
+    const best = [...fns].sort((a, b) => level(b) - level(a) || +fell(b) - +fell(a))[0];
+    chosen = fns.some((f) => f.title === chosen) ? chosen : best?.title ?? null;
+    $("lab-side").replaceChildren(/* @__PURE__ */ jsx(Side, { run: answer }));
+    repaint2();
+    if (chosen !== null) choose3(chosen);
+    else out.replaceChildren();
   }
   function onKey2(e) {
     const area = e.currentTarget;
@@ -4779,45 +4829,44 @@ print(count(10000000));
     } else if (e.key === "Tab" && !e.shiftKey) {
       e.preventDefault();
       area.setRangeText("  ", area.selectionStart, area.selectionEnd, "end");
+      edited();
     }
   }
+  function edited() {
+    fns = fns.map((f) => ({ ...f, line: 0 }));
+    repaint2();
+  }
   function pick2(id) {
-    const chosen = EXAMPLES.find((x) => x.id === id);
-    if (!chosen) return;
-    const area = $("lab-code");
-    area.value = chosen.code;
-    number(area);
+    const chosenExample = EXAMPLES.find((x) => x.id === id);
+    if (!chosenExample) return;
+    $("lab-code").value = chosenExample.code;
     for (const b of document.querySelectorAll("#lab-example [data-example]")) b.setAttribute("aria-pressed", String(b.dataset.example === id));
+    chosen = null;
+    edited();
     execute();
   }
-  function number(area) {
-    const lines = area.value.split("\n").length;
-    $("lab-lines").textContent = Array.from({ length: lines }, (_, i) => i + 1).join("\n");
-    area.style.height = "0";
-    area.style.height = `${Math.max(area.scrollHeight, 110)}px`;
-  }
-  var Lab = () => /* @__PURE__ */ jsxs("div", { class: "lab", children: [
-    /* @__PURE__ */ jsx("h1", { children: "Laboratório" }),
-    /* @__PURE__ */ jsx("p", { class: "lead", children: "Rode JavaScript no d8 deste V8 e veja por quais níveis cada função passa: onde o V8 interpreta, onde otimiza e quando desiste da otimização." }),
-    /* @__PURE__ */ jsxs("div", { class: "lab-editor", children: [
-      /* @__PURE__ */ jsxs("div", { class: "lab-bar", children: [
-        /* @__PURE__ */ jsx("div", { class: "order", id: "lab-example", role: "group", "aria-label": "Exemplos", children: EXAMPLES.map((x) => /* @__PURE__ */ jsx("button", { type: "button", "data-example": x.id, "aria-pressed": "false", onClick: () => pick2(x.id), children: x.label })) }),
-        /* @__PURE__ */ jsxs("button", { type: "button", id: "lab-run", onClick: execute, children: [
-          "Executar",
-          /* @__PURE__ */ jsx("kbd", { children: "Ctrl ↵" })
+  var Tools = () => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx("div", { class: "order", id: "lab-example", role: "group", "aria-label": "Exemplos", children: EXAMPLES.map((x) => /* @__PURE__ */ jsx("button", { type: "button", "data-example": x.id, "aria-pressed": String(localStorage.lab === x.code), onClick: () => pick2(x.id), children: x.label })) }),
+    /* @__PURE__ */ jsx("button", { type: "button", id: "lab-run", title: "Executar (Ctrl+Enter)", onClick: execute, children: "Executar" })
+  ] });
+  var Lab = () => /* @__PURE__ */ jsxs("div", { class: "lab", id: "lab", children: [
+    /* @__PURE__ */ jsxs("div", { class: "lab-main", children: [
+      /* @__PURE__ */ jsxs("div", { class: "lab-code", children: [
+        /* @__PURE__ */ jsx("pre", { id: "lab-lines", "aria-hidden": "true" }),
+        /* @__PURE__ */ jsxs("div", { class: "lab-text", children: [
+          /* @__PURE__ */ jsx("pre", { id: "lab-paint", "aria-hidden": "true" }),
+          /* @__PURE__ */ jsx("textarea", { id: "lab-code", spellcheck: false, "aria-label": "Código JavaScript", onKeyDown: onKey2, onInput: edited, children: localStorage.lab || EXAMPLES[0].code })
         ] })
       ] }),
-      /* @__PURE__ */ jsxs("div", { class: "lab-text", children: [
-        /* @__PURE__ */ jsx("pre", { id: "lab-lines", "aria-hidden": "true" }),
-        /* @__PURE__ */ jsx("textarea", { id: "lab-code", spellcheck: false, "aria-label": "Código JavaScript", onKeyDown: onKey2, onInput: (e) => number(e.currentTarget), children: localStorage.lab || EXAMPLES[0].code })
-      ] })
+      /* @__PURE__ */ jsx("div", { id: "lab-out" })
     ] }),
-    /* @__PURE__ */ jsx("div", { id: "lab-out" })
+    /* @__PURE__ */ jsx("aside", { id: "lab-side" })
   ] });
   function lab(top) {
     begin();
-    page(/* @__PURE__ */ jsx(Lab, {}), "Laboratório", top);
-    number($("lab-code"));
+    page(/* @__PURE__ */ jsx(Lab, {}), "Laboratório", top, '<a href="/">v8</a><s>/</s>d8');
+    tools.value = /* @__PURE__ */ jsx(Tools, {});
+    repaint2();
     execute();
   }
 
@@ -5910,7 +5959,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
 
   // src/sidebar/Side.tsx
   var Tracked = () => /* @__PURE__ */ jsx("p", { id: "tracked", hidden: () => !marked.value.steps.length, children: () => /* @__PURE__ */ jsx("a", { href: symbolURL(marked.value.name), children: marked.value.name }) });
-  var Side = () => /* @__PURE__ */ jsxs(Fragment, { children: [
+  var Side2 = () => /* @__PURE__ */ jsxs(Fragment, { children: [
     /* @__PURE__ */ jsxs("form", { id: "top", role: "search", onSubmit: (e) => e.preventDefault(), children: [
       /* @__PURE__ */ jsxs("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: [
         /* @__PURE__ */ jsx("circle", { cx: "7", cy: "7", r: "4.3" }),
@@ -5928,7 +5977,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
     ] })
   ] });
   function mountSide() {
-    mount($("side"), /* @__PURE__ */ jsx(Side, {}));
+    mount($("side"), /* @__PURE__ */ jsx(Side2, {}));
   }
 
   // src/sidebar/index.ts

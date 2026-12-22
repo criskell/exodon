@@ -68,6 +68,9 @@ interface Drawn {
   'lab-code': HTMLTextAreaElement;
   'uses-filter': HTMLInputElement;
   'lab-lines': HTMLPreElement;
+  'lab-paint': HTMLPreElement;
+  'lab-side': HTMLElement;
+  lab: HTMLDivElement;
   'lab-out': HTMLDivElement;
   'lab-run': HTMLButtonElement;
   's-within': HTMLInputElement;
