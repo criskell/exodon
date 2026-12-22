@@ -18,8 +18,11 @@ export function pickStage(dir: string) {
   rail.dir = dir;
   drawSide();
 }
+const indexOfHere = () => PROJECTS[here.value ?? 'v8'];
+
 export function drawSide() {
-  here.value = ownerOf(decodeURIComponent(location.pathname).slice(1)) ?? here.peek();
+  const address = decodeURIComponent(location.pathname).slice(1);
+  here.value = address ? (ownerOf(address) ?? here.peek()) : null;
   const path = decodeURIComponent(location.pathname)
     .slice(1)
     .replace(/\/$/, '')
@@ -139,17 +142,17 @@ export const Rail = () => (
     </button>
     <div id="stages">
       {() =>
-        RAIL_OF[here.value].map(([name, label, dir]) => (
+        (here.value ? RAIL_OF[here.value] : []).map(([name, label, dir]) => (
           <button type="button" data-dir={dir} data-name={label} aria-label={label} onClick={() => openStage(dir)}>
             <Icon name={name} />
           </button>
         ))
       }
     </div>
-    <a id="all-bytecodes" href={() => `/${PROJECTS[here.value].indexPage}`} data-name={() => PROJECTS[here.value].indexTitle} aria-label={() => PROJECTS[here.value].indexTitle}>
+    <a id="all-bytecodes" hidden={() => !here.value} href={() => `/${indexOfHere().indexPage}`} data-name={() => indexOfHere().indexTitle} aria-label={() => indexOfHere().indexTitle}>
       <Icon name="bytes" />
     </a>
-    <a id="lab" href="/run" data-name="Laboratório" aria-label="Laboratório">
+    <a id="lab" hidden={() => here.value !== 'v8'} href="/run" data-name="Laboratório" aria-label="Laboratório">
       <Icon name="play" />
     </a>
     <button

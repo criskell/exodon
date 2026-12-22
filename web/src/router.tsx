@@ -1,9 +1,10 @@
+import { isProjectName } from './project.ts';
 import { drawRev } from './reader/rev.tsx';
 import { booted } from './boot.ts';
 import { load } from './model/source.ts';
 import { bytecodes } from './pages/bytecodes.tsx';
 import { directory } from './pages/folder.tsx';
-import { home } from './pages/home.tsx';
+import { home, projectHome } from './pages/home.tsx';
 import { lab } from './pages/run.tsx';
 import { symbol } from './pages/symbol.tsx';
 import { hideCard } from './reader/card.tsx';
@@ -116,6 +117,7 @@ export function route(state?: Visited | null): unknown {
     $('q').value = '';
   }
   if (!path) return home(top);
+  if (isProjectName(path)) return projectHome(path, top);
   if (path === 'search') return openSearch(params, top);
   if (path === 'bytecodes' || path === 'syscalls') return bytecodes(top);
   if (path === 'run' || path === 'lab') return lab(top);
@@ -128,7 +130,7 @@ export function route(state?: Visited | null): unknown {
 }
 export let saveTimer = 0;
 
-export const isPage = (path: string) => !path || /^(search|bytecodes|syscalls|run|lab|symbol\/.*|.*\/)$/.test(path);
+export const isPage = (path: string) => !path || isProjectName(path) || /^(search|bytecodes|syscalls|run|lab|symbol\/.*|.*\/)$/.test(path);
 
 export function listenToNavigation() {
   addEventListener('popstate', e => {

@@ -12,7 +12,7 @@
       document.documentElement.classList.toggle('side', innerWidth > 900 && localStorage.side !== '0');
       window.early = (() => {
         const path = decodeURIComponent(location.pathname).slice(1);
-        return path && !/[?&]rev=/.test(location.search) && !/^(search|bytecodes|syscalls|run|lab|symbol\/.*|.*\/)$/.test(path)
+        return path && !/[?&]rev=/.test(location.search) && !/^(v8|linux|search|bytecodes|syscalls|run|lab|symbol\/.*|.*\/)$/.test(path)
           ? { path, response: fetch('/api/file?path=' + encodeURIComponent(path)) }
           : null;
       })();

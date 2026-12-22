@@ -1490,6 +1490,68 @@ v8-art {
   width: 54%;
   height: 430px;
 }
+.products {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 20px;
+  margin-top: 44px;
+}
+.product {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-height: 460px;
+  padding: 28px 28px 24px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--soft);
+  text-decoration: none;
+  overflow: hidden;
+  transition:
+    border-color 0.2s,
+    background 0.2s;
+}
+.product:hover {
+  border-color: var(--edge);
+  background: var(--raise);
+}
+.product v8-art {
+  position: relative;
+  inset: auto;
+  z-index: 0;
+  width: 100%;
+  height: 240px;
+  margin: -8px 0 12px;
+}
+.product h2 {
+  margin: 0;
+  font: 44px/1 var(--display);
+  color: var(--head);
+}
+.product p {
+  margin: 12px 0 0;
+  max-width: 44ch;
+  font-size: 15px;
+  line-height: 23px;
+  color: var(--name);
+}
+.product dl {
+  display: flex;
+  gap: 28px;
+  margin: auto 0 0;
+  padding-top: 24px;
+}
+.product dt {
+  font-size: 12px;
+  color: var(--dim);
+}
+.product dd {
+  margin: 2px 0 0;
+  font: 15px var(--mono);
+  color: var(--head);
+}
 v8-art canvas {
   display: block;
   width: 100%;

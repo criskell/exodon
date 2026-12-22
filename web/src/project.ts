@@ -3,6 +3,7 @@ export type ProjectName = 'v8' | 'linux';
 export interface Project {
   name: ProjectName;
   title: string;
+  about: string;
   github: string;
   mainArch: string;
   indexPage: string;
@@ -12,10 +13,21 @@ export interface Project {
 }
 
 export const PROJECTS: Record<ProjectName, Project> = {
-  v8: { name: 'v8', title: 'V8', github: 'v8/v8', mainArch: 'x64', indexPage: 'bytecodes', indexTitle: 'Bytecodes', core: ['src/', 'include/'], tests: ['test/'] },
+  v8: {
+    name: 'v8',
+    title: 'V8',
+    about: 'O motor de JavaScript e WebAssembly do Chrome e do Node.js: parser, interpretador, compiladores e heap.',
+    github: 'v8/v8',
+    mainArch: 'x64',
+    indexPage: 'bytecodes',
+    indexTitle: 'Bytecodes',
+    core: ['src/', 'include/'],
+    tests: ['test/'],
+  },
   linux: {
     name: 'linux',
     title: 'Linux',
+    about: 'O kernel: syscalls, escalonador, memória, sistemas de arquivos, rede e drivers.',
     github: 'torvalds/linux',
     mainArch: 'x86',
     indexPage: 'syscalls',

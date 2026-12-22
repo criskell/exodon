@@ -37,7 +37,7 @@ export const headOf = (path: string) => repo.heads[projectOf(path).name] ?? '';
 export type Order = 'weight' | 'name';
 
 export const head = signal('');
-export const here = signal<ProjectName>('v8');
+export const here = signal<ProjectName | null>(null);
 export const order = signal<Order>(localStorage.order === 'name' ? 'name' : 'weight');
 export const theme = signal(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
 export const sideOpen = signal(document.documentElement.classList.contains('side'));

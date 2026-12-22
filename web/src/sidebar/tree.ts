@@ -21,7 +21,7 @@ export interface Item extends Family {
   edge?: boolean;
 }
 
-export const opened = new Set<string>(JSON.parse(sessionStorage.opened || '["v8", "v8/src"]'));
+export const opened = new Set<string>(JSON.parse(sessionStorage.opened || '[]'));
 
 export const ROW = 30;
 export const CHEVRON = '<svg class="chevron" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';

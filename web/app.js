@@ -12,10 +12,21 @@
 
   // src/project.ts
   var PROJECTS = {
-    v8: { name: "v8", title: "V8", github: "v8/v8", mainArch: "x64", indexPage: "bytecodes", indexTitle: "Bytecodes", core: ["src/", "include/"], tests: ["test/"] },
+    v8: {
+      name: "v8",
+      title: "V8",
+      about: "O motor de JavaScript e WebAssembly do Chrome e do Node.js: parser, interpretador, compiladores e heap.",
+      github: "v8/v8",
+      mainArch: "x64",
+      indexPage: "bytecodes",
+      indexTitle: "Bytecodes",
+      core: ["src/", "include/"],
+      tests: ["test/"]
+    },
     linux: {
       name: "linux",
       title: "Linux",
+      about: "O kernel: syscalls, escalonador, memória, sistemas de arquivos, rede e drivers.",
       github: "torvalds/linux",
       mainArch: "x86",
       indexPage: "syscalls",
@@ -147,7 +158,7 @@
   var repo = { files: [], lower: [], set: /* @__PURE__ */ new Set(), dirs: null, prior: new Float32Array(0), entries: { v8: [], linux: [] }, heads: {} };
   var headOf = (path) => repo.heads[projectOf(path).name] ?? "";
   var head = signal("");
-  var here = signal("v8");
+  var here = signal(null);
   var order = signal(localStorage.order === "name" ? "name" : "weight");
   var theme = signal(document.documentElement.dataset.theme === "light" ? "light" : "dark");
   var sideOpen = signal(document.documentElement.classList.contains("side"));
@@ -2835,8 +2846,10 @@ ${f.path}:${f.line}`, children: [
     rail2.dir = dir;
     drawSide();
   }
+  var indexOfHere = () => PROJECTS[here.value ?? "v8"];
   function drawSide() {
-    here.value = ownerOf(decodeURIComponent(location.pathname).slice(1)) ?? here.peek();
+    const address = decodeURIComponent(location.pathname).slice(1);
+    here.value = address ? ownerOf(address) ?? here.peek() : null;
     const path = decodeURIComponent(location.pathname).slice(1).replace(/\/$/, "").replace(/^v8\/src\/ast\b/, "v8/src/parsing");
     if (rail2.path !== path) {
       rail2.path = path;
@@ -2929,9 +2942,9 @@ ${f.path}:${f.line}`, children: [
       /* @__PURE__ */ jsx("path", { class: "tip", d: "M5 10h6v5H5z" })
     ] }) }),
     /* @__PURE__ */ jsx("button", { type: "button", id: "toggle", "data-name": "Arquivos (Ctrl B)", "aria-label": "Árvore de arquivos", "aria-pressed": sideOpen, onClick: toggleSide, children: /* @__PURE__ */ jsx(Icon, { name: "files" }) }),
-    /* @__PURE__ */ jsx("div", { id: "stages", children: () => RAIL_OF[here.value].map(([name, label2, dir]) => /* @__PURE__ */ jsx("button", { type: "button", "data-dir": dir, "data-name": label2, "aria-label": label2, onClick: () => openStage(dir), children: /* @__PURE__ */ jsx(Icon, { name }) })) }),
-    /* @__PURE__ */ jsx("a", { id: "all-bytecodes", href: () => `/${PROJECTS[here.value].indexPage}`, "data-name": () => PROJECTS[here.value].indexTitle, "aria-label": () => PROJECTS[here.value].indexTitle, children: /* @__PURE__ */ jsx(Icon, { name: "bytes" }) }),
-    /* @__PURE__ */ jsx("a", { id: "lab", href: "/run", "data-name": "Laboratório", "aria-label": "Laboratório", children: /* @__PURE__ */ jsx(Icon, { name: "play" }) }),
+    /* @__PURE__ */ jsx("div", { id: "stages", children: () => (here.value ? RAIL_OF[here.value] : []).map(([name, label2, dir]) => /* @__PURE__ */ jsx("button", { type: "button", "data-dir": dir, "data-name": label2, "aria-label": label2, onClick: () => openStage(dir), children: /* @__PURE__ */ jsx(Icon, { name }) })) }),
+    /* @__PURE__ */ jsx("a", { id: "all-bytecodes", hidden: () => !here.value, href: () => `/${indexOfHere().indexPage}`, "data-name": () => indexOfHere().indexTitle, "aria-label": () => indexOfHere().indexTitle, children: /* @__PURE__ */ jsx(Icon, { name: "bytes" }) }),
+    /* @__PURE__ */ jsx("a", { id: "lab", hidden: () => here.value !== "v8", href: "/run", "data-name": "Laboratório", "aria-label": "Laboratório", children: /* @__PURE__ */ jsx(Icon, { name: "play" }) }),
     /* @__PURE__ */ jsx(
       "button",
       {
@@ -2976,7 +2989,7 @@ ${f.path}:${f.line}`, children: [
   }
 
   // src/sidebar/tree.ts
-  var opened = new Set(JSON.parse(sessionStorage.opened || '["v8", "v8/src"]'));
+  var opened = new Set(JSON.parse(sessionStorage.opened || "[]"));
   var ROW = 30;
   var CHEVRON = '<svg class="chevron" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
   function markOf(x) {
@@ -4293,60 +4306,92 @@ ${essentialOf(x).what}` : "")
   }
 
   // src/pages/home.tsx
+  var LEADS2 = {
+    v8: "Uma expressão de JavaScript passa pelo parser, pelo Ignition e pelos compiladores do V8. Escolha uma e leia o trecho real de cada etapa.",
+    linux: "Uma chamada de sistema sai do programa, passa pela tabela do x86 e atravessa as camadas do kernel. Escolha uma e leia o trecho real de cada etapa."
+  };
+  var journeysOf = (project) => JOURNEYS.filter((j) => j[2] === project);
   var projectOfJourney = (name) => JOURNEYS.find((j) => j[1] === name)?.[2] ?? "v8";
+  var journeyKey = (project) => `journey.${project}`;
   async function journey(name) {
     const s = await getJSON("symbol", { name });
-    const linux = projectOfJourney(name) === "linux", TIERS2 = TIERS_OF[linux ? "linux" : "v8"];
-    const steps = (s.trail?.steps || []).filter((x) => x.label in TIERS2).slice(linux ? 0 : 2);
+    const project = projectOfJourney(name), tiers = TIERS_OF[project];
+    const steps = (s.trail?.steps || []).filter((x) => x.label in tiers).slice(project === "v8" ? 2 : 0);
     const files = await Promise.all(steps.map((x) => loaded(x.path)));
     return /* @__PURE__ */ jsxs(Fragment, { children: [
-      steps.map((x, i) => /* @__PURE__ */ jsx(Excerpt, { file: files[i], line: x.line, most: 9, title: x.label, note: TIERS2[x.label] })),
+      steps.map((x, i) => /* @__PURE__ */ jsx(Excerpt, { file: files[i], line: x.line, most: 9, title: x.label, note: tiers[x.label] })),
       /* @__PURE__ */ jsxs("p", { class: "lead", children: [
-        linux ? "A syscall aqui é " : "O bytecode aqui é ",
+        project === "linux" ? "A syscall aqui é " : "O bytecode aqui é ",
         /* @__PURE__ */ jsx("a", { href: symbolURL(name), children: name }),
         ". A página dele mostra o caminho completo e os usos."
       ] })
     ] });
   }
-  async function pick(name, button) {
-    sessionStorage.journey = name;
+  async function pick(project, name, button) {
+    sessionStorage.setItem(journeyKey(project), name);
     const visit2 = visiting(), body = await journey(name);
-    if (stale(visit2) || sessionStorage.journey !== name) return;
+    const chosen = () => !stale(visit2) && sessionStorage.getItem(journeyKey(project)) === name;
+    if (!chosen()) return;
     swap(() => {
-      if (stale(visit2) || sessionStorage.journey !== name) return;
+      if (!chosen()) return;
       $("journey")?.replaceChildren(body);
       markTiers(name);
-      const project = projectOfJourney(name);
       $("expression")?.replaceChildren(button.querySelector("strong")?.textContent ?? "");
-      $("who")?.replaceChildren(PROJECTS[project].title);
-      $("hero")?.querySelector("v8-art")?.setAttribute("data-shape", project);
       for (const x of document.querySelectorAll("[data-journey]")) x.setAttribute("aria-pressed", String(x === button));
     }, "journey");
   }
-  var Home = ({ code: code2, name, body }) => /* @__PURE__ */ jsxs(Fragment, { children: [
+  var Stages = ({ project }) => /* @__PURE__ */ jsx("div", { class: "parts", children: STAGES_OF[project].map(([stage, what, files]) => /* @__PURE__ */ jsxs("section", { children: [
+    /* @__PURE__ */ jsx("h2", { children: /* @__PURE__ */ jsx("a", { href: `/${dirName(files[0])}`, children: stage }) }),
+    /* @__PURE__ */ jsx("p", { children: what }),
+    /* @__PURE__ */ jsx("ul", { children: files.filter((p) => repo.set.has(p)).map((p) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("a", { href: urlOf(p), children: baseName(p) }) })) })
+  ] })) });
+  var ProjectHome = ({ project, code: code2, name, body }) => /* @__PURE__ */ jsxs(Fragment, { children: [
     /* @__PURE__ */ jsxs("section", { id: "hero", children: [
-      /* @__PURE__ */ jsx("v8-art", { "aria-hidden": "true", "data-shape": projectOfJourney(name), children: /* @__PURE__ */ jsx("canvas", {}) }),
+      /* @__PURE__ */ jsx("v8-art", { "aria-hidden": "true", "data-shape": project, children: /* @__PURE__ */ jsx("canvas", {}) }),
       /* @__PURE__ */ jsxs("h1", { children: [
         "O que o ",
-        /* @__PURE__ */ jsx("span", { id: "who", children: PROJECTS[projectOfJourney(name)].title }),
+        PROJECTS[project].title,
         /* @__PURE__ */ jsx("br", {}),
         "faz com",
         /* @__PURE__ */ jsx("br", {}),
         /* @__PURE__ */ jsx("span", { id: "expression", children: code2 }),
         /* @__PURE__ */ jsx("i", { class: "caret" })
       ] }),
-      /* @__PURE__ */ jsx("p", { class: "lead", children: "Uma expressão de JavaScript passa pelos compiladores do V8, e uma chamada de sistema atravessa as camadas do Linux. Escolha uma e leia o trecho real de cada etapa." }),
-      /* @__PURE__ */ jsx("ul", { id: "menu", children: JOURNEYS.map(([js, n]) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { type: "button", "data-journey": n, "aria-pressed": n === name, onClick: (e) => pick(n, e.currentTarget), children: [
+      /* @__PURE__ */ jsx("p", { class: "lead", children: LEADS2[project] }),
+      /* @__PURE__ */ jsx("ul", { id: "menu", children: journeysOf(project).map(([js, n]) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { type: "button", "data-journey": n, "aria-pressed": n === name, onClick: (e) => pick(project, n, e.currentTarget), children: [
         /* @__PURE__ */ jsx("strong", { children: js }),
         /* @__PURE__ */ jsx("span", { children: n })
       ] }) })) })
     ] }),
     /* @__PURE__ */ jsx("div", { id: "journey", class: "steps", children: body }),
-    /* @__PURE__ */ jsx("div", { class: "parts", children: STAGES.map(([stage, what, files]) => /* @__PURE__ */ jsxs("section", { children: [
-      /* @__PURE__ */ jsx("h2", { children: /* @__PURE__ */ jsx("a", { href: `/${dirName(files[0])}`, children: stage }) }),
-      /* @__PURE__ */ jsx("p", { children: what }),
-      /* @__PURE__ */ jsx("ul", { children: files.filter((p) => repo.set.has(p)).map((p) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("a", { href: urlOf(p), children: baseName(p) }) })) })
-    ] })) })
+    /* @__PURE__ */ jsx(Stages, { project })
+  ] });
+  var Product = ({ project }) => {
+    const files = repo.files.filter((f) => f.startsWith(`${project.name}/`)).length;
+    return /* @__PURE__ */ jsxs("a", { class: "product", href: `/${project.name}`, children: [
+      /* @__PURE__ */ jsx("v8-art", { "aria-hidden": "true", "data-shape": project.name, children: /* @__PURE__ */ jsx("canvas", {}) }),
+      /* @__PURE__ */ jsx("h2", { children: project.title }),
+      /* @__PURE__ */ jsx("p", { children: project.about }),
+      /* @__PURE__ */ jsxs("dl", { children: [
+        /* @__PURE__ */ jsxs("div", { children: [
+          /* @__PURE__ */ jsx("dt", { children: "Arquivos" }),
+          /* @__PURE__ */ jsx("dd", { children: files.toLocaleString("pt-BR") })
+        ] }),
+        /* @__PURE__ */ jsxs("div", { children: [
+          /* @__PURE__ */ jsx("dt", { children: project.indexTitle }),
+          /* @__PURE__ */ jsx("dd", { children: repo.entries[project.name].length.toLocaleString("pt-BR") })
+        ] }),
+        /* @__PURE__ */ jsxs("div", { children: [
+          /* @__PURE__ */ jsx("dt", { children: "Commit" }),
+          /* @__PURE__ */ jsx("dd", { children: (repo.heads[project.name] ?? "").slice(0, 9) })
+        ] })
+      ] })
+    ] });
+  };
+  var Chooser = () => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx("h1", { children: "exodon" }),
+    /* @__PURE__ */ jsx("p", { class: "lead", children: "Leia o código-fonte de dois sistemas grandes, com cada nome ligado à sua definição. Escolha por onde começar." }),
+    /* @__PURE__ */ jsx("div", { class: "products", children: Object.values(PROJECTS).map((project) => /* @__PURE__ */ jsx(Product, { project })) })
   ] });
   function revealHome() {
     at.value = "";
@@ -4355,13 +4400,24 @@ ${essentialOf(x).what}` : "")
   }
   async function home(top) {
     const visit2 = begin();
-    const [code2, name] = JOURNEYS.find((j) => j[1] === sessionStorage.journey) || JOURNEYS[0];
+    await booted;
+    if (stale(visit2)) return;
+    return swap(() => {
+      if (stale(visit2)) return;
+      revealHome();
+      page(/* @__PURE__ */ jsx(Chooser, {}), "", top);
+    });
+  }
+  async function projectHome(project, top) {
+    const visit2 = begin();
+    const list = journeysOf(project);
+    const [code2, name] = list.find((j) => j[1] === sessionStorage.getItem(journeyKey(project))) ?? list[0];
     const [body] = await Promise.all([journey(name), booted]);
     if (stale(visit2)) return;
     return swap(() => {
       if (stale(visit2)) return;
       revealHome();
-      page(/* @__PURE__ */ jsx(Home, { code: code2, name, body }), "", top);
+      page(/* @__PURE__ */ jsx(ProjectHome, { project, code: code2, name, body }), PROJECTS[project].title, top);
       markTiers(name);
     });
   }
@@ -5541,6 +5597,7 @@ print(count(10000000));
       $("q").value = "";
     }
     if (!path) return home(top);
+    if (isProjectName(path)) return projectHome(path, top);
     if (path === "search") return openSearch(params, top);
     if (path === "bytecodes" || path === "syscalls") return bytecodes(top);
     if (path === "run" || path === "lab") return lab(top);
@@ -5552,7 +5609,7 @@ print(count(10000000));
     return go(path, range ? +range[1] : 0, { replace: true, top, end: range?.[2] ? +range[2] : 0, response, rev });
   }
   var saveTimer = 0;
-  var isPage = (path) => !path || /^(search|bytecodes|syscalls|run|lab|symbol\/.*|.*\/)$/.test(path);
+  var isPage = (path) => !path || isProjectName(path) || /^(search|bytecodes|syscalls|run|lab|symbol\/.*|.*\/)$/.test(path);
   function listenToNavigation() {
     addEventListener("popstate", (e) => {
       motion.next = "back";
