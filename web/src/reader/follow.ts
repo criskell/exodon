@@ -1,4 +1,4 @@
-import { projectOf } from '../project.ts';
+import { type ProjectName, projectOf } from '../project.ts';
 import { isCompilerName, lessonFor } from '../data/cpp.ts';
 import { lessonAt } from './lesson.tsx';
 import { getJSON } from '../model/api.ts';
@@ -37,6 +37,8 @@ const SEARCH = [
   'src/',
 ];
 
+const INCLUDE_ROOTS: Record<ProjectName, string[]> = { v8: SEARCH, linux: LINUX_SEARCH };
+
 let roots: { gen: string; clang: string } | undefined;
 
 function searchRoots() {
@@ -57,7 +59,7 @@ export function includeTarget(name: string, from: string): string | undefined {
   const near = dirName(from) + name;
   if (repo.set.has(near)) return near;
   const pre = projectOf(from).name;
-  for (const root of pre === 'linux' ? LINUX_SEARCH : SEARCH) {
+  for (const root of INCLUDE_ROOTS[pre]) {
     const dir = root === 'GEN' ? gen : `${pre}/${root.replace('VERSION', clang)}`;
     if ((root === 'GEN' && !gen) || (root.includes('VERSION') && !clang)) continue;
     if (repo.set.has(dir + bare)) return dir + bare;

@@ -25,11 +25,12 @@ interface Repo {
   lower: string[];
   set: Set<string>;
   dirs: Map<string, Dir> | null;
+  prior: Float32Array;
   entries: Record<ProjectName, Listed>;
   heads: Record<string, string>;
 }
 
-export const repo: Repo = { files: [], lower: [], set: new Set(), dirs: null, entries: { v8: [], linux: [] }, heads: {} };
+export const repo: Repo = { files: [], lower: [], set: new Set(), dirs: null, prior: new Float32Array(0), entries: { v8: [], linux: [] }, heads: {} };
 
 export const headOf = (path: string) => repo.heads[projectOf(path).name] ?? '';
 

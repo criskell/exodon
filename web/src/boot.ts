@@ -7,7 +7,7 @@ import { followOutline } from './reader/outline.ts';
 import { route } from './router.tsx';
 import { drawTree, revealInTree } from './sidebar/tree.ts';
 import { at, head, repo, view } from './state.ts';
-import { headToken, under } from './project.ts';
+import { headToken, priorOf, under } from './project.ts';
 import type { BootProject } from './types.ts';
 
 export async function boot() {
@@ -16,6 +16,7 @@ export async function boot() {
   repo.files = files;
   repo.set = new Set(files);
   repo.lower = files.map(f => f.toLowerCase());
+  repo.prior = Float32Array.from(repo.lower, priorOf);
   repo.heads = Object.fromEntries(projects.map(p => [p.name, p.head]));
   for (const p of projects) repo.entries[p.name] = p.entries;
   head.value = headToken(repo.heads);

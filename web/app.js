@@ -12,8 +12,17 @@
 
   // src/project.ts
   var PROJECTS = {
-    v8: { name: "v8", title: "V8", github: "v8/v8", mainArch: "x64", indexPage: "bytecodes", indexTitle: "Bytecodes" },
-    linux: { name: "linux", title: "Linux", github: "torvalds/linux", mainArch: "x86", indexPage: "syscalls", indexTitle: "Syscalls" }
+    v8: { name: "v8", title: "V8", github: "v8/v8", mainArch: "x64", indexPage: "bytecodes", indexTitle: "Bytecodes", core: ["src/", "include/"], tests: ["test/"] },
+    linux: {
+      name: "linux",
+      title: "Linux",
+      github: "torvalds/linux",
+      mainArch: "x86",
+      indexPage: "syscalls",
+      indexTitle: "Syscalls",
+      core: ["kernel/", "mm/", "fs/", "include/linux/", "net/", "block/", "arch/x86/"],
+      tests: ["tools/testing/"]
+    }
   };
   var NAMES = ["v8", "linux"];
   var PAGE_OWNERS = /* @__PURE__ */ new Map([
@@ -33,11 +42,18 @@
   function underKeys(name, record) {
     return Object.fromEntries(Object.entries(record).map(([k, v]) => [under(name, k), v]));
   }
-  var projectAt = (path) => {
-    const owner = PAGE_OWNERS.get(path);
-    return owner ? PROJECTS[owner] : projectOf(path);
+  var ownerOf = (path) => {
+    const name = firstPart(path);
+    return PAGE_OWNERS.get(path) ?? (isProjectName(name) ? name : void 0);
   };
-  var current = () => projectAt(decodeURIComponent(location.pathname).slice(1));
+  var current = () => PROJECTS[ownerOf(decodeURIComponent(location.pathname).slice(1)) ?? "v8"];
+  var within = (dirs2, path) => dirs2.some((dir) => inner(path).startsWith(dir));
+  var isTestPath = (path) => within(projectOf(path).tests, path);
+  var OTHER_ARCH = /(^|[/_.-])(arm|arm64|ia32|riscv|riscv32|riscv64|loong64|mips64|ppc|s390)([/_.-]|$)/;
+  var priorOf = (low) => {
+    const { core } = projectOf(low);
+    return -low.length / 4 + (within(core, low) ? 60 : 0) - (isTestPath(low) ? 60 : 0) - (OTHER_ARCH.test(low) ? 30 : 0);
+  };
   var headToken = (heads) => Object.entries(heads).map(([name, hash]) => `${name}@${hash}`).join(" ");
   var commitURL = (hash, path) => `https://github.com/${projectOf(path).github}/commit/${hash}`;
 
@@ -128,7 +144,7 @@
 
   // src/state.ts
   var view = { file: null, char: 7.8, gutter: 60, word: "", range: null, found: [], foundLines: null, foundNow: -1, link: null, selecting: false, origin: 0 };
-  var repo = { files: [], lower: [], set: /* @__PURE__ */ new Set(), dirs: null, entries: { v8: [], linux: [] }, heads: {} };
+  var repo = { files: [], lower: [], set: /* @__PURE__ */ new Set(), dirs: null, prior: new Float32Array(0), entries: { v8: [], linux: [] }, heads: {} };
   var headOf = (path) => repo.heads[projectOf(path).name] ?? "";
   var head = signal("");
   var here = signal("v8");
@@ -166,7 +182,7 @@
   // src/model/files.ts
   var LIFTED = "v8/src/compiler/turboshaft";
   var inside = (path, dir) => path === dir || path.startsWith(`${dir}/`);
-  var within = (path, dir) => inside(path, dir) && (dir !== dirName(LIFTED).slice(0, -1) || !inside(path, LIFTED));
+  var within2 = (path, dir) => inside(path, dir) && (dir !== dirName(LIFTED).slice(0, -1) || !inside(path, LIFTED));
   var HOUSEKEEPING = /^(OWNERS|DEPS|DIR_METADATA|COMMON_OWNERS)$/;
   var FAMILY = /^(.+?)(-inl\.h|\.(?:cc|h|tq|c|cpp))$/;
   var RANK = [".cc", ".cpp", ".c", ".tq", ".h", "-inl.h"];
@@ -1857,6 +1873,7 @@ ${f.path}:${f.line}`, children: [
     "third_party/rust/chromium_crates_io/vendor/icu_capi-v2/bindings/cpp/",
     "src/"
   ];
+  var INCLUDE_ROOTS = { v8: SEARCH, linux: LINUX_SEARCH };
   var roots;
   function searchRoots() {
     if (roots) return roots;
@@ -1873,7 +1890,7 @@ ${f.path}:${f.line}`, children: [
     const near = dirName(from) + name;
     if (repo.set.has(near)) return near;
     const pre = projectOf(from).name;
-    for (const root of pre === "linux" ? LINUX_SEARCH : SEARCH) {
+    for (const root of INCLUDE_ROOTS[pre]) {
       const dir = root === "GEN" ? gen : `${pre}/${root.replace("VERSION", clang)}`;
       if (root === "GEN" && !gen || root.includes("VERSION") && !clang) continue;
       if (repo.set.has(dir + bare)) return dir + bare;
@@ -2819,14 +2836,14 @@ ${f.path}:${f.line}`, children: [
     drawSide();
   }
   function drawSide() {
-    here.value = current().name;
+    here.value = ownerOf(decodeURIComponent(location.pathname).slice(1)) ?? here.peek();
     const path = decodeURIComponent(location.pathname).slice(1).replace(/\/$/, "").replace(/^v8\/src\/ast\b/, "v8/src/parsing");
     if (rail2.path !== path) {
       rail2.path = path;
       rail2.dir = "";
     }
     const stages2 = [...$("stages").children], all = $("all-bytecodes");
-    const on = stages2.find((b) => rail2.dir ? b.dataset.dir === rail2.dir : within(path, b.dataset.dir ?? "")) || (/^(bytecodes|syscalls)$/.test(path) ? all : null);
+    const on = stages2.find((b) => rail2.dir ? b.dataset.dir === rail2.dir : within2(path, b.dataset.dir ?? "")) || (/^(bytecodes|syscalls)$/.test(path) ? all : null);
     for (const b of [...stages2, all]) {
       b.classList.toggle("here", b === on);
       if (b === on) b.setAttribute("aria-current", "true");
@@ -2963,7 +2980,7 @@ ${f.path}:${f.line}`, children: [
   var ROW = 30;
   var CHEVRON = '<svg class="chevron" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
   function markOf(x) {
-    const { name, steps } = marked.peek(), mine = steps.filter((m2) => x.dir ? within(m2.path, x.path) : x.files.some((f) => f[1] === m2.path));
+    const { name, steps } = marked.peek(), mine = steps.filter((m2) => x.dir ? within2(m2.path, x.path) : x.files.some((f) => f[1] === m2.path));
     const m = mine.find((m2) => m2.label !== "Declaração" && m2.label !== "Emissão") || mine[0];
     return m && (!x.dir || x.path !== "v8/src" && !opened.has(x.path)) ? `<a class="mark" href="${urlOf(m.path, m.line)}" title="${escapeHTML(name)}, ${escapeHTML(m.label)}">${m.line}</a>` : "";
   }
@@ -3064,7 +3081,7 @@ ${essentialOf(x).what}` : "")
     const parts = path.split("/");
     for (let i = 1; i < parts.length + +repo.dirs.has(path); i++) {
       const dir = parts.slice(0, i).join("/");
-      if (within(path, dir)) opened.add(dir);
+      if (within2(path, dir)) opened.add(dir);
     }
     drawTree();
     if (tree.active >= 0) tree.activate(tree.active, true);
@@ -3430,11 +3447,10 @@ ${essentialOf(x).what}` : "")
 
   // src/model/match.ts
   function scoreFile(q, i) {
-    const path = repo.files[i], low = repo.lower[i];
+    const low = repo.lower[i];
     if (q.length > low.length) return -1;
     const at2 = low.lastIndexOf(q), base = low.lastIndexOf("/") + 1;
-    let n = -path.length / 4 + (/^(v8\/(src|include)|linux\/(kernel|mm|fs|include\/linux|net|block|arch\/x86))\//.test(low) ? 60 : 0) - (/^(v8\/test|linux\/tools\/testing)\//.test(low) ? 60 : 0);
-    if (/(^|[/_.-])(arm|arm64|ia32|riscv|riscv32|riscv64|loong64|mips64|ppc|s390)([/_.-]|$)/.test(low)) n -= 30;
+    let n = repo.prior[i];
     if (at2 >= 0) return n + 400 + (at2 === base ? 200 : at2 > base ? 100 : 0);
     let j = q.length - 1, last2 = -2;
     for (let k = low.length - 1; k >= 0 && j >= 0; k--) {
@@ -3603,11 +3619,11 @@ ${essentialOf(x).what}` : "")
     for (const el of $("s-syntax")?.children ?? []) el.classList.toggle("on", used.has(el.dataset.key));
   }
   function typedFilters(q) {
-    let only = "", within2 = "";
+    let only = "", within3 = "";
     const words = q.split(/\s+/).filter(Boolean).flatMap((w) => {
       const inside2 = /^in:(.*)$/.exec(w);
       if (inside2) {
-        within2 = inside2[1];
+        within3 = inside2[1];
         return [];
       }
       const kind = TYPED.exec(w);
@@ -3617,7 +3633,7 @@ ${essentialOf(x).what}` : "")
       }
       return [w];
     });
-    return { q: words.join(" "), only, within: within2, typed: !!(only || within2) };
+    return { q: words.join(" "), only, within: within3, typed: !!(only || within3) };
   }
   var chosenOnly = () => $("s-only")?.querySelector("[aria-pressed=true]")?.getAttribute("data-only") ?? "";
   function showOnly2(value) {
@@ -5409,7 +5425,9 @@ print(count(10000000));
         name
       );
     const all = localStorage.everywhere === "1";
-    const mine = (x) => all || (!x.arch || x.arch === projectOf(x.path).mainArch) && !x.test && !inner(x.path).startsWith("test/");
+    const home2 = found.trail?.steps[0]?.path ?? found.defs[0]?.path;
+    if (home2) here.value = projectOf(home2).name;
+    const mine = (x) => all || (!x.arch || x.arch === projectOf(x.path).mainArch) && !x.test && !isTestPath(x.path);
     const steps = found.trail ? found.trail.steps.filter((x) => all || !FOREIGN.test(x.note)) : [];
     const defs = found.defs.filter(mine).filter((d) => !steps.some((x) => x.path === d.path && x.line === d.line));
     const real = defs.filter((d) => !d.decl), shown2 = steps.length ? [] : (real.length ? real : defs).slice(0, 3);
@@ -5915,6 +5933,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
     repo.files = files;
     repo.set = new Set(files);
     repo.lower = files.map((f) => f.toLowerCase());
+    repo.prior = Float32Array.from(repo.lower, priorOf);
     repo.heads = Object.fromEntries(projects.map((p) => [p.name, p.head]));
     for (const p of projects) repo.entries[p.name] = p.entries;
     head.value = headToken(repo.heads);

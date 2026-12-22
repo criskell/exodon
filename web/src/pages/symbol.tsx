@@ -1,11 +1,11 @@
-import { inner, projectOf } from '../project.ts';
+import { isTestPath, projectOf } from '../project.ts';
 import { tiersFor } from '../data/stages.ts';
 import { getJSON } from '../model/api.ts';
 import { loaded } from '../model/source.ts';
 import { Excerpt } from '../reader/Excerpt.tsx';
 import { route } from '../router.tsx';
 import { markTiers } from '../sidebar/tree.ts';
-import { begin, repo, stale } from '../state.ts';
+import { begin, here, repo, stale } from '../state.ts';
 import type { Def, Symbol as Found, HitFile, Lineage, Params, SourceFile, Step } from '../types.ts';
 import { baseName, urlOf } from '../ui/dom.ts';
 import { count, FOREIGN } from '../ui/format.ts';
@@ -124,7 +124,9 @@ export async function symbol(name: string, at: Params, top?: number) {
       name,
     );
   const all = localStorage.everywhere === '1';
-  const mine = (x: { arch: string; path: string; test?: boolean }) => all || ((!x.arch || x.arch === projectOf(x.path).mainArch) && !x.test && !inner(x.path).startsWith('test/'));
+  const home = found.trail?.steps[0]?.path ?? found.defs[0]?.path;
+  if (home) here.value = projectOf(home).name;
+  const mine = (x: { arch: string; path: string; test?: boolean }) => all || ((!x.arch || x.arch === projectOf(x.path).mainArch) && !x.test && !isTestPath(x.path));
   const steps = found.trail ? found.trail.steps.filter(x => all || !FOREIGN.test(x.note)) : [];
   const defs = found.defs.filter(mine).filter(d => !steps.some(x => x.path === d.path && x.line === d.line));
   const real = defs.filter(d => !d.decl),

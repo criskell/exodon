@@ -1,4 +1,4 @@
-import { current, PROJECTS } from '../project.ts';
+import { ownerOf, PROJECTS } from '../project.ts';
 import { RAIL_OF } from '../data/stages.ts';
 import { within } from '../model/files.ts';
 import { here, repo, sideOpen, theme } from '../state.ts';
@@ -19,7 +19,7 @@ export function pickStage(dir: string) {
   drawSide();
 }
 export function drawSide() {
-  here.value = current().name;
+  here.value = ownerOf(decodeURIComponent(location.pathname).slice(1)) ?? here.peek();
   const path = decodeURIComponent(location.pathname)
     .slice(1)
     .replace(/\/$/, '')

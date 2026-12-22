@@ -7,11 +7,22 @@ export interface Project {
   mainArch: string;
   indexPage: string;
   indexTitle: string;
+  core: string[];
+  tests: string[];
 }
 
 export const PROJECTS: Record<ProjectName, Project> = {
-  v8: { name: 'v8', title: 'V8', github: 'v8/v8', mainArch: 'x64', indexPage: 'bytecodes', indexTitle: 'Bytecodes' },
-  linux: { name: 'linux', title: 'Linux', github: 'torvalds/linux', mainArch: 'x86', indexPage: 'syscalls', indexTitle: 'Syscalls' },
+  v8: { name: 'v8', title: 'V8', github: 'v8/v8', mainArch: 'x64', indexPage: 'bytecodes', indexTitle: 'Bytecodes', core: ['src/', 'include/'], tests: ['test/'] },
+  linux: {
+    name: 'linux',
+    title: 'Linux',
+    github: 'torvalds/linux',
+    mainArch: 'x86',
+    indexPage: 'syscalls',
+    indexTitle: 'Syscalls',
+    core: ['kernel/', 'mm/', 'fs/', 'include/linux/', 'net/', 'block/', 'arch/x86/'],
+    tests: ['tools/testing/'],
+  },
 };
 
 const NAMES: readonly ProjectName[] = ['v8', 'linux'];
@@ -36,12 +47,21 @@ export function underKeys<T>(name: ProjectName, record: Record<string, T>): Reco
   return Object.fromEntries(Object.entries(record).map(([k, v]) => [under(name, k), v]));
 }
 
-export const projectAt = (path: string): Project => {
-  const owner = PAGE_OWNERS.get(path);
-  return owner ? PROJECTS[owner] : projectOf(path);
+export const ownerOf = (path: string): ProjectName | undefined => {
+  const name = firstPart(path);
+  return PAGE_OWNERS.get(path) ?? (isProjectName(name) ? name : undefined);
 };
 
-export const current = () => projectAt(decodeURIComponent(location.pathname).slice(1));
+export const current = () => PROJECTS[ownerOf(decodeURIComponent(location.pathname).slice(1)) ?? 'v8'];
+
+const within = (dirs: string[], path: string) => dirs.some(dir => inner(path).startsWith(dir));
+export const isTestPath = (path: string) => within(projectOf(path).tests, path);
+
+const OTHER_ARCH = /(^|[/_.-])(arm|arm64|ia32|riscv|riscv32|riscv64|loong64|mips64|ppc|s390)([/_.-]|$)/;
+export const priorOf = (low: string) => {
+  const { core } = projectOf(low);
+  return -low.length / 4 + (within(core, low) ? 60 : 0) - (isTestPath(low) ? 60 : 0) - (OTHER_ARCH.test(low) ? 30 : 0);
+};
 
 export const headToken = (heads: Record<string, string>) =>
   Object.entries(heads)

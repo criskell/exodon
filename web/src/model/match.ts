@@ -7,13 +7,11 @@ import { stemOf } from './files.ts';
 import { essentials, soon, weigh, weights } from './relevance.ts';
 
 export function scoreFile(q: string, i: number) {
-  const path = repo.files[i],
-    low = repo.lower[i];
+  const low = repo.lower[i];
   if (q.length > low.length) return -1;
   const at = low.lastIndexOf(q),
     base = low.lastIndexOf('/') + 1;
-  let n = -path.length / 4 + (/^(v8\/(src|include)|linux\/(kernel|mm|fs|include\/linux|net|block|arch\/x86))\//.test(low) ? 60 : 0) - (/^(v8\/test|linux\/tools\/testing)\//.test(low) ? 60 : 0);
-  if (/(^|[/_.-])(arm|arm64|ia32|riscv|riscv32|riscv64|loong64|mips64|ppc|s390)([/_.-]|$)/.test(low)) n -= 30;
+  let n = repo.prior[i];
   if (at >= 0) return n + 400 + (at === base ? 200 : at > base ? 100 : 0);
   let j = q.length - 1,
     last = -2;
