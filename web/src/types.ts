@@ -164,6 +164,7 @@ export interface Def {
   decl: boolean;
   arch: string;
   exact?: boolean;
+  why?: 'uncompiled' | 'inactive';
 }
 
 export interface Step {

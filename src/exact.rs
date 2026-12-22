@@ -185,6 +185,10 @@ impl Exact {
         self.uses[start..].iter().take_while(move |u| u.0 == id).map(|u| (self.files[u.1 as usize].path.as_str(), u.2 as usize))
     }
 
+    pub fn compiles(&self, path: &str) -> bool {
+        self.by_path.get(path).is_some_and(|&f| !self.files[f as usize].refs.is_empty())
+    }
+
     pub fn refs_between(&self, path: &str, from: usize, to: usize) -> impl Iterator<Item = (usize, u32)> + '_ {
         let refs = self.by_path.get(path).map_or(&[][..], |&f| &self.files[f as usize].refs[..]);
         let start = refs.partition_point(|r| (r.0 as usize) < from);

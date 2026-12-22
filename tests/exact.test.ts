@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { openReader } from './support/reader.ts';
+import { lineIn, openReader } from './support/reader.ts';
 
 const BUILDER = 'src/maglev/maglev-graph-builder.cc';
 
@@ -153,4 +153,17 @@ test('a name born in a macro list is defined by its own entry', async t => {
     targets.map(d => [d.path, d.line, d.exact]),
     [[file, number, true]],
   );
+});
+
+test('a guess says when the code around it is not compiled in any build', async t => {
+  const reader = await openReader(t, '/src/base/platform/time.cc');
+  const line = await reader.lineOf('TimeTicks ticks = GetSystemTicks();');
+  const [inactive] = await reader.definitionOf('src/base/platform/time.cc', line, 'GetSystemTicks');
+  if (!inactive || inactive.exact) return t.skip('this clone has no exact index');
+  assert.equal(inactive.why, 'inactive');
+  const freebsd = 'src/base/platform/platform-freebsd.cc';
+  const [elsewhere] = await reader.definitionOf(freebsd, await lineIn(freebsd, 'if (sep != nullptr)'), 'sep');
+  assert.equal(elsewhere?.why, 'uncompiled');
+  const [compiled] = await reader.definitionOf(BUILDER, await lineIn(BUILDER, 'MaglevGraphBuilder::BuildCheckSmi('), 'BuildCheckSmi');
+  assert.equal(compiled?.why, undefined);
 });

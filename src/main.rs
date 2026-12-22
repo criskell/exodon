@@ -61,11 +61,13 @@ struct SymOut<'a> {
     decl: bool,
     arch: &'a str,
     exact: bool,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    why: &'static str,
 }
 
 fn sym_out<'a>(ix: &'a Index, s: &'a Sym) -> SymOut<'a> {
     let f = &ix.files[s.file as usize];
-    SymOut { name: &s.name, kind: s.kind, scope: &s.scope, sig: &s.sig, path: &f.path, line: s.line, end: s.end, decl: s.decl, arch: f.arch, exact: false }
+    SymOut { name: &s.name, kind: s.kind, scope: &s.scope, sig: &s.sig, path: &f.path, line: s.line, end: s.end, decl: s.decl, arch: f.arch, exact: false, why: "" }
 }
 
 async fn boot(State(app): State<App>) -> Response {
@@ -208,19 +210,40 @@ async fn symbol(State(app): State<App>, Query(w): Query<search::Where>) -> Respo
 
 async fn def(State(app): State<App>, Query(w): Query<search::Where>) -> Response {
     let ix = app.load();
-    let defs = match search::click(&ix, &w) {
+    let mut defs: Vec<SymOut> = match search::click(&ix, &w) {
         Click::Known(places) => places.iter().map(|p| place_out(&ix, &w.name, p)).collect(),
         Click::Outside => vec![],
         Click::Unknown => search::rank(&ix, &w).into_iter().take(2).map(|s| sym_out(&ix, s)).collect(),
     };
+    let why = uncompiled(&ix, &w);
+    for d in defs.iter_mut().filter(|d| !d.exact) {
+        d.why = why;
+    }
     Json(defs).into_response()
+}
+
+fn uncompiled(ix: &Index, w: &search::Where) -> &'static str {
+    let Some(&file) = ix.by_path.get(&w.path) else { return "" };
+    let f = &ix.files[file as usize];
+    if f.lang != lexer::Lang::Cpp || f.path.starts_with("out/") || v8::is_system(&f.path) {
+        return "";
+    }
+    if !ix.exact.compiles(&f.path) {
+        return "uncompiled";
+    }
+    if w.line == 0 || w.line as usize > f.lines.len() {
+        return "";
+    }
+    let from = f.lines[w.line as usize - 1] as usize;
+    let to = f.lines.get(w.line as usize).map_or(ix.src(f).len(), |&o| o as usize);
+    if ix.exact.refs_between(&f.path, from, to).next().is_none() { "inactive" } else { "" }
 }
 
 fn place_out<'a>(ix: &'a Index, name: &'a str, p: &Place<'a>) -> SymOut<'a> {
     let known = ix.file_syms(ix.by_path[p.path]).iter().filter(|s| s.line == p.line).max_by_key(|s| (&*s.name == name, s.end));
     match known {
         Some(s) => SymOut { name, exact: p.sure, ..sym_out(ix, s) },
-        None => SymOut { name, kind: "", scope: "", sig: "", path: p.path, line: p.line, end: p.line, decl: false, arch: "", exact: p.sure },
+        None => SymOut { name, kind: "", scope: "", sig: "", path: p.path, line: p.line, end: p.line, decl: false, arch: "", exact: p.sure, why: "" },
     }
 }
 
