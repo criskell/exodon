@@ -12,6 +12,11 @@ import { columnOf, follow } from './follow.ts';
 import { LessonCard, lessonAt, teaches } from './lesson.tsx';
 import { openLineage, openRefs, refsOf } from './refs.tsx';
 
+const WHY: Record<NonNullable<Def['why']>, [label: string, title: string]> = {
+  uncompiled: ['fora de todo build', 'Nenhum dos builds compila este arquivo, então não há resposta do compilador aqui: o destino foi achado pelo nome.'],
+  inactive: ['#if desligado', 'Esta linha está num #if desligado em todos os builds, então não há resposta do compilador aqui: o destino foi achado pelo nome.'],
+};
+
 type Rect = { left: number; top: number; bottom: number };
 
 export let hoverTimer = 0,
@@ -75,7 +80,8 @@ export async function showCard(at: Named, key: string, from: string, r: Rect) {
   if (hoverAt !== key) return;
   const others = defs.filter(x => x !== d && (x.path !== from || x.line !== at.line));
   card.className = '';
-  card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">${others.every(x => x.exact) ? 'Também chamado neste build:' : 'Também pode ser'} ${others.map(x => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split('::').pop() || baseName(x.path))}</a>`).join('')}</p>` : ''}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a>${/^(class|struct)$/.test(d.kind) ? '<a href="#" class="card-lineage">Hierarquia</a>' : ''}${/function|method/.test(d.kind) ? '<a href="#" class="card-calls">Chamadas</a>' : ''}${uses ? `<a href="#" class="card-refs">${uses.total.toLocaleString('pt-BR')} ${uses.total === 1 ? 'uso' : 'usos'}</a>` : `<a href="${symbolURL(at.name, { qual: at.qual, path: from, line: at.line })}">Ver usos</a>`}</p>`;
+  const guess = (x: Def) => (x.why ? `<span class="why why-${x.why}" title="${WHY[x.why][1]}">${WHY[x.why][0]}</span>` : '');
+  card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">${others.every(x => x.exact) ? 'Também chamado neste build:' : 'Também pode ser'} ${others.map(x => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split('::').pop() || baseName(x.path))}</a>${guess(x)}`).join('')}</p>` : ''}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a>${guess(d)}${/^(class|struct)$/.test(d.kind) ? '<a href="#" class="card-lineage">Hierarquia</a>' : ''}${/function|method/.test(d.kind) ? '<a href="#" class="card-calls">Chamadas</a>' : ''}${uses ? `<a href="#" class="card-refs">${uses.total.toLocaleString('pt-BR')} ${uses.total === 1 ? 'uso' : 'usos'}</a>` : `<a href="${symbolURL(at.name, { qual: at.qual, path: from, line: at.line })}">Ver usos</a>`}</p>`;
   card.querySelector('.card-calls')?.addEventListener('click', e => {
     e.preventDefault();
     hideCard();

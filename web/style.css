@@ -3579,3 +3579,24 @@ aside {
 .roles .roles-links a:first-child {
   color: var(--head);
 }
+
+#card .why {
+  flex: none;
+  align-self: center;
+  margin-right: auto;
+  padding: 0 7px;
+  border: 1px dashed var(--edge);
+  border-radius: 6px;
+  font: 500 11.5px/18px var(--sans);
+  color: var(--dim);
+  cursor: help;
+}
+#card .others .why {
+  margin: 0 4px 0 -2px;
+}
+#card p .why + a {
+  color: var(--accent);
+}
+#card p .why + a:hover {
+  color: var(--head);
+}
