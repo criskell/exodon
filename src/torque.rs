@@ -1,4 +1,4 @@
-use crate::exact::is_word;
+use crate::exact::{is_word, word_at};
 use crate::index::{Index, Res, Sym, last_scope};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
@@ -219,6 +219,7 @@ pub fn read(repo: &Path, server: &Path) -> Res<Vec<Script>> {
     if answered < questions.len() {
         return Err(format!("o servidor do Torque parou depois de {answered} de {} nomes", questions.len()));
     }
+    mend(&mut scripts);
     let targets: FxHashSet<(u32, u32)> = scripts.iter().flat_map(|s| s.links.iter().map(|l| (l.1, l.2))).collect();
     for (file, offset) in targets {
         let s = &mut scripts[file as usize];
@@ -227,6 +228,78 @@ pub fn read(repo: &Path, server: &Path) -> Res<Vec<Script>> {
         }
     }
     Ok(scripts)
+}
+
+const DECLARES: [&[u8]; 10] = [b"class", b"type", b"struct", b"enum", b"shape", b"macro", b"builtin", b"runtime", b"intrinsic", b"namespace"];
+
+fn declared(scripts: &[Script]) -> FxHashMap<&[u8], Vec<(u32, u32)>> {
+    let mut out: FxHashMap<&[u8], Vec<(u32, u32)>> = FxHashMap::default();
+    for (file, s) in scripts.iter().enumerate() {
+        let found = names(&s.text);
+        for pair in found.windows(2) {
+            let (keyword, name) = (word_at(&s.text, pair[0]), word_at(&s.text, pair[1]));
+            if DECLARES.contains(&keyword) && s.text[pair[0] + keyword.len()..pair[1]].iter().all(u8::is_ascii_whitespace) {
+                out.entry(name).or_default().push((file as u32, pair[1] as u32));
+            }
+        }
+    }
+    out
+}
+
+fn block(text: &[u8], at: usize) -> &[u8] {
+    let rest = &text[at.min(text.len())..];
+    let Some(open) = rest.iter().position(|&b| b == b';' || b == b'{') else { return rest };
+    if rest[open] == b';' {
+        return &rest[..open];
+    }
+    let mut depth = 0;
+    for (i, &b) in rest.iter().enumerate().skip(open) {
+        match b {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &rest[..i];
+                }
+            }
+            _ => {}
+        }
+    }
+    rest
+}
+
+fn find_word(hay: &[u8], name: &[u8]) -> Option<usize> {
+    memchr::memmem::find_iter(hay, name).find(|&i| !i.checked_sub(1).is_some_and(|j| is_word(hay[j])) && !hay.get(i + name.len()).is_some_and(|&b| is_word(b)))
+}
+
+fn mend(scripts: &mut [Script]) {
+    let mut fixes = vec![];
+    {
+        let declared = declared(scripts);
+        for (file, s) in scripts.iter().enumerate() {
+            for (k, &(from, to, at)) in s.links.iter().enumerate() {
+                let name = word_at(&s.text, from as usize);
+                let target = &scripts[to as usize].text;
+                if word_at(target, at as usize) == name {
+                    continue;
+                }
+                let inside = find_word(block(target, at as usize), name).map(|i| (to, at + i as u32)).filter(|&found| found != (file as u32, from));
+                let only = || declared.get(name).filter(|d| d.len() == 1).map(|d| d[0]);
+                fixes.push((file, k, inside.or_else(only)));
+            }
+        }
+    }
+    for &(file, k, fix) in fixes.iter().rev() {
+        match fix {
+            Some((to, at)) => {
+                let link = &mut scripts[file].links[k];
+                (link.1, link.2) = (to, at);
+            }
+            None => {
+                scripts[file].links.remove(k);
+            }
+        }
+    }
 }
 
 pub fn native<'a>(ix: &'a Index, path: &str, offset: usize, name: &str) -> Option<&'a Sym> {
@@ -267,6 +340,20 @@ mod tests {
         let found = origins(text);
         let found: Vec<(u32, &str, u32)> = found.iter().map(|o| (o.0, o.1.as_str(), o.2)).collect();
         assert_eq!(found, [(2, "src/builtins/symbol.tq", 9), (3, "src/builtins/symbol.tq", 13), (5, "src/objects/name.tq", 42)]);
+    }
+
+    #[test]
+    fn answers_that_name_another_word_are_mended_by_declaration() {
+        let base = Script { path: "base.tq".into(), text: b"type StrongTagged extends Tagged;\n".to_vec(), links: vec![] };
+        let map = Script { path: "map.tq".into(), text: b"extern class Map extends HeapObject {}\n".to_vec(), links: vec![] };
+        let heap =
+            Script { path: "heap.tq".into(), text: b"class HeapObject extends StrongTagged {\n  const map: Map;\n}\nconst x: Ghost;\n".to_vec(), links: vec![(25, 0, 5), (53, 0, 5), (69, 0, 5)] };
+        let later = Script { path: "later.tq".into(), text: b"transitioning macro Go() {}\nextern enum Flag {\n  kA,\n  kB\n}\n".to_vec(), links: vec![] };
+        let call = Script { path: "call.tq".into(), text: b"Go(Flag::kB);\n".to_vec(), links: vec![(0, 3, 0), (9, 3, 28)] };
+        let mut scripts = vec![base, map, heap, later, call];
+        mend(&mut scripts);
+        assert_eq!(scripts[2].links, [(25, 0, 5), (53, 1, 13)]);
+        assert_eq!(scripts[4].links, [(0, 3, 20), (9, 3, 55)]);
     }
 
     #[test]

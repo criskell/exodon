@@ -948,7 +948,7 @@ pub fn build(repo: &Path, wanted: &str) -> Res<()> {
     }
     let scripts: Vec<String> = torque::sources(repo).into_iter().filter(|p| p.starts_with(wanted) || p.starts_with("third_party/")).collect();
     let fresh = merged.lock().unwrap().plan(0).0;
-    let torque_changed = scripts.iter().any(|p| !fresh.contains(p));
+    let torque_changed = std::env::var_os("EXODON_TORQUE").is_some() || scripts.iter().any(|p| !fresh.contains(p));
     std::thread::scope(|s| -> Res<()> {
         let torque = torque_changed.then(|| s.spawn(|| torque::read(repo, &builds[0].join(torque::SERVER))));
         for (n, out) in builds.iter().enumerate() {

@@ -42,3 +42,15 @@ test('a generated name clicked in V8 code knows its Torque origin', async t => {
   if (!def?.path.includes('/gen/torque-generated/')) return t.skip('this clone has no Torque build');
   assert.deepEqual(def.tq, ['src/builtins/iterator.tq', lineOf('src/builtins/iterator.tq', 'struct IteratorRecord {')]);
 });
+
+test('a type in a Torque class field goes to its own declaration, not where the language server points', async () => {
+  const def = async (name: string, path: string, line: number) =>
+    (await (await fetch(`${SERVER}/api/def?${new URLSearchParams({ name, path, line: String(line) })}`)).json()) as { path: string; line: number; exact: boolean }[];
+  const heap = 'src/objects/heap-object.tq',
+    field = lineOf(heap, 'const map: Map;');
+  const [map] = await def('Map', heap, field);
+  assert.deepEqual([map.path, map.line, map.exact], ['src/objects/map.tq', lineOf('src/objects/map.tq', 'extern class Map extends HeapObject'), true]);
+  const regexp = 'src/builtins/regexp.tq';
+  const [flag] = await def('kMultiline', regexp, lineOf(regexp, 'Flag::kMultiline'));
+  assert.deepEqual([flag.path, flag.line], [regexp, lineOf(regexp, '  kMultiline,')]);
+});
