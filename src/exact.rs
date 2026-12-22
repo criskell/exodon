@@ -59,6 +59,7 @@ pub struct Exact {
     overrides: Vec<(u32, u32)>,
     by_path: FxHashMap<String, u32>,
     uses: Vec<(u32, u32, u32)>,
+    named: FxHashMap<Box<[u8]>, Vec<At>>,
 }
 
 pub struct Target<'a> {
@@ -150,6 +151,23 @@ impl Exact {
         uses.par_sort_unstable();
         uses.dedup();
         exact.uses = uses;
+        let mut named: FxHashMap<Box<[u8]>, Vec<At>> = FxHashMap::default();
+        for s in exact.symbols.iter().filter(|s| s.twin == NONE) {
+            let at = if s.def.0 != NONE { s.def } else { s.decl };
+            if at.0 == NONE {
+                continue;
+            }
+            let Some(&n) = exact.by_path.get(&exact.files[at.0 as usize].path).and_then(|_| ix.by_path.get(&exact.files[at.0 as usize].path)) else { continue };
+            let word = word_at(ix.src(&ix.files[n as usize]), at.1 as usize);
+            if word.is_empty() {
+                continue;
+            }
+            let all = named.entry(word.into()).or_default();
+            if !all.contains(&at) && all.len() < 2 {
+                all.push(at);
+            }
+        }
+        exact.named = named;
         eprintln!("índice exato: {current} arquivos em {:?}", started.elapsed());
         exact
     }
@@ -218,6 +236,13 @@ impl Exact {
         found.sort_unstable();
         found.dedup();
         found
+    }
+
+    pub fn only(&self, name: &str) -> Option<(&str, usize)> {
+        match self.named.get(name.as_bytes())?.as_slice() {
+            [at] => Some((self.files[at.0 as usize].path.as_str(), at.1 as usize)),
+            _ => None,
+        }
     }
 
     pub fn places_of(&self, id: u32) -> Vec<(&str, usize)> {
@@ -324,7 +349,7 @@ impl Exact {
             let path = std::str::from_utf8(take(path)?).ok()?.to_string();
             files.push(Source { path, hash, unit, state, refs: pairs(take(refs * 8)?) });
         }
-        Some(Exact { files, symbols, overrides, by_path: FxHashMap::default(), uses: vec![] })
+        Some(Exact { files, symbols, overrides, by_path: FxHashMap::default(), uses: vec![], named: FxHashMap::default() })
     }
 }
 
@@ -354,9 +379,21 @@ impl Merged {
     fn finished(&self) -> Exact {
         let mut files: Vec<Source> = self.exact.files.iter().map(|f| Source { path: f.path.clone(), refs: f.refs.clone(), ..*f }).collect();
         let mut extra: Vec<Vec<(u32, u32)>> = vec![vec![]; files.len()];
+        let canonical = |id: u32| match self.exact.symbols[id as usize].twin {
+            NONE => id,
+            twin => twin,
+        };
         for (at, votes) in &self.bodies {
-            let Some(best) = votes.iter().max_by_key(|v| (v.1, std::cmp::Reverse(v.0))) else { continue };
-            extra[at.0 as usize].push((at.1, best.0 | if votes.len() == 1 { 0 } else { GUESS }));
+            let mut merged: Vec<(u32, u32)> = vec![];
+            for &(id, n) in votes {
+                let id = canonical(id);
+                match merged.iter_mut().find(|m| m.0 == id) {
+                    Some(m) => m.1 += n,
+                    None => merged.push((id, n)),
+                }
+            }
+            let Some(best) = merged.iter().max_by_key(|v| (v.1, std::cmp::Reverse(v.0))) else { continue };
+            extra[at.0 as usize].push((at.1, best.0 | if merged.len() == 1 { 0 } else { GUESS }));
         }
         for (f, extra) in files.iter_mut().zip(extra).filter(|(f, _)| f.unit != NONE) {
             let known: FxHashSet<u32> = f.refs.iter().map(|r| r.0).collect();
@@ -366,7 +403,7 @@ impl Merged {
         let mut overrides = self.exact.overrides.clone();
         overrides.sort_unstable();
         overrides.dedup();
-        Exact { files, symbols: self.exact.symbols.clone(), overrides, by_path: FxHashMap::default(), uses: vec![] }
+        Exact { files, symbols: self.exact.symbols.clone(), overrides, by_path: FxHashMap::default(), uses: vec![], named: FxHashMap::default() }
     }
 
     fn file(&mut self, path: &str) -> u32 {
@@ -525,9 +562,64 @@ struct Walk<'a> {
     overrides: Vec<(u32, u32)>,
     expansions: FxHashMap<At, Vec<At>>,
     bodies: FxHashSet<(At, u32)>,
+    macros: FxHashMap<Box<[u8]>, Vec<At>>,
+    reached: FxHashMap<At, FxHashMap<Box<[u8]>, Vec<At>>>,
+}
+
+const MAX_REACHED: usize = 64;
+
+fn params_of(text: &[u8], def: usize) -> Vec<&[u8]> {
+    let name = word_at(text, def);
+    let rest = &text[def + name.len()..];
+    if rest.first() != Some(&b'(') {
+        return vec![];
+    }
+    let close = memchr::memchr(b')', rest).unwrap_or(0);
+    rest[1..close.max(1)].split(|&b| b == b',').map(|p| p.trim_ascii()).filter(|p| !p.is_empty()).collect()
 }
 
 impl Walk<'_> {
+    fn reached_from(&mut self, at: At) -> Option<&FxHashMap<Box<[u8]>, Vec<At>>> {
+        if !self.reached.contains_key(&at) {
+            let mut queue: Vec<At> = self.expansions.get(&at)?.clone();
+            let mut words: FxHashMap<Box<[u8]>, Vec<At>> = FxHashMap::default();
+            let mut i = 0;
+            while i < queue.len() {
+                let def = queue[i];
+                i += 1;
+                let text = &self.files[def.0 as usize].text;
+                let start = (def.1 as usize).min(text.len());
+                let end = macro_end(text, start);
+                let own = word_at(text, start);
+                let params = params_of(text, start);
+                let mut j = start + own.len();
+                while j < end {
+                    if !is_word(text[j]) || j > 0 && is_word(text[j - 1]) {
+                        j += 1;
+                        continue;
+                    }
+                    let w = word_at(&text[..end], j);
+                    if !w[0].is_ascii_digit() && !params.contains(&w) {
+                        words.entry(w.into()).or_default().push((def.0, j as u32));
+                        if w != own
+                            && queue.len() < MAX_REACHED
+                            && let Some(more) = self.macros.get(w)
+                        {
+                            for &m in more {
+                                if !queue.contains(&m) && queue.len() < MAX_REACHED {
+                                    queue.push(m);
+                                }
+                            }
+                        }
+                    }
+                    j += w.len().max(1);
+                }
+            }
+            self.reached.insert(at, words);
+        }
+        self.reached.get(&at)
+    }
+
     fn file(&mut self, handle: usize) -> u32 {
         if let Some(&id) = self.file_ids.get(&handle) {
             return id;
@@ -608,6 +700,16 @@ impl Walk<'_> {
 
     fn see(&mut self, c: Cursor) -> c_int {
         let Some(mut at) = self.at(c) else { return RECURSE };
+        if c.kind == MACRO_DEFINITION && !self.files[at.0 as usize].text.is_empty() {
+            let name = word_at(&self.files[at.0 as usize].text, at.1 as usize);
+            if !name.is_empty() {
+                let name: Box<[u8]> = name.into();
+                let all = self.macros.entry(name).or_default();
+                if !all.contains(&at) {
+                    all.push(at);
+                }
+            }
+        }
         if !self.files[at.0 as usize].keep {
             return SKIP;
         }
@@ -666,23 +768,24 @@ impl Walk<'_> {
     }
 
     fn see_body(&mut self, at: At, target: Cursor) {
-        let Some(defs) = self.expansions.get(&at) else { return };
         let name = self.clang.spelling(target);
         let name = name.split('<').next().unwrap_or_default().trim_start_matches('~');
         if name.is_empty() || !name.bytes().all(is_word) {
             return;
         }
-        let mut found = vec![];
-        for &def in defs {
-            let text = &self.files[def.0 as usize].text;
-            let start = def.1 as usize;
-            let body = &text[start.min(text.len())..macro_end(text, start)];
-            let words = memchr::memmem::find_iter(body, name).filter(|&i| i > 0 && !is_word(body[i - 1]) && word_at(body, i).len() == name.len());
-            found.extend(words.map(|i| (def.0, def.1 + i as u32)));
-        }
-        if found.is_empty() {
-            return;
-        }
+        let Some(found) = self.reached_from(at).and_then(|w| w.get(name.as_bytes())).cloned() else { return };
+        let (len, kind) = (name.len(), target.kind);
+        let fits = |text: &[u8], at: usize| {
+            let after = text.get(at + len..).unwrap_or_default().trim_ascii_start();
+            let scoped = after.starts_with(b"::");
+            let called = after.first().is_some_and(|&b| b == b'(' || b == b'{');
+            match kind {
+                2..=5 | 20 | 22 | 27 | 31..=33 | 36 => true,
+                24 => called,
+                _ => !scoped,
+            }
+        };
+        let found: Vec<At> = found.into_iter().filter(|&(f, o)| fits(&self.files[f as usize].text, o as usize)).collect();
         if let Some(id) = self.symbol(target) {
             self.bodies.extend(found.into_iter().map(|at| (at, id)));
         }
@@ -903,6 +1006,8 @@ fn read_units(clang: &Clang, repo: &Path, out: &Path, salt: u64, build: usize, u
                 overrides: vec![],
                 expansions: FxHashMap::default(),
                 bodies: FxHashSet::default(),
+                macros: FxHashMap::default(),
+                reached: FxHashMap::default(),
             };
             let errors = clang.parse(&unit.file, &unit.args, |root, errors| {
                 clang.visit(root, visitor, &mut walk);
@@ -950,6 +1055,13 @@ mod tests {
     }
 
     #[test]
+    fn macro_parameters_are_read_from_the_definition() {
+        let text = b"#define LIST(V, Extra) V(A) Extra";
+        assert_eq!(params_of(text, 8), [&b"V"[..], b"Extra"]);
+        assert!(params_of(b"#define FLAG 1", 8).is_empty());
+    }
+
+    #[test]
     fn index_survives_the_disk_and_prefers_definitions() {
         let source = |path: &str, refs| Source { path: path.into(), hash: 7, unit: 0, state: 1, refs };
         let exact = Exact {
@@ -964,6 +1076,7 @@ mod tests {
             overrides: vec![(3, 0)],
             by_path: FxHashMap::default(),
             uses: vec![],
+            named: FxHashMap::default(),
         };
         let mut back = Exact::decode(&exact.encode()).unwrap();
         back.by_path = [("src/a.cc".to_string(), 0), ("src/a.h".to_string(), 1)].into_iter().collect();
