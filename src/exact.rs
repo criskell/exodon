@@ -206,6 +206,20 @@ impl Exact {
         std::iter::once(id).chain((0..self.symbols.len() as u32).filter(|&i| i != id && self.symbols[i as usize].twin == id)).collect()
     }
 
+    pub fn defined_under<'a>(&'a self, prefix: &str, wanted: impl Fn(&str, usize) -> bool) -> Vec<(&'a str, usize)> {
+        let files: FxHashSet<u32> = (0..self.files.len() as u32).filter(|&f| self.files[f as usize].path.starts_with(prefix)).collect();
+        let mut found: Vec<(&str, usize)> = self
+            .symbols
+            .iter()
+            .filter(|s| s.def.0 != NONE && files.contains(&s.def.0))
+            .map(|s| (self.files[s.def.0 as usize].path.as_str(), s.def.1 as usize))
+            .filter(|&(p, o)| wanted(p, o))
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
     pub fn places_of(&self, id: u32) -> Vec<(&str, usize)> {
         let at = |a: At| (a.0 != NONE).then(|| (self.files[a.0 as usize].path.as_str(), a.1 as usize));
         self.family_of(id).into_iter().flat_map(|i| [self.symbols[i as usize].def, self.symbols[i as usize].decl]).filter_map(at).collect()

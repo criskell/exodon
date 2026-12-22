@@ -268,6 +268,18 @@ fn implementation<'a>(ix: &'a Index, w: &Where) -> Option<&'a Sym> {
     rank(ix, w).into_iter().find(known).filter(|s| !ix.files[s.file as usize].test)
 }
 
+pub fn std_places<'a>(ix: &'a Index, name: &str) -> Vec<Place<'a>> {
+    let found = ix.exact.defined_under("third_party/libc++/", |path, offset| ix.by_path.get(path).is_some_and(|&f| word_at(ix.src(&ix.files[f as usize]), offset) == name.as_bytes()));
+    found
+        .into_iter()
+        .filter_map(|(path, offset)| {
+            let f = &ix.files[*ix.by_path.get(path)? as usize];
+            Some(Place { path: &f.path, line: f.line_at(offset), sure: false })
+        })
+        .take(MAX_LINKED)
+        .collect()
+}
+
 pub fn rank<'a>(ix: &'a Index, w: &Where) -> Vec<&'a Sym> {
     let mut enclosing = vec![];
     if let Some(&fi) = ix.by_path.get(&w.path) {
@@ -331,6 +343,9 @@ pub fn rank<'a>(ix: &'a Index, w: &Where) -> Vec<&'a Sym> {
         if !found.iter().any(|f| std::ptr::eq(f.0, s)) {
             found.push((s, score(s)));
         }
+    }
+    if w.qual == "std" {
+        found.retain(|(s, _)| ix.files[s.file as usize].path.starts_with("third_party/libc++/"));
     }
     found.sort_by_key(|f| Reverse(f.1));
     found.into_iter().map(|f| f.0).collect()
