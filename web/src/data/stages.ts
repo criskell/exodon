@@ -21,7 +21,7 @@ export const FAMILIES: [name: string, test: RegExp][] = [
   ['Outros', /./],
 ];
 
-export const KNOWN_AS: Record<string, string> = { 'src/interpreter': 'Ignition', 'src/baseline': 'Sparkplug', 'src/compiler': 'TurboFan', 'src/ic': 'inline caches', 'src/heap': 'coleta de lixo' };
+export const KNOWN_AS: Record<string, string> = { 'src/interpreter': 'Ignition', 'src/baseline': 'Sparkplug', 'src/compiler': 'TurboFan', 'src/ic': 'inline caches', 'src/heap': 'coleta de lixo', out: 'arquivos gerados no build' };
 export const JOURNEYS: [code: string, bytecode: string][] = [
   ['pessoa.nome', 'GetNamedProperty'],
   ['lista[i]', 'GetKeyedProperty'],

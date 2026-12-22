@@ -389,7 +389,7 @@
     ["Aritmética e bits", /^(Add|Sub|Mul|Div|Mod|Exp|Bitwise|Shift|Inc|Dec|Negate)/],
     ["Outros", /./]
   ];
-  var KNOWN_AS = { "src/interpreter": "Ignition", "src/baseline": "Sparkplug", "src/compiler": "TurboFan", "src/ic": "inline caches", "src/heap": "coleta de lixo" };
+  var KNOWN_AS = { "src/interpreter": "Ignition", "src/baseline": "Sparkplug", "src/compiler": "TurboFan", "src/ic": "inline caches", "src/heap": "coleta de lixo", out: "arquivos gerados no build" };
   var JOURNEYS = [
     ["pessoa.nome", "GetNamedProperty"],
     ["lista[i]", "GetKeyedProperty"],
