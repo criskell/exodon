@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SERVER } from './support/config.ts';
+import { openReader } from './support/reader.ts';
 
 interface Hits {
   total: number;
@@ -37,4 +38,22 @@ test('within keeps the matches inside functions with that name', async () => {
   const hits = await search({ q: 'EmitUnconditionalDeopt', path: 'src/maglev/', within: 'Visit' });
   const everywhere = await search({ q: 'EmitUnconditionalDeopt', path: 'src/maglev/' });
   assert.ok(hits.total > 0 && hits.total < everywhere.total);
+});
+
+test('the search page restores and applies its filters', async t => {
+  const reader = await openReader(t, `/search?q=${NAME}&only=calls`);
+  const { page } = reader;
+  await page.waitForSelector('#s-only button[data-only="calls"][aria-pressed="true"]');
+  await page.waitForFunction(() => document.querySelectorAll('#lines .hit').length === 1);
+
+  await page.click('#s-only button[data-only="defs"]');
+  await reader.waitForText('#lines .hit', 'MaglevGraphBuilder::');
+});
+
+test('typed prefixes become filters', async t => {
+  const reader = await openReader(t, '/search?q=map');
+  const { page } = reader;
+  await page.fill('#q', 'calls:EmitUnconditionalDeopt in:Visit');
+  await page.waitForSelector('#s-only button[data-only="calls"][aria-pressed="true"]');
+  await page.waitForFunction(() => document.querySelector<HTMLInputElement>('#s-within')?.placeholder.includes('in:Visit'));
 });
