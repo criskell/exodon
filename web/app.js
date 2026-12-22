@@ -4734,11 +4734,48 @@ print(count(10000000));
     const level = (f) => f.steps.filter((s) => s.kind === "up").length;
     return [...groups].map(([title2, sections]) => ({ title: title2, sections, steps: story(sections) })).sort((a, b) => +!a.title - +!b.title || level(b) - level(a));
   }
+  var anchor = (fn) => `fn-${fn.title || "script"}`;
+  var summary = (fn) => {
+    const all = stops(fn.steps), top = all.findLast((s) => s.kind !== "bad");
+    return `${all.length > 1 ? `chegou ao ${top.title}` : "só interpretada"}${all.some((s) => s.kind === "bad") ? " · desotimizou" : ""}`;
+  };
+  function jump(e) {
+    document.getElementById(e.currentTarget.dataset.to)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  function Index({ fns }) {
+    return /* @__PURE__ */ jsxs("nav", { class: "lab-index", "aria-label": "Funções", children: [
+      /* @__PURE__ */ jsx("p", { children: "Índice" }),
+      /* @__PURE__ */ jsx("ol", { children: fns.map((fn) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { type: "button", "data-to": anchor(fn), onClick: jump, children: [
+        /* @__PURE__ */ jsx("strong", { children: fn.title || "Script" }),
+        /* @__PURE__ */ jsx("span", { class: fn.steps.some((s) => s.kind === "down") ? "fell" : "", children: summary(fn) })
+      ] }) })) })
+    ] });
+  }
+  function Rail2({ fns }) {
+    return /* @__PURE__ */ jsx("nav", { class: "lab-rail", id: "lab-rail", "aria-label": "Pular para uma função", children: /* @__PURE__ */ jsx("ul", { children: fns.map((fn) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("button", { type: "button", "data-to": anchor(fn), "aria-label": fn.title || "Script", onClick: jump, children: /* @__PURE__ */ jsx("span", { children: fn.title || "Script" }) }) })) }) });
+  }
+  var watching;
+  function watch2() {
+    watching?.disconnect();
+    const seen = /* @__PURE__ */ new Map();
+    watching = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) seen.set(e.target.id, e.isIntersecting);
+        const on = [...document.querySelectorAll(".lab-fn")].find((el) => seen.get(el.id))?.id;
+        const rail2 = $("lab-rail");
+        if (!rail2) return;
+        rail2.classList.toggle("show", !!on || scrollY > 400);
+        for (const a of rail2.querySelectorAll("button")) a.classList.toggle("on", a.dataset.to === on);
+      },
+      { rootMargin: "-120px 0px -45% 0px" }
+    );
+    for (const el of document.querySelectorAll(".lab-fn")) watching.observe(el);
+  }
   function FnPart({ fn, run }) {
     const has = (kind) => fn.sections.some((s) => s.kind === (kind === "graph" ? "maglev" : kind) && (kind !== "graph" || parseGraph(s.text)));
     const views = VIEWS2.filter(([kind]) => has(kind)), open2 = views[0]?.[0] ?? "";
     const ups = fn.steps.filter((s) => s.kind === "up").length, downs = fn.steps.length - ups;
-    return /* @__PURE__ */ jsxs("section", { class: "lab-fn", "data-fn": fn.title, children: [
+    return /* @__PURE__ */ jsxs("section", { class: "lab-fn", id: anchor(fn), "data-fn": fn.title, children: [
       /* @__PURE__ */ jsx("h2", { children: fn.title ? /* @__PURE__ */ jsx("code", { children: fn.title }) : "Script" }),
       /* @__PURE__ */ jsxs("p", { class: "lab-where", children: [
         !fn.title && `${SECTIONS2.top} `,
@@ -4829,9 +4866,15 @@ print(count(10000000));
     const printed = answer.sections.filter((s) => s.kind === "output").map((s) => s.text).join("").trimEnd();
     $("lab-print").textContent = printed || "(nada impresso)";
     $("lab-time").textContent = answer.timeout ? "parou em 10 s" : `${answer.ms.toLocaleString("pt-BR")} ms${answer.truncated ? " · saída cortada" : ""}`;
+    const fns = functionsOf(answer);
     out.replaceChildren(
-      /* @__PURE__ */ jsx(Fragment, { children: functionsOf(answer).map((fn) => /* @__PURE__ */ jsx(FnPart, { fn, run: answer })) })
+      /* @__PURE__ */ jsxs(Fragment, { children: [
+        fns.length > 1 && /* @__PURE__ */ jsx(Index, { fns }),
+        fns.length > 1 && /* @__PURE__ */ jsx(Rail2, { fns }),
+        fns.map((fn) => /* @__PURE__ */ jsx(FnPart, { fn, run: answer }))
+      ] })
     );
+    watch2();
   }
   function onKey2(e) {
     const area = e.currentTarget;

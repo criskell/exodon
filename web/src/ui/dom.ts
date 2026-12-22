@@ -71,6 +71,7 @@ interface Drawn {
   'lab-paint': HTMLPreElement;
   'lab-print': HTMLPreElement;
   'lab-time': HTMLSpanElement;
+  'lab-rail': HTMLElement;
   lab: HTMLDivElement;
   'lab-out': HTMLDivElement;
   'lab-run': HTMLButtonElement;

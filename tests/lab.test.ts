@@ -74,3 +74,21 @@ test('/lab opens the lab too', async t => {
   const { page } = await openReader(t, '/lab');
   await page.waitForSelector(DONE);
 });
+
+test('the index and the side rail jump to a function', async t => {
+  const { page } = await openReader(t, '/lab');
+  page.setDefaultTimeout(15000);
+  await page.evaluate(() => {
+    localStorage.lab = 'function add(a, b) { return a + b; }\nfunction mul(a, b) { return a * b; }\nfor (let i = 0; i < 300000; i++) { add(i, 1); mul(i, 2); }\nprint(add(1, 2));\n';
+  });
+  await page.reload();
+  await page.waitForSelector(DONE);
+  if (await page.isVisible('.fail')) return t.skip('this clone has no d8 build');
+  assert.deepEqual(await page.locator('.lab-index strong').allTextContents(), ['add', 'mul', 'Script']);
+  await page.locator('.lab-index button[data-to="fn-mul"]').click();
+  await page.waitForSelector('.lab-rail.show button.on[data-to="fn-mul"]');
+  await page.locator('.lab-rail button[data-to="fn-add"]').click();
+  await page.waitForSelector('.lab-rail button.on[data-to="fn-add"]');
+  assert.equal(new URL(page.url()).pathname, '/lab');
+  await page.evaluate(() => localStorage.removeItem('lab'));
+});

@@ -246,6 +246,71 @@ function functionsOf(run: Run): Fn[] {
   return [...groups].map(([title, sections]) => ({ title, sections, steps: story(sections) })).sort((a, b) => +!a.title - +!b.title || level(b) - level(a));
 }
 
+const anchor = (fn: Fn) => `fn-${fn.title || 'script'}`;
+
+const summary = (fn: Fn) => {
+  const all = stops(fn.steps),
+    top = all.findLast(s => s.kind !== 'bad')!;
+  return `${all.length > 1 ? `chegou ao ${top.title}` : 'só interpretada'}${all.some(s => s.kind === 'bad') ? ' · desotimizou' : ''}`;
+};
+
+function jump(e: MouseEvent) {
+  document.getElementById((e.currentTarget as HTMLElement).dataset.to!)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function Index({ fns }: { fns: Fn[] }) {
+  return (
+    <nav class="lab-index" aria-label="Funções">
+      <p>Índice</p>
+      <ol>
+        {fns.map(fn => (
+          <li>
+            <button type="button" data-to={anchor(fn)} onClick={jump}>
+              <strong>{fn.title || 'Script'}</strong>
+              <span class={fn.steps.some(s => s.kind === 'down') ? 'fell' : ''}>{summary(fn)}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
+function Rail({ fns }: { fns: Fn[] }) {
+  return (
+    <nav class="lab-rail" id="lab-rail" aria-label="Pular para uma função">
+      <ul>
+        {fns.map(fn => (
+          <li>
+            <button type="button" data-to={anchor(fn)} aria-label={fn.title || 'Script'} onClick={jump}>
+              <span>{fn.title || 'Script'}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+let watching: IntersectionObserver | undefined;
+
+function watch() {
+  watching?.disconnect();
+  const seen = new Map<string, boolean>();
+  watching = new IntersectionObserver(
+    entries => {
+      for (const e of entries) seen.set(e.target.id, e.isIntersecting);
+      const on = [...document.querySelectorAll<HTMLElement>('.lab-fn')].find(el => seen.get(el.id))?.id;
+      const rail = $('lab-rail');
+      if (!rail) return;
+      rail.classList.toggle('show', !!on || scrollY > 400);
+      for (const a of rail.querySelectorAll<HTMLElement>('button')) a.classList.toggle('on', a.dataset.to === on);
+    },
+    { rootMargin: '-120px 0px -45% 0px' },
+  );
+  for (const el of document.querySelectorAll('.lab-fn')) watching.observe(el);
+}
+
 function FnPart({ fn, run }: { fn: Fn; run: Run }) {
   const has = (kind: string) => fn.sections.some(s => s.kind === (kind === 'graph' ? 'maglev' : kind) && (kind !== 'graph' || parseGraph(s.text)));
   const views = VIEWS.filter(([kind]) => has(kind)),
@@ -253,7 +318,7 @@ function FnPart({ fn, run }: { fn: Fn; run: Run }) {
   const ups = fn.steps.filter(s => s.kind === 'up').length,
     downs = fn.steps.length - ups;
   return (
-    <section class="lab-fn" data-fn={fn.title}>
+    <section class="lab-fn" id={anchor(fn)} data-fn={fn.title}>
       <h2>{fn.title ? <code>{fn.title}</code> : 'Script'}</h2>
       <p class="lab-where">
         {!fn.title && `${SECTIONS.top} `}
@@ -393,13 +458,17 @@ async function execute() {
     .trimEnd();
   $('lab-print')!.textContent = printed || '(nada impresso)';
   $('lab-time')!.textContent = answer.timeout ? 'parou em 10 s' : `${answer.ms.toLocaleString('pt-BR')} ms${answer.truncated ? ' · saída cortada' : ''}`;
+  const fns = functionsOf(answer);
   out.replaceChildren(
     <>
-      {functionsOf(answer).map(fn => (
+      {fns.length > 1 && <Index fns={fns} />}
+      {fns.length > 1 && <Rail fns={fns} />}
+      {fns.map(fn => (
         <FnPart fn={fn} run={answer} />
       ))}
     </>,
   );
+  watch();
 }
 
 function onKey(e: KeyboardEvent) {
