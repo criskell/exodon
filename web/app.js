@@ -30,7 +30,7 @@
     set value(next) {
       if (Object.is(next, this.#value)) return;
       this.#value = next;
-      for (const e of [...this.#subscribers]) {
+      for (const e of Array.from(this.#subscribers)) {
         if (depth) pending.add(e);
         else e.run();
       }
@@ -1788,7 +1788,7 @@ ${essentialOf(x).what}` : "")
     return got;
   };
   var funWhere = (f) => ({ path: f.path, line: f.line, name: f.name });
-  var shortScope = (scope) => scope.split("::").filter((x) => x && x !== "v8" && x !== "internal" && x !== "compiler" && x !== "maglev" && x !== "turboshaft").pop() ?? "";
+  var shortScope = (scope) => scope.split("::").findLast((x) => x && x !== "v8" && x !== "internal" && x !== "compiler" && x !== "maglev" && x !== "turboshaft") ?? "";
   var rowsOf2 = (edges, parent) => edges.map((edge, i) => ({ key: `${parent?.key ?? "r"}.${i}`, edge, depth: (parent?.depth ?? -1) + 1, parent, open: false, kids: null, more: 0, loading: false, failed: false }));
   function ancestors(row) {
     const ids = /* @__PURE__ */ new Set([state.root.id]);
@@ -1799,7 +1799,7 @@ ${essentialOf(x).what}` : "")
   var expandable = (row) => !recursive(row) && (state.dir === "down" || row.edge.fun.callers > 0) && !(row.kids && !row.kids.length);
   function hidden(row) {
     const s = state;
-    if (s.hideTests && /^test\//.test(row.edge.fun.path)) return true;
+    if (s.hideTests && row.edge.fun.path.startsWith("test/")) return true;
     if (s.hideValue && row.edge.how === "value") return true;
     if (row.depth === 0 && s.filter) {
       const q = s.filter.toLowerCase(), f = row.edge.fun;
@@ -3520,7 +3520,7 @@ ${f.path}:${f.line}`, children: [
     return mine.updateCallbackDone;
   }
   var motion = { next: "", shown: false };
-  var pageIcon = (title2) => /^\/search/.test(location.pathname) ? icon("lens") : location.pathname === "/bytecodes" ? icon("bytes") : location.pathname === "/run" ? icon("play") : /^\/symbol/.test(location.pathname) ? icon("cube") : placeIcon(title2);
+  var pageIcon = (title2) => location.pathname.startsWith("/search") ? icon("lens") : location.pathname === "/bytecodes" ? icon("bytes") : location.pathname === "/run" ? icon("play") : location.pathname.startsWith("/symbol") ? icon("cube") : placeIcon(title2);
   function page(body, name, top, trail2 = name ? '<a href="/">v8</a>' : `${count(repo.files.length, "arquivo", "arquivos")} na revisão ${head.peek().slice(0, 12)}`) {
     $("file").hidden = $("find").hidden = true;
     view.file = null;
@@ -4366,7 +4366,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
   function extent(file, line, end) {
     const own = file.outline.find((s) => s.line === line && s.end > line);
     if (end && end > line || own) return [line, Math.max(end || 0, own?.end || 0)];
-    const around = file.outline.filter((s) => s.line < line && s.end >= line && s.end - s.line < 24 && s.kind !== "macro").pop();
+    const around = file.outline.findLast((s) => s.line < line && s.end >= line && s.end - s.line < 24 && s.kind !== "macro");
     if (around) return [around.line, around.end];
     let depth2 = 0, n = line;
     for (; n < Math.min(line + 14, file.lines.length); n++) {

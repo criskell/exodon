@@ -16,7 +16,7 @@ const timings = await page.evaluate(async () => {
   const time = async (action: () => unknown) => {
     const start = performance.now();
     await action();
-    document.body.offsetHeight;
+    void document.body.offsetHeight;
     return performance.now() - start;
   };
 

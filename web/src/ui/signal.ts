@@ -24,7 +24,7 @@ export class Signal<T> {
   set value(next: T) {
     if (Object.is(next, this.#value)) return;
     this.#value = next;
-    for (const e of [...this.#subscribers]) {
+    for (const e of Array.from(this.#subscribers)) {
       if (depth) pending.add(e);
       else e.run();
     }

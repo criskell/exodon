@@ -8,12 +8,14 @@
     "check": "tsrs --noEmit",
     "build": "node build.js",
     "dev": "node build.js --watch",
-    "lint": "biome check ..",
-    "format": "biome check --write .."
+    "lint": "cd .. && web/node_modules/.bin/oxlint --deny-warnings",
+    "format": "cd .. && web/node_modules/.bin/oxfmt",
+    "format:check": "cd .. && web/node_modules/.bin/oxfmt --check"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
     "esbuild": "0.28.2",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
     "tsrs": "7.1.0"
   },
   "packageManager": "pnpm@12.8.1"

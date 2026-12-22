@@ -5,8 +5,9 @@
     "test": "node --test",
     "check": "../web/node_modules/.bin/tsrs",
     "perf": "node performance.ts",
-    "lint": "../web/node_modules/.bin/biome check ..",
-    "format": "../web/node_modules/.bin/biome check --write .."
+    "lint": "cd .. && web/node_modules/.bin/oxlint --deny-warnings",
+    "format": "cd .. && web/node_modules/.bin/oxfmt",
+    "format:check": "cd .. && web/node_modules/.bin/oxfmt --check"
   },
   "dependencies": {
     "playwright-core": "^1.66.1"

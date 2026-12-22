@@ -54,11 +54,7 @@ const callsOf = (where: Record<string, string | number | undefined>) => {
 
 const funWhere = (f: Fun) => ({ path: f.path, line: f.line, name: f.name });
 
-const shortScope = (scope: string) =>
-  scope
-    .split('::')
-    .filter(x => x && x !== 'v8' && x !== 'internal' && x !== 'compiler' && x !== 'maglev' && x !== 'turboshaft')
-    .pop() ?? '';
+const shortScope = (scope: string) => scope.split('::').findLast(x => x && x !== 'v8' && x !== 'internal' && x !== 'compiler' && x !== 'maglev' && x !== 'turboshaft') ?? '';
 
 const rowsOf = (edges: Edge[], parent: Row | null): Row[] =>
   edges.map((edge, i) => ({ key: `${parent?.key ?? 'r'}.${i}`, edge, depth: (parent?.depth ?? -1) + 1, parent, open: false, kids: null, more: 0, loading: false, failed: false }));
@@ -74,7 +70,7 @@ const expandable = (row: Row) => !recursive(row) && (state!.dir === 'down' || ro
 
 function hidden(row: Row) {
   const s = state!;
-  if (s.hideTests && /^test\//.test(row.edge.fun.path)) return true;
+  if (s.hideTests && row.edge.fun.path.startsWith('test/')) return true;
   if (s.hideValue && row.edge.how === 'value') return true;
   if (row.depth === 0 && s.filter) {
     const q = s.filter.toLowerCase(),

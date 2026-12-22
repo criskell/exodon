@@ -1,59 +1,69 @@
 <!doctype html>
 <html lang="pt-BR" data-theme="dark">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width">
-<title>exodon</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M2 3h6l4 11 4-11h6l-8 18h-4z' fill='%23888'/></svg>">
-<link rel="preload" href="/_/mono.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/_/sans.woff2" as="font" type="font/woff2" crossorigin>
-<script>
-document.documentElement.dataset.theme = localStorage.look || 'dark';
-document.documentElement.classList.toggle('side', innerWidth > 900 && localStorage.side !== '0');
-window.early = (() => {
-  const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/)?(blob\/[^/]+\/)?/, '');
-  return path && !/^(search|bytecodes|run|symbol\/.*|.*\/)$/.test(path) ? { path, response: fetch('/api/file?path=' + encodeURIComponent(path)) } : null;
-})();
-</script>
-<style>/*style*/</style>
-</head>
-<body>
-<nav id="rail" aria-label="Etapas do V8"></nav>
-<nav id="side" aria-label="Arquivos"></nav>
-<div id="shade"></div>
-<div id="main">
-  <header>
-    <div id="deck">
-      <div id="row"></div>
-      <canvas id="map" hidden aria-hidden="true"></canvas>
-      <i id="read"></i>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>exodon</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M2 3h6l4 11 4-11h6l-8 18h-4z' fill='%23888'/></svg>" />
+    <link rel="preload" href="/_/mono.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/_/sans.woff2" as="font" type="font/woff2" crossorigin />
+    <script>
+      document.documentElement.dataset.theme = localStorage.look || 'dark';
+      document.documentElement.classList.toggle('side', innerWidth > 900 && localStorage.side !== '0');
+      window.early = (() => {
+        const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/)?(blob\/[^/]+\/)?/, '');
+        return path && !/^(search|bytecodes|run|symbol\/.*|.*\/)$/.test(path) ? { path, response: fetch('/api/file?path=' + encodeURIComponent(path)) } : null;
+      })();
+    </script>
+    <style>
+      /*style*/
+    </style>
+  </head>
+  <body>
+    <nav id="rail" aria-label="Etapas do V8"></nav>
+    <nav id="side" aria-label="Arquivos"></nav>
+    <div id="shade"></div>
+    <div id="main">
+      <header>
+        <div id="deck">
+          <div id="row"></div>
+          <canvas id="map" hidden aria-hidden="true"></canvas>
+          <i id="read"></i>
+        </div>
+      </header>
+      <main id="page" hidden></main>
+      <main id="file" hidden>
+        <div id="column">
+          <div id="pin"><div id="sticky" hidden></div></div>
+          <div id="code" tabindex="0"><div id="canvas"></div></div>
+        </div>
+        <aside aria-label="Neste arquivo">
+          <input id="outline-filter" placeholder="Filtrar neste arquivo" aria-label="Filtrar as funções deste arquivo" autocomplete="off" spellcheck="false" />
+          <div id="outline"></div>
+          <section id="refs" hidden aria-label="Referências"></section>
+          <section id="calls" hidden aria-label="Chamadas"></section>
+          <section id="log" hidden aria-label="Commits do arquivo"></section>
+        </aside>
+      </main>
     </div>
-  </header>
-  <main id="page" hidden></main>
-  <main id="file" hidden>
-    <div id="column">
-      <div id="pin"><div id="sticky" hidden></div></div>
-      <div id="code" tabindex="0"><div id="canvas"></div></div>
-    </div>
-    <aside aria-label="Neste arquivo">
-      <input id="outline-filter" placeholder="Filtrar neste arquivo" aria-label="Filtrar as funções deste arquivo" autocomplete="off" spellcheck="false">
-      <div id="outline"></div>
-      <section id="refs" hidden aria-label="Referências"></section>
-      <section id="calls" hidden aria-label="Chamadas"></section>
-      <section id="log" hidden aria-label="Commits do arquivo"></section>
-    </aside>
-  </main>
-</div>
-<form id="find" hidden>
-  <input id="find-input" placeholder="Buscar neste arquivo" aria-label="Buscar neste arquivo" autocomplete="off" spellcheck="false">
-  <span id="find-count"></span>
-  <button type="button" id="find-prev" title="Anterior (Shift Enter)" aria-label="Anterior"><svg viewBox="0 0 16 16"><path d="M3.5 10 8 5.5 12.5 10"/></svg></button>
-  <button title="Próxima (Enter)" aria-label="Próxima"><svg viewBox="0 0 16 16"><path d="M3.5 6 8 10.5 12.5 6"/></svg></button>
-  <button type="button" id="find-close" title="Fechar (Esc)" aria-label="Fechar"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
-</form>
-<dialog id="keys" aria-label="Atalhos do teclado"></dialog>
-<div id="card" hidden></div>
-<output id="tip" hidden></output>
-<script>/*script*/</script>
-</body>
+    <form id="find" hidden>
+      <input id="find-input" placeholder="Buscar neste arquivo" aria-label="Buscar neste arquivo" autocomplete="off" spellcheck="false" />
+      <span id="find-count"></span>
+      <button type="button" id="find-prev" title="Anterior (Shift Enter)" aria-label="Anterior">
+        <svg viewBox="0 0 16 16"><path d="M3.5 10 8 5.5 12.5 10" /></svg>
+      </button>
+      <button title="Próxima (Enter)" aria-label="Próxima">
+        <svg viewBox="0 0 16 16"><path d="M3.5 6 8 10.5 12.5 6" /></svg>
+      </button>
+      <button type="button" id="find-close" title="Fechar (Esc)" aria-label="Fechar">
+        <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+      </button>
+    </form>
+    <dialog id="keys" aria-label="Atalhos do teclado"></dialog>
+    <div id="card" hidden></div>
+    <output id="tip" hidden></output>
+    <script>
+      /*script*/
+    </script>
+  </body>
 </html>

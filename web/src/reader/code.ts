@@ -346,7 +346,7 @@ export function snippet(file: SourceFile, line: number, end: number, most: numbe
 export function extent(file: SourceFile, line: number, end?: number) {
   const own = file.outline.find(s => s.line === line && s.end > line);
   if ((end && end > line) || own) return [line, Math.max(end || 0, own?.end || 0)];
-  const around = file.outline.filter(s => s.line < line && s.end >= line && s.end - s.line < 24 && s.kind !== 'macro').pop();
+  const around = file.outline.findLast(s => s.line < line && s.end >= line && s.end - s.line < 24 && s.kind !== 'macro');
   if (around) return [around.line, around.end];
   let depth = 0,
     n = line;

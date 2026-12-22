@@ -34,13 +34,13 @@ export function swap(change: () => unknown, kind = motion.next || 'go'): Promise
 export const motion = { next: '', shown: false };
 
 const pageIcon = (title: string) =>
-  /^\/search/.test(location.pathname)
+  location.pathname.startsWith('/search')
     ? icon('lens')
     : location.pathname === '/bytecodes'
       ? icon('bytes')
       : location.pathname === '/run'
         ? icon('play')
-        : /^\/symbol/.test(location.pathname)
+        : location.pathname.startsWith('/symbol')
           ? icon('cube')
           : placeIcon(title);
 

@@ -110,7 +110,7 @@ export function defineArt() {
             words = (this.words ||= text()),
             shift = still ? 0 : (s * 2) | 0;
           for (let r = 0; r < rows; r++) {
-            for (let c = 0; c < cols; ) {
+            for (let c = 0; c < cols;) {
               const shade = light[r * cols + c],
                 from = c;
               let run = '';
