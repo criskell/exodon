@@ -12,6 +12,7 @@ interface Meta {
   layer: string;
   outline: [name: string, kind: string, scope: string, line: number, end: number, decl: number][];
   dead?: [number, number][];
+  rev?: string;
 }
 
 export const cache = new Map<string, Entry>();
@@ -34,24 +35,25 @@ export function decode(path: string, buffer: ArrayBuffer): SourceFile {
   return { ...meta, path, text, tokens, lines, widest, outline, names, dead: meta.dead ?? [] };
 }
 
-export function load(path: string, response?: Promise<Response>): SourceFile | Promise<SourceFile> {
-  const hit = cache.get(path);
+export function load(path: string, response?: Promise<Response>, rev?: string): SourceFile | Promise<SourceFile> {
+  const key = rev ? `${path}@${rev}` : path;
+  const hit = cache.get(key);
   if (hit) {
-    cache.delete(path);
-    cache.set(path, hit);
+    cache.delete(key);
+    cache.set(key, hit);
     return hit.file ?? hit.promise;
   }
-  const promise = (response || fetch(`/api/file?path=${encodeURIComponent(path)}`))
+  const promise = (response || fetch(`/api/file?path=${encodeURIComponent(path)}${rev ? `&rev=${encodeURIComponent(rev)}` : ''}`))
     .then(async r => {
       if (!r.ok) throw new Error('missing');
       return (entry.file = decode(path, await r.arrayBuffer()));
     })
     .catch(e => {
-      cache.delete(path);
+      cache.delete(key);
       throw e;
     });
   const entry: Entry = { promise };
-  cache.set(path, entry);
+  cache.set(key, entry);
   if (cache.size > 48) cache.delete(cache.keys().next().value!);
   promise.catch(() => {});
   return promise;

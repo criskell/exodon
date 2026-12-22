@@ -2,7 +2,7 @@ import { getJSON } from '../model/api.ts';
 import { go } from '../router.tsx';
 import { view } from '../state.ts';
 import type { Change } from '../types.ts';
-import { $, escapeHTML } from '../ui/dom.ts';
+import { $, escapeHTML, urlOf } from '../ui/dom.ts';
 import { closeRefs, Head, openSide } from './refs.tsx';
 
 const PAGE = 100;
@@ -185,6 +185,9 @@ async function showDiff(c: Change) {
             {c.author} · {DAY.format(c.time * 1000)} · <code>{c.hash.slice(0, 11)}</code>
           </span>
         </div>
+        <a class="log-open" href={`${urlOf(c.path)}?rev=${c.hash}`} title="Abrir o arquivo como ficou neste commit">
+          Abrir nesta versão
+        </a>
         {c.review && (
           <a href={c.review} target="_blank" rel="noreferrer">
             Gerrit

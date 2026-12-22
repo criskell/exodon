@@ -681,7 +681,8 @@ header {
   height: 15px;
 }
 #history,
-#log-open {
+#log-open,
+#permalink {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -689,11 +690,13 @@ header {
 }
 #history:hover,
 #history[aria-pressed='true'],
-#log-open:hover {
+#log-open:hover,
+#permalink:hover {
   color: var(--accent);
 }
 #history svg,
-#log-open svg {
+#log-open svg,
+#permalink svg {
   width: 15px;
   height: 15px;
   fill: none;
@@ -3886,4 +3889,69 @@ aside {
 #dead-lines:hover {
   border-color: var(--accent);
   color: var(--head);
+}
+#rev-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  margin-bottom: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 16px;
+  background: var(--panel);
+  font: 13px var(--sans);
+  color: var(--soft);
+}
+#rev-bar[hidden] {
+  display: none;
+}
+#rev-bar .rev-tag {
+  flex: none;
+  white-space: nowrap;
+  padding: 1px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  font: 600 11.5px/18px var(--sans);
+  color: var(--accent);
+}
+#rev-bar code {
+  flex: none;
+  font: 500 12.5px var(--mono);
+  color: var(--head);
+}
+#rev-bar .rev-sum {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#rev-bar .rev-sum b {
+  font-weight: 500;
+  color: var(--text);
+}
+#rev-bar .rev-sum time {
+  color: var(--dim);
+}
+#rev-bar .rev-note {
+  flex: none;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--dim);
+  cursor: help;
+}
+#rev-bar .rev-now {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 7px;
+  background: var(--accent);
+  font-weight: 500;
+  color: var(--bg);
+}
+#rev-bar .rev-now:hover {
+  opacity: 0.9;
+}
+.log-diff-head .log-open {
+  flex: none;
+  color: var(--accent);
 }

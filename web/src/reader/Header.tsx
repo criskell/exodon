@@ -65,6 +65,26 @@ const Copy = () => (
   />
 );
 
+let linkedTimer = 0;
+const linked = signal(false);
+
+async function copyPermalink() {
+  const file = reading(),
+    rev = file.rev || head.peek();
+  await navigator.clipboard.writeText(`${location.origin}${urlOf(file.path)}?rev=${rev}${rangeText(view.range, '#L', '-L')}`);
+  linked.value = true;
+  clearTimeout(linkedTimer);
+  linkedTimer = window.setTimeout(() => {
+    linked.value = false;
+  }, 1400);
+}
+
+const LINK = '<svg viewBox="0 0 16 16"><path d="M6.5 9.5a3 3 0 0 0 4.2 0l2.1-2.1a3 3 0 0 0-4.2-4.2l-.9.9"/><path d="M9.5 6.5a3 3 0 0 0-4.2 0L3.2 8.6a3 3 0 0 0 4.2 4.2l.9-.9"/></svg>';
+
+const Permalink = () => (
+  <button type="button" id="permalink" title="Copiar um link fixo para esta versão do arquivo" onClick={copyPermalink} html={() => (linked.value ? `${DONE}Copiado` : `${LINK}Permalink`)} />
+);
+
 const History = () => (
   <button
     type="button"
@@ -104,7 +124,12 @@ const DeadLines = ({ file }: { file: SourceFile }) => {
 };
 
 const GitHub = () => (
-  <a class="out" target="_blank" rel="noreferrer" href={() => spot.value && `https://github.com/v8/v8/blob/${head.value}/${spot.value.path}${rangeText(spot.value.range, '#L', '-L')}`}>
+  <a
+    class="out"
+    target="_blank"
+    rel="noreferrer"
+    href={() => spot.value && `https://github.com/v8/v8/blob/${view.file?.rev || head.value}/${spot.value.path}${rangeText(spot.value.range, '#L', '-L')}`}
+  >
     GitHub
     <svg aria-hidden="true" viewBox="0 0 16 16">
       <path d="M5 11 11.5 4.5M6 4h6v6" />
@@ -172,9 +197,10 @@ export function drawHeader(file: SourceFile) {
     tools: (
       <>
         {file.dead.length > 0 && <DeadLines file={file} />}
-        <History />
+        {!file.rev && <History />}
         <Log />
         <Copy />
+        <Permalink />
         {() => head.value && <GitHub />}
       </>
     ),

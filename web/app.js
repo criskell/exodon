@@ -194,329 +194,29 @@
     const names = new Set(outline2.map((s) => text.indexOf(s.name, lines[s.line - 1])));
     return { ...meta, path, text, tokens, lines, widest, outline: outline2, names, dead: meta.dead ?? [] };
   }
-  function load(path, response) {
-    const hit = cache.get(path);
+  function load(path, response, rev) {
+    const key = rev ? `${path}@${rev}` : path;
+    const hit = cache.get(key);
     if (hit) {
-      cache.delete(path);
-      cache.set(path, hit);
+      cache.delete(key);
+      cache.set(key, hit);
       return hit.file ?? hit.promise;
     }
-    const promise = (response || fetch(`/api/file?path=${encodeURIComponent(path)}`)).then(async (r) => {
+    const promise = (response || fetch(`/api/file?path=${encodeURIComponent(path)}${rev ? `&rev=${encodeURIComponent(rev)}` : ""}`)).then(async (r) => {
       if (!r.ok) throw new Error("missing");
       return entry.file = decode(path, await r.arrayBuffer());
     }).catch((e) => {
-      cache.delete(path);
+      cache.delete(key);
       throw e;
     });
     const entry = { promise };
-    cache.set(path, entry);
+    cache.set(key, entry);
     if (cache.size > 48) cache.delete(cache.keys().next().value);
     promise.catch(() => {
     });
     return promise;
   }
   var loaded = (path) => Promise.resolve(load(path));
-
-  // src/data/stages.ts
-  var STAGES = [
-    ["Parsing", "Do texto à AST e aos escopos", ["src/parsing/scanner.h", "src/parsing/preparser.h", "src/parsing/parser-base.h", "src/parsing/parser.cc", "src/ast/ast.h", "src/ast/scopes.cc"]],
-    [
-      "Ignition",
-      "Gera e interpreta bytecode",
-      ["src/interpreter/bytecodes.h", "src/interpreter/bytecode-generator.cc", "src/interpreter/bytecode-array-builder.cc", "src/interpreter/interpreter-generator.cc"]
-    ],
-    [
-      "Sparkplug",
-      "Código nativo direto do bytecode",
-      ["src/baseline/baseline-compiler.cc", "src/baseline/baseline-batch-compiler.cc", "src/baseline/baseline.cc", "src/baseline/bytecode-offset-iterator.cc"]
-    ],
-    [
-      "Maglev",
-      "SSA rápido, guiado por feedback",
-      [
-        "src/maglev/maglev-graph-builder.cc",
-        "src/maglev/maglev-ir.h",
-        "src/maglev/maglev-ir.cc",
-        "src/maglev/maglev-compiler.cc",
-        "src/maglev/maglev-regalloc.cc",
-        "src/maglev/maglev-code-generator.cc"
-      ]
-    ],
-    [
-      "TurboFan",
-      "Otimização pesada, com Turboshaft",
-      [
-        "src/compiler/pipeline.cc",
-        "src/compiler/js-call-reducer.cc",
-        "src/compiler/js-native-context-specialization.cc",
-        "src/compiler/turboshaft/operations.h",
-        "src/compiler/turboshaft/assembler.h",
-        "src/compiler/turboshaft/turbolev-graph-builder.cc"
-      ]
-    ],
-    ["Objetos", "Maps, propriedades e elementos", ["src/objects/map.h", "src/objects/js-objects.h", "src/objects/js-function.h", "src/objects/shared-function-info.h", "src/objects/elements.cc"]],
-    ["Feedback e ICs", "O que o código aprende rodando", ["src/objects/feedback-vector.h", "src/ic/ic.cc", "src/ic/accessor-assembler.cc", "src/execution/tiering-manager.cc"]],
-    [
-      "Builtins",
-      "Torque, CSA e runtime em C++",
-      ["src/builtins/base.tq", "src/builtins/builtins-definitions.h", "src/builtins/array-map.tq", "src/codegen/code-stub-assembler.cc", "src/runtime/runtime.h"]
-    ],
-    ["Heap", "Alocação e coleta de lixo", ["src/heap/heap.cc", "src/heap/scavenger.cc", "src/heap/mark-compact.cc", "src/heap/concurrent-marking.cc"]],
-    ["Deoptimizer", "A volta para o bytecode", ["src/deoptimizer/deoptimizer.cc", "src/deoptimizer/translated-state.cc", "src/deoptimizer/deoptimize-reason.h"]]
-  ];
-  var FAMILIES = [
-    ["Saltos e controle", /^(Jump|Switch|Return|Throw|ReThrow|Suspend|Resume|Abort|ForIn|ForOf|SetPendingMessage|GetIterator)/],
-    ["Chamadas", /^(Call|Construct|Invoke|TailCall|FindNonDefault|GetSuper)/],
-    ["Criação", /^(Create|Clone|GetTemplate|PushContext|PopContext)/],
-    ["Propriedades", /Property|Keyed|Named|Global|Lookup|InArrayLiteral|Element/],
-    ["Carregar e guardar", /^(Lda|Sta|Ldar|Star|Mov|LdaModule|StaModule)/],
-    ["Testes e conversões", /^(Test|To[A-Z]|TypeOf|LogicalNot)/],
-    ["Aritmética e bits", /^(Add|Sub|Mul|Div|Mod|Exp|Bitwise|Shift|Inc|Dec|Negate)/],
-    ["Outros", /./]
-  ];
-  var KNOWN_AS = {
-    "src/interpreter": "Ignition",
-    "src/baseline": "Sparkplug",
-    "src/compiler": "TurboFan",
-    "src/ic": "inline caches",
-    "src/heap": "coleta de lixo",
-    out: "arquivos gerados no build"
-  };
-  var JOURNEYS = [
-    ["pessoa.nome", "GetNamedProperty"],
-    ["lista[i]", "GetKeyedProperty"],
-    ["a + b", "Add"],
-    ["a === b", "TestEqualStrict"],
-    ["fn(x)", "CallUndefinedReceiver1"],
-    ["{ x: 1 }", "CreateObjectLiteral"]
-  ];
-  var TIERS = {
-    Declaração: "O bytecode e os operandos que ele recebe.",
-    Emissão: "Onde a árvore de sintaxe vira este bytecode.",
-    Ignition: "O interpretador, a primeira vez que o código roda.",
-    Sparkplug: "Traduz o bytecode direto para código de máquina, sem otimizar.",
-    Maglev: "Otimiza rápido, usando os tipos já observados.",
-    TurboFan: "Otimiza a fundo o código mais quente."
-  };
-  var SECTIONS = [
-    ["Compilação", ["parsing", "ast", "interpreter", "baseline", "maglev", "compiler", "compiler/turboshaft", "codegen", "compiler-dispatcher", "deoptimizer"]],
-    ["Execução e memória", ["execution", "objects", "ic", "builtins", "runtime", "heap", "handles", "roots", "snapshot"]],
-    ["Recursos da linguagem", ["regexp", "strings", "numbers", "bigint", "date", "json", "wasm", "torque"]]
-  ];
-  var RAIL = [
-    ["scan", "Parsing", "src/parsing"],
-    ["flame", "Ignition", "src/interpreter"],
-    ["plug", "Sparkplug", "src/baseline"],
-    ["train", "Maglev", "src/maglev"],
-    ["fan", "TurboFan", "src/compiler"],
-    ["shaft", "Turboshaft", "src/compiler/turboshaft"],
-    ["back", "Deoptimizer", "src/deoptimizer"],
-    ["cube", "Objetos", "src/objects"],
-    ["slots", "Inline caches", "src/ic"],
-    ["nut", "Builtins", "src/builtins"],
-    ["heap", "Heap", "src/heap"]
-  ];
-
-  // src/ui/format.ts
-  var FOREIGN = /^(arm|arm64|ia32|riscv|loong64|mips64|ppc|s390)$/;
-  var symbolURL = (name, at2) => `/symbol/${encodeURIComponent(name)}${at2 ? `?${query(at2)}` : ""}`;
-  var count = (n, one, many) => `${n.toLocaleString("pt-BR")} ${n === 1 ? one : many}`;
-  var crumbs = (path) => {
-    const parts = path.split("/").filter(Boolean);
-    return ["v8", ...parts.slice(0, -1)].map((p, i) => `<a href="/${i ? `${escapeHTML(parts.slice(0, i).join("/"))}/` : ""}">${escapeHTML(p)}</a>`).join("<s>/</s>");
-  };
-
-  // src/data/essentials.ts
-  var ESSENTIALS = {
-    "src/parsing": [
-      ["parser.cc", "Monta a AST a partir dos tokens"],
-      ["parser-base.h", "A gramática, comum ao parser e ao preparser"],
-      ["scanner.cc", "Transforma o texto em tokens"],
-      ["preparser.cc", "Passa rápido pelas funções que ainda não rodaram"],
-      ["parsing.cc", "Ponto de entrada da análise"]
-    ],
-    "src/ast": [
-      ["ast.h", "Todos os nós da árvore sintática"],
-      ["scopes.cc", "Resolve variáveis e decide onde cada uma vive"],
-      ["ast-value-factory.h", "Strings e constantes usadas pela AST"],
-      ["variables.h", "O que o V8 sabe sobre cada variável"]
-    ],
-    "src/interpreter": [
-      ["bytecode-generator.cc", "Percorre a AST e gera o bytecode"],
-      ["bytecodes.h", "A lista de todos os bytecodes"],
-      ["interpreter-generator.cc", "O que cada bytecode faz ao rodar"],
-      ["bytecode-array-builder.cc", "Escreve as instruções uma a uma"],
-      ["interpreter-assembler.cc", "As peças usadas pelos handlers"],
-      ["interpreter.cc", "Liga a geração de bytecode ao resto do V8"]
-    ],
-    "src/baseline": [
-      ["baseline-compiler.cc", "Traduz cada bytecode para código nativo"],
-      ["baseline-batch-compiler.cc", "Junta funções para compilar em lote"],
-      ["baseline.cc", "Ponto de entrada do Sparkplug"]
-    ],
-    "src/maglev": [
-      ["maglev-graph-builder.cc", "Lê o bytecode e o feedback e monta o grafo"],
-      ["maglev-ir.h", "Todos os nós do grafo"],
-      ["maglev-ir.cc", "O código de máquina que cada nó gera"],
-      ["maglev-compiler.cc", "Coordena as fases da compilação"],
-      ["maglev-graph-optimizer.cc", "Simplifica o grafo já montado"],
-      ["maglev-regalloc.cc", "Escolhe os registradores"],
-      ["maglev-code-generator.cc", "Emite o código final"]
-    ],
-    "src/compiler": [
-      ["pipeline.cc", "A sequência de fases do TurboFan"],
-      ["js-native-context-specialization.cc", "Usa o feedback para especializar acessos a propriedades"],
-      ["js-call-reducer.cc", "Substitui chamadas a builtins conhecidos"],
-      ["js-inlining.cc", "Coloca o corpo de uma função dentro de outra"],
-      ["bytecode-graph-builder.cc", "Monta o grafo a partir do bytecode"],
-      ["js-heap-broker.cc", "Leitura segura do heap durante a compilação"],
-      ["simplified-lowering.cc", "Escolhe a representação de cada valor"]
-    ],
-    "src/compiler/turboshaft": [
-      ["operations.h", "Todas as operações do grafo"],
-      ["assembler.h", "Como as fases escrevem novas operações"],
-      ["turbolev-graph-builder.cc", "Converte o grafo do Maglev para o Turboshaft"],
-      ["graph.h", "A estrutura do grafo"],
-      ["copying-phase.h", "A base das fases que reescrevem o grafo"],
-      ["machine-optimization-reducer.h", "Simplificações no nível da máquina"]
-    ],
-    "src/codegen": [
-      ["code-stub-assembler.cc", "A biblioteca usada para escrever builtins"],
-      ["compiler.cc", "Decide quando e como compilar uma função"],
-      ["macro-assembler.h", "Instruções de máquina em alto nível"],
-      ["interface-descriptors.h", "Como os argumentos chegam a cada builtin"],
-      ["assembler.h", "A base dos emissores de instruções"]
-    ],
-    "src/deoptimizer": [
-      ["deoptimizer.cc", "Volta do código otimizado para o bytecode"],
-      ["translated-state.cc", "Reconstrói os valores que o otimizador eliminou"],
-      ["deoptimize-reason.h", "Todos os motivos para desotimizar"],
-      ["frame-translation-builder.cc", "Grava como refazer cada frame"]
-    ],
-    "src/execution": [
-      ["isolate.cc", "O estado de uma instância do V8"],
-      ["tiering-manager.cc", "Decide quando uma função sobe de compilador"],
-      ["frames.cc", "Percorre a pilha de chamadas"],
-      ["execution.cc", "Entra em código JavaScript a partir do C++"],
-      ["messages.cc", "Mensagens e pilhas de erro"],
-      ["stack-guard.cc", "Interrupções e limite da pilha"]
-    ],
-    "src/objects": [
-      ["map.h", "A forma de cada objeto (hidden class)"],
-      ["js-objects.cc", "Propriedades e protótipos dos objetos JavaScript"],
-      ["objects.cc", "Operações comuns a todos os objetos"],
-      ["elements.cc", "Como os elementos de arrays são guardados"],
-      ["lookup.cc", "Procura uma propriedade pela cadeia de protótipos"],
-      ["feedback-vector.h", "O que o código aprende enquanto roda"],
-      ["shared-function-info.h", "O que é comum a todas as closures de uma função"],
-      ["js-function.h", "As funções JavaScript"]
-    ],
-    "src/ic": [
-      ["ic.cc", "Aprende com cada acesso e instala o atalho"],
-      ["accessor-assembler.cc", "O caminho rápido de leitura e escrita"],
-      ["handler-configuration.h", "Como um atalho descreve onde está o valor"],
-      ["stub-cache.cc", "Cache global para acessos muito variados"]
-    ],
-    "src/builtins": [
-      ["builtins-definitions.h", "A lista de todos os builtins"],
-      ["base.tq", "Tipos e funções básicas do Torque"],
-      ["builtins-array-gen.cc", "Métodos de Array em CSA"],
-      ["builtins-call-gen.cc", "Como as chamadas são feitas"],
-      ["promise-abstract-operations.tq", "A base das promises"],
-      ["setup-builtins-internal.cc", "Gera todos os builtins"]
-    ],
-    "src/runtime": [
-      ["runtime.h", "A lista de funções do runtime"],
-      ["runtime-compiler.cc", "Pedidos de compilação e desotimização"],
-      ["runtime-object.cc", "Caminho lento das propriedades"],
-      ["runtime-test.cc", "As funções % usadas nos testes"]
-    ],
-    "src/heap": [
-      ["heap.cc", "Coordena a memória e as coletas"],
-      ["scavenger.cc", "Coleta rápida dos objetos novos"],
-      ["mark-compact.cc", "Coleta completa, com compactação"],
-      ["incremental-marking.cc", "Divide a marcação em passos curtos"],
-      ["concurrent-marking.cc", "Marca objetos em outras threads"],
-      ["factory.cc", "Cria os objetos do heap"],
-      ["heap-write-barrier.cc", "Avisa o coletor quando um ponteiro muda"]
-    ],
-    "src/handles": [
-      ["handles.h", "Ponteiros seguros enquanto o coletor move objetos"],
-      ["global-handles.cc", "Referências que sobrevivem ao escopo"]
-    ],
-    "src/snapshot": [
-      ["snapshot.cc", "Carrega o heap inicial já pronto"],
-      ["serializer.cc", "Transforma objetos em bytes"],
-      ["deserializer.cc", "Refaz os objetos a partir dos bytes"],
-      ["code-serializer.cc", "O cache de código"]
-    ],
-    "src/regexp": [
-      ["regexp.cc", "Escolhe como executar cada expressão"],
-      ["regexp-parser.cc", "Lê o padrão"],
-      ["regexp-compiler.cc", "Transforma o padrão em código"],
-      ["regexp-interpreter.cc", "Executa sem gerar código nativo"]
-    ],
-    "src/json": [
-      ["json-parser.cc", "JSON.parse"],
-      ["json-stringifier.cc", "JSON.stringify"]
-    ],
-    "src/wasm": [
-      ["function-body-decoder-impl.h", "Valida e decodifica as funções"],
-      ["module-decoder.cc", "Lê o arquivo .wasm"],
-      ["wasm-engine.cc", "O estado global do WebAssembly"],
-      ["module-compiler.cc", "Organiza a compilação dos módulos"],
-      ["turboshaft-graph-interface.cc", "Leva o WebAssembly ao Turboshaft"],
-      ["module-instantiate.cc", "Cria a instância com seus imports"]
-    ],
-    "src/torque": [
-      ["torque-parser.cc", "A gramática do Torque"],
-      ["implementation-visitor.cc", "Gera o C++ a partir do Torque"],
-      ["torque-compiler.cc", "Ponto de entrada do compilador"]
-    ],
-    "src/api": [
-      ["api.cc", "A implementação da API pública"],
-      ["api-natives.cc", "Cria objetos a partir de templates"]
-    ],
-    "src/d8": [["d8.cc", "O shell de linha de comando"]],
-    "src/debug": [
-      ["debug.cc", "Breakpoints e execução passo a passo"],
-      ["debug-interface.cc", "A API usada pelo DevTools"]
-    ],
-    "src/flags": [["flag-definitions.h", "A lista de todas as flags"]],
-    "src/sandbox": [
-      ["sandbox.cc", "Reserva a região isolada de memória"],
-      ["external-pointer-table.h", "Ponteiros para fora da sandbox"],
-      ["js-dispatch-table.h", "O código atual de cada função JavaScript"]
-    ],
-    "src/profiler": [
-      ["cpu-profiler.cc", "O perfil de CPU"],
-      ["heap-snapshot-generator.cc", "A foto do heap que o DevTools mostra"]
-    ],
-    "src/init": [
-      ["bootstrapper.cc", "Cria os objetos globais do JavaScript"],
-      ["v8.cc", "Liga e desliga o V8"]
-    ],
-    "src/numbers": [
-      ["conversions.cc", "Converte entre números e texto"],
-      ["math-random.cc", "Math.random"]
-    ],
-    "src/strings": [
-      ["string-builder.cc", "Monta strings longas"],
-      ["unicode.cc", "Codificação de texto"]
-    ],
-    "src/inspector": [
-      ["v8-debugger-agent-impl.cc", "O depurador do DevTools"],
-      ["v8-runtime-agent-impl.cc", "Avalia expressões pelo DevTools"],
-      ["v8-inspector-impl.cc", "Ponto de entrada do inspector"]
-    ],
-    include: [
-      ["v8-isolate.h", "A instância do V8 vista por quem a usa"],
-      ["v8-local-handle.h", "As referências Local"],
-      ["v8-object.h", "Objetos JavaScript em C++"],
-      ["v8-template.h", "Expõe funções C++ ao JavaScript"],
-      ["v8-script.h", "Compila e roda scripts"]
-    ]
-  };
 
   // src/ui/jsx-runtime.ts
   var SVG = "http://www.w3.org/2000/svg";
@@ -701,490 +401,74 @@
     return icon("folder");
   };
 
-  // src/ui/list.ts
-  var List = class {
-    constructor(host, height, draw3, pick2) {
-      this.host = host;
-      this.height = height;
-      this.draw = draw3;
-      this.pick = pick2;
-      host.classList.add("list");
-      host.tabIndex = 0;
-      this.inner = host.appendChild(document.createElement("div"));
-      host.addEventListener("scroll", () => this.render(), { passive: true });
-      new ResizeObserver(() => this.render(true)).observe(host);
-      host.addEventListener("click", (e) => {
-        const i = this.indexOf(e.target);
-        if (i >= 0) this.pick(this.items[i], e, i);
-      });
-      host.addEventListener("keydown", (e) => {
-        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-          e.preventDefault();
-          this.move(e.key === "ArrowDown" ? 1 : -1);
-        } else if (e.key === "Enter" && this.items[this.active]) {
-          this.pick(this.items[this.active], e, this.active);
-        }
-      });
-    }
-    host;
-    height;
-    draw;
-    pick;
-    items = [];
-    active = -1;
-    from = 0;
-    to = 0;
-    inner;
-    pad;
-    indexOf(el) {
-      const row = closest(el instanceof Element ? el : null, ".row");
-      return row ? +row.dataset.i : -1;
-    }
-    set(items, active = -1, keepScroll = false) {
-      this.items = items;
-      this.active = active;
-      this.inner.style.height = `${items.length * this.height}px`;
-      if (!keepScroll) this.host.scrollTop = 0;
-      this.render(true);
-    }
-    render(force = false) {
-      const h = this.host.clientHeight;
-      if (!h) return;
-      const from = Math.max(0, Math.floor(this.host.scrollTop / this.height) - 8);
-      const to = Math.min(this.items.length, Math.ceil((this.host.scrollTop + h) / this.height) + 8);
-      if (!force && from === this.from && to === this.to) return;
-      this.from = from;
-      this.to = to;
-      let html = "";
-      for (let i = from; i < to; i++) {
-        const [cls, body, title2] = this.draw(this.items[i], i);
-        html += `<div class="row ${cls}${i === this.active ? " on" : ""}" data-i="${i}" title="${escapeHTML(title2 || "")}" style="top:${i * this.height}px;height:${this.height}px">${body}</div>`;
-      }
-      this.inner.innerHTML = html;
-    }
-    move(d) {
-      const i = this.active + d;
-      if (!this.items[i]) return;
-      this.activate(i);
-    }
-    activate(i, center = false) {
-      this.active = i;
-      const top = i * this.height, h = this.host.clientHeight, at2 = this.host.scrollTop, pad = this.pad?.(i) || 0;
-      if (top < at2 + pad || top + this.height > at2 + h) {
-        this.host.scrollTop = center ? top - h / 2 : top < at2 + pad ? top - pad : top + this.height - h;
-      }
-      this.render(true);
-    }
+  // src/ui/format.ts
+  var FOREIGN = /^(arm|arm64|ia32|riscv|loong64|mips64|ppc|s390)$/;
+  var symbolURL = (name, at2) => `/symbol/${encodeURIComponent(name)}${at2 ? `?${query(at2)}` : ""}`;
+  var count = (n, one, many) => `${n.toLocaleString("pt-BR")} ${n === 1 ? one : many}`;
+  var crumbs = (path) => {
+    const parts = path.split("/").filter(Boolean);
+    return ["v8", ...parts.slice(0, -1)].map((p, i) => `<a href="/${i ? `${escapeHTML(parts.slice(0, i).join("/"))}/` : ""}">${escapeHTML(p)}</a>`).join("<s>/</s>");
   };
 
-  // src/ui/names.tsx
-  var TINTS = { cc: "cc", cpp: "cc", c: "cc", h: "h", tq: "tq" };
-  var tintOf = (name) => TINTS[name.slice(name.lastIndexOf(".") + 1)] || "other";
-  var extLinks = (files, but = "") => files.filter((f) => f[1] !== but).map(([ext, p]) => `<a class="ext-${tintOf(p)}" href="${urlOf(p)}">${ext}</a>`).join("");
-  var tinted = (name) => {
-    const dot = name.lastIndexOf(".");
-    return dot > 0 ? `${escapeHTML(name.slice(0, dot))}<i class="ext-${tintOf(name)}">${escapeHTML(name.slice(dot))}</i>` : escapeHTML(name);
-  };
-  var prefixed = (label, path) => {
-    const prefix = `${baseName(dirName(path).slice(0, -1))}-`;
-    return label.startsWith(prefix) ? `<em>${escapeHTML(prefix)}</em>${tinted(label.slice(prefix.length))}` : tinted(label);
-  };
-  var Tinted = ({ name }) => {
-    const dot = name.lastIndexOf(".");
-    return dot > 0 ? /* @__PURE__ */ jsxs(Fragment, { children: [
-      name.slice(0, dot),
-      /* @__PURE__ */ jsx("i", { class: `ext-${tintOf(name)}`, children: name.slice(dot) })
-    ] }) : /* @__PURE__ */ jsx(Fragment, { children: name });
-  };
-  var ExtLinks = ({ files, but = "" }) => /* @__PURE__ */ jsx(Fragment, { children: files.filter((f) => f[1] !== but).map(([ext, p]) => /* @__PURE__ */ jsx("a", { class: `ext-${tintOf(p)}`, href: urlOf(p), children: ext })) });
-
-  // src/sidebar/Rail.tsx
-  var rail = { path: "", dir: "", on: null, box: null };
-  var cutOf = ([top, bottom]) => `inset(${top}px 0 ${$("spot").offsetHeight - bottom}px 0 round 10px)`;
-  function pickStage(dir) {
-    rail.dir = dir;
-    drawSide();
-  }
-  function drawSide() {
-    const path = decodeURIComponent(location.pathname).slice(1).replace(/\/$/, "").replace(/^src\/ast\b/, "src/parsing");
-    if (rail.path !== path) {
-      rail.path = path;
-      rail.dir = "";
+  // src/ui/lineage.tsx
+  function treeOf(derived) {
+    const roots = [], path = [];
+    for (const { depth: depth2, class: def } of derived) {
+      const node = { def, kids: [] };
+      path.length = depth2 - 1;
+      (path[depth2 - 2]?.kids ?? roots).push(node);
+      path[depth2 - 1] = node;
     }
-    const stages = [...$("stages").children], all = $("all-bytecodes");
-    const on = stages.find((b) => rail.dir ? b.dataset.dir === rail.dir : within(path, b.dataset.dir)) || (path === "bytecodes" ? all : null);
-    for (const b of [...stages, all]) {
-      b.classList.toggle("here", b === on);
-      if (b === on) b.setAttribute("aria-current", "true");
-      else b.removeAttribute("aria-current");
-    }
-    const spot2 = $("spot"), was = rail.on, from = rail.box, to = on && [on.offsetTop, on.offsetTop + on.offsetHeight];
-    rail.on = on;
-    rail.box = to;
-    spot2.style.opacity = on ? "1" : "0";
-    if (!on || !to) return;
-    const moving2 = spot2.getAnimations().length ? getComputedStyle(spot2).clipPath : "";
-    spot2.style.clipPath = cutOf(to);
-    if (was === on || calm.matches || !document.documentElement.classList.contains("lively")) return;
-    for (const a of spot2.getAnimations()) a.cancel();
-    if (from) {
-      const down = to[0] > from[0], far = Math.min(1, Math.abs(to[0] - from[0]) / 400), duration = 380 + 160 * far;
-      const reach = down ? [from[0] + (to[0] - from[0]) * 0.18, to[1] + 5] : [to[0] - 5, from[1] + (to[1] - from[1]) * 0.18];
-      const settle = down ? [to[0] + 4, to[1] - 1] : [to[0] + 1, to[1] - 4];
-      spot2.animate(
-        [
-          { clipPath: moving2 || cutOf(from), easing: "cubic-bezier(.5, 0, .2, 1)" },
-          { clipPath: cutOf(reach), offset: 0.42, easing: "cubic-bezier(.4, 0, .1, 1)" },
-          { clipPath: cutOf(settle), offset: 0.78, easing: "ease-out" },
-          { clipPath: cutOf(to) }
-        ],
-        { duration }
-      );
-      const a = was ? stages.indexOf(was) : -1, b = stages.indexOf(on), step2 = Math.sign(b - a);
-      if (a >= 0 && b >= 0)
-        for (let k = a + step2, n = 1; k !== b; k += step2, n++) {
-          stages[k].firstElementChild?.animate(
-            { color: ["var(--soft)", "#fff", "var(--soft)"], transform: ["none", `translateY(${step2 * 3}px)`, "none"] },
-            { duration: 260, delay: duration * 0.34 * n / Math.abs(b - a), easing: "ease-out" }
-          );
-        }
-    } else spot2.animate({ clipPath: [cutOf([(to[0] + to[1]) / 2, (to[0] + to[1]) / 2]), cutOf(to)] }, { duration: 260, easing: EASE });
-    drawIcon(on.firstElementChild, from ? 150 : 40);
+    return sorted(roots);
   }
-  function drawIcon(svg, delay) {
-    svg.animate({ transform: ["scale(.8)", "scale(1.1)", "none"] }, { duration: 420, delay, easing: "ease-out", fill: "backwards" });
-    [...svg.querySelectorAll("path, circle, rect")].filter((x) => !x.matches(".solid, .dot")).forEach((x, i) => {
-      const size2 = Math.ceil(x.getTotalLength()) + 1;
-      x.animate(
-        { strokeDasharray: [`${size2} ${size2}`, `${size2} ${size2}`], strokeDashoffset: [size2, 0] },
-        { duration: 460, delay: delay + i * 45, easing: "cubic-bezier(.5, 0, .2, 1)", fill: "backwards" }
-      );
-    });
+  var size = (n) => n.kids.reduce((s, k) => s + 1 + size(k), 0);
+  function sorted(nodes) {
+    const sizes = new Map(nodes.map((n) => [n, size(n)]));
+    for (const n of nodes) sorted(n.kids);
+    return nodes.sort((a, b) => sizes.get(b) - sizes.get(a) || a.def.name.localeCompare(b.def.name));
   }
-  function openStage(dir) {
-    if (!repo.dirs) return;
-    if (!sideOpen.value) toggleSide();
-    opened.add("src").add(dir);
-    drawTree();
-    const i = tree.items.findIndex((x) => x.path === dir);
-    tree.host.scrollTop = (i - tree.items[i].depth) * ROW;
-    tree.render(true);
-    pickStage(dir);
-    if (calm.matches) return;
-    for (const row of tree.inner.children) {
-      const n = +row.dataset.i - i;
-      if (n >= 0 && n < 30) row.animate({ opacity: [0, 1], transform: ["translateX(-14px)", "none"] }, { duration: 260, delay: n * 14, easing: EASE, fill: "backwards" });
-    }
+  var ClassLink = ({ def }) => /* @__PURE__ */ jsx("a", { href: urlOf(def.path, def.line), title: def.path, children: def.name });
+  function Branch({ node }) {
+    if (!node.kids.length)
+      return /* @__PURE__ */ jsx("li", { class: "leaf", children: /* @__PURE__ */ jsx(ClassLink, { def: node.def }) });
+    return /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("details", { children: [
+      /* @__PURE__ */ jsxs("summary", { children: [
+        /* @__PURE__ */ jsx(ClassLink, { def: node.def }),
+        /* @__PURE__ */ jsx("span", { children: size(node) })
+      ] }),
+      /* @__PURE__ */ jsx("ul", { children: node.kids.map((k) => /* @__PURE__ */ jsx(Branch, { node: k })) })
+    ] }) });
   }
-  async function flipTheme(button) {
-    const root = document.documentElement, r = button.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-    await swap(() => {
-      theme.value = theme.peek() === "dark" ? "light" : "dark";
-    }, "theme");
-    if (root.dataset.motion === "theme" && moving)
-      moving.ready.then(
-        () => root.animate(
-          { clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${Math.hypot(innerWidth, innerHeight)}px at ${x}px ${y}px)`] },
-          { duration: 520, easing: "cubic-bezier(.4, 0, .2, 1)", pseudoElement: "::view-transition-new(root)" }
-        )
-      ).catch(() => {
-      });
-  }
-  var Rail = () => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsx("i", { id: "spot" }),
-    /* @__PURE__ */ jsx("a", { id: "home", href: "/", "data-name": "Início", children: /* @__PURE__ */ jsxs("svg", { role: "img", "aria-label": "Início", viewBox: "0 0 16 16", children: [
-      /* @__PURE__ */ jsx("path", { d: "M0 1h4v5H0zM12 1h4v5h-4zM2 6h4v4H2zM10 6h4v4h-4z" }),
-      /* @__PURE__ */ jsx("path", { class: "tip", d: "M5 10h6v5H5z" })
-    ] }) }),
-    /* @__PURE__ */ jsx("button", { type: "button", id: "toggle", "data-name": "Arquivos (Ctrl B)", "aria-label": "Árvore de arquivos", "aria-pressed": sideOpen, onClick: toggleSide, children: /* @__PURE__ */ jsx(Icon, { name: "files" }) }),
-    /* @__PURE__ */ jsx("div", { id: "stages", children: RAIL.map(([name, label, dir]) => /* @__PURE__ */ jsx("button", { type: "button", "data-dir": dir, "data-name": label, "aria-label": label, onClick: () => openStage(dir), children: /* @__PURE__ */ jsx(Icon, { name }) })) }),
-    /* @__PURE__ */ jsx("a", { id: "all-bytecodes", href: "/bytecodes", "data-name": "Bytecodes", "aria-label": "Bytecodes", children: /* @__PURE__ */ jsx(Icon, { name: "bytes" }) }),
-    /* @__PURE__ */ jsx("a", { id: "lab", href: "/run", "data-name": "Laboratório", "aria-label": "Laboratório", children: /* @__PURE__ */ jsx(Icon, { name: "play" }) }),
-    /* @__PURE__ */ jsx(
-      "button",
-      {
-        type: "button",
-        id: "theme",
-        "aria-label": () => theme.value === "dark" ? "Tema claro" : "Tema escuro",
-        title: () => theme.value === "dark" ? "Tema claro" : "Tema escuro",
-        onClick: (e) => flipTheme(e.currentTarget),
-        children: /* @__PURE__ */ jsxs("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: [
-          /* @__PURE__ */ jsx("path", { d: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12z" }),
-          /* @__PURE__ */ jsx("path", { d: "M8 2a6 6 0 0 1 0 12z", fill: "currentColor" })
-        ] })
-      }
-    )
-  ] });
-  function mountRail() {
-    mount($("rail"), /* @__PURE__ */ jsx(Rail, {}));
-    effect(() => {
-      document.documentElement.dataset.theme = theme.value;
-      localStorage.look = theme.value;
-    });
-    addEventListener("resize", drawSide);
-  }
-
-  // src/sidebar/toggle.ts
-  var EASE = "cubic-bezier(.2, .8, .2, 1)";
-  function toggleSide() {
-    const from = $("main").getBoundingClientRect().left;
-    sideOpen.value = !sideOpen.peek();
-    const shown = sideOpen.peek();
-    if (innerWidth > 900) localStorage.side = shown ? "1" : "0";
-    if (shown && tree.active >= 0) tree.activate(tree.active, true);
-    drawSide();
-    if (calm.matches) return;
-    const by = from - $("main").getBoundingClientRect().left;
-    if (by) $("main").animate({ transform: [`translateX(${by}px)`, "none"] }, { duration: 280, easing: EASE });
-    if (shown) $("side").animate({ transform: ["translateX(-28px)", "none"], opacity: [0, 1] }, { duration: 280, easing: EASE });
-  }
-  function followSide() {
-    watch(sideOpen, (shown) => document.documentElement.classList.toggle("side", shown));
-    $("shade").onclick = toggleSide;
-  }
-
-  // src/sidebar/tree.ts
-  var opened = new Set(JSON.parse(sessionStorage.opened || '["src"]'));
-  var ROW = 30;
-  var CHEVRON = '<svg class="chevron" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
-  function markOf(x) {
-    const { name, steps } = marked.peek(), mine = steps.filter((m2) => x.dir ? within(m2.path, x.path) : x.files.some((f) => f[1] === m2.path));
-    const m = mine.find((m2) => m2.label !== "Declaração" && m2.label !== "Emissão") || mine[0];
-    return m && (!x.dir || x.path !== "src" && !opened.has(x.path)) ? `<a class="mark" href="${urlOf(m.path, m.line)}" title="${escapeHTML(name)}, ${escapeHTML(m.label)}">${m.line}</a>` : "";
-  }
-  var essentialOf = (x) => x.essential ? x.files.map((f) => essentials.get(f[1])).find(Boolean) : void 0;
-  var tree;
-  var drawRow = (x, i) => {
-    if (x.section) return ["section", `<div>${x.label}</div>`, ""];
-    const near = !!x.depth && tree.active >= 0 && x.parent === tree.items[tree.active].parent;
-    const guides = x.depth ? `<s${near ? ' class="near"' : ""} style="width:${x.depth * 16}px"></s>` : "", mark = markOf(x), pad = `style="padding-left:${6 + x.depth * 16}px"`;
-    if (x.dir) {
-      const open2 = opened.has(x.path);
-      return [
-        open2 ? "dir open" : "dir",
-        `<div ${pad}>${CHEVRON}${icon(FOLDER_ICONS[x.path] || (open2 ? "unfolded" : "folder"))}<span>${escapeHTML(x.label)}</span><small>${x.path === LIFTED ? "em compiler" : KNOWN_AS[x.path] || ""}</small>${mark}</div>${guides}`,
-        x.path
-      ];
-    }
-    const many = x.files.length > 1, on = i === tree.active;
-    return [
-      x.edge ? "edge" : "",
-      `<div ${pad}>${many ? icon("pair") : fileIcon(x.path)}<a href="${urlOf(x.path)}" tabindex="-1">${prefixed(on ? baseName(x.path) : x.label, x.path)}</a>${many ? `<small>${extLinks(x.files, on ? x.path : "")}</small>` : ""}${mark}</div>${guides}`,
-      x.path + (essentialOf(x) ? `
-${essentialOf(x).what}` : "")
-    ];
-  };
-  var pickRow = (x, e) => {
-    if (x.section) return;
-    if (!x.dir) {
-      if (e.type === "keydown") visit(urlOf(x.path));
-      return;
-    }
-    if (closest(e, "a")) return;
-    const arrow = closest(e, ".row")?.querySelector(".chevron")?.getBoundingClientRect(), at2 = e instanceof MouseEvent ? e.clientX : -1;
-    const url = `/${x.path}/`;
-    if (arrow && at2 > arrow.left - 4 && at2 < arrow.right + 4 || !dirs().has(x.path) || decodeURIComponent(location.pathname) === url) return toggleFolder(x);
-    if (!opened.has(x.path)) toggleFolder(x);
-    visit(url);
-  };
-  var trunkIs = "";
-  var rowsOf = () => [...tree.inner.children];
-  var itemOf = (row) => tree.items[+row.dataset.i];
-  function toggleFolder(x) {
-    const before = new Map(rowsOf().map((row) => [itemOf(row).path || itemOf(row).label, row.offsetTop]));
-    if (!opened.delete(x.path)) opened.add(x.path);
-    drawTree();
-    if (calm.matches) return;
-    for (const row of rowsOf()) {
-      const y = itemOf(row), was = before.get(y.path || y.label);
-      if (was === row.offsetTop) continue;
-      row.animate(was === void 0 ? { opacity: [0, 1], transform: ["translateY(-10px)", "none"] } : { transform: [`translateY(${was - row.offsetTop}px)`, "none"] }, { duration: 220, easing: EASE });
-    }
-  }
-  function drawTree() {
-    if (!repo.dirs) return;
-    sessionStorage.opened = JSON.stringify([...opened]);
-    const all = repo.dirs, items = [];
-    const folder = (path, label, depth2, inner) => {
-      items.push({ path, label, depth: depth2, dir: true, files: [], parent: -1 });
-      if (opened.has(path)) inner();
-    };
-    const walk = (path, depth2) => {
-      const d = all.get(path);
-      if (!d) return;
-      const first = (name) => (a, b) => +(b === name) - +(a === name);
-      const dirs2 = depth2 ? d.dirs : [...d.dirs].sort((a, b) => first("src")(a, b) || first("include")(a, b));
-      const sub = (x, deep) => folder(x, baseName(x), deep, () => walk(x, deep + 1));
-      if (path === "src") {
-        const left = new Set(dirs2);
-        for (const [label, names] of [...SECTIONS, ["Infraestrutura", null]]) {
-          items.push({ section: true, label, depth: depth2, path: "", files: [], parent: -1 });
-          for (const x of names ? names.map((n) => `src/${n}`).filter((x2) => left.has(x2) || x2 === LIFTED && all.has(x2)) : [...left]) {
-            left.delete(x);
-            sub(x, depth2);
-          }
-        }
-      } else for (const x of dirs2) if (x !== LIFTED && !late(x)) sub(x, depth2);
-      const list = inOrder(familiesOf(d.files.filter((f) => f === at.peek() || !HOUSEKEEPING.test(baseName(f)))));
-      if (!byName() && path && !weights.has(d.files[0]) && !weighing.has(path)) weigh(path);
-      list.forEach((x, i) => {
-        const path2 = x.files.some((f) => f[1] === at.peek()) ? at.peek() : x.path;
-        items.push({ ...x, path: path2, depth: depth2, parent: -1, edge: x.essential && list[i + 1] && !list[i + 1].essential });
-      });
-      if (path !== "src") {
-        for (const x of dirs2) if (late(x)) sub(x, depth2);
-      }
-    };
-    walk("", 0);
-    const last2 = [];
-    items.forEach((x, i) => {
-      x.parent = x.depth ? last2[x.depth - 1] : -1;
-      last2[x.depth] = i;
-    });
-    tree.set(items, at.peek() ? items.findIndex((x) => x.path === at.peek()) : -1, true);
-  }
-  function revealInTree(path) {
-    at.value = path;
-    if (!repo.dirs) return;
-    const parts = path.split("/");
-    for (let i = 1; i < parts.length + +repo.dirs.has(path); i++) {
-      const dir = parts.slice(0, i).join("/");
-      if (within(path, dir)) opened.add(dir);
-    }
-    drawTree();
-    if (tree.active >= 0) tree.activate(tree.active, true);
-  }
-  var trails = /* @__PURE__ */ new Map();
-  var tierTimer = 0;
-  var asking = "";
-  function markTiers(name) {
-    if (name === asking) return;
-    asking = name;
-    clearTimeout(tierTimer);
-    tierTimer = window.setTimeout(
-      async () => {
-        const steps = !name ? [] : trails.get(name) || await getJSON("symbol", { name }).then((s) => s.trail?.steps || []).catch(() => []);
-        if (name) trails.set(name, steps);
-        if (asking !== name) return;
-        marked.value = { name, steps };
-      },
-      name ? 120 : 0
-    );
-  }
-  function createTree() {
-    tree = new List($("tree"), ROW, drawRow, pickRow);
-    const paintRows = tree.render.bind(tree);
-    watch(marked, () => tree.render(true));
-    tree.move = (d) => {
-      let i = tree.active + d;
-      if (tree.items[i]?.section) i += d;
-      if (tree.items[i]) tree.activate(i);
-    };
-    tree.pad = (i) => tree.items[i].depth * ROW;
-    $("tree").insertAdjacentHTML("afterbegin", '<div id="trunk"></div><div id="pill"></div>');
-    tree.render = (force = false) => {
-      paintRows(force);
-      $("pill").style.opacity = tree.active < 0 ? "0" : "1";
-      if (tree.active >= 0) $("pill").style.transform = `translateY(${tree.active * ROW + 1}px)`;
-      const top = tree.host.scrollTop, rows = [];
-      for (let k = 0; ; k++) {
-        let i = Math.floor(top / ROW) + k;
-        while (tree.items[i] && tree.items[i].depth > k) i = tree.items[i].parent;
-        const x = tree.items[i];
-        if (!x?.dir || x.depth !== k || !opened.has(x.path) || i * ROW >= top + k * ROW) break;
-        rows.push(i);
-      }
-      if (!force && trunkIs === rows.join()) return;
-      trunkIs = rows.join();
-      $("trunk").innerHTML = rows.map((i, k) => {
-        const [cls, body, title2] = tree.draw(tree.items[i], i);
-        return `<div class="row ${cls}${i === tree.active ? " on" : ""}" data-i="${i}" title="${escapeHTML(title2 ?? "")}" style="top:${k * ROW}px;height:${ROW}px">${body}</div>`;
-      }).join("");
-    };
-    $("tree").addEventListener("keydown", (e) => {
-      const x = tree.items[tree.active];
-      if (!x || e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-      e.preventDefault();
-      const open2 = x.dir && opened.has(x.path), path = x.path;
-      if (e.key === "ArrowRight" ? x.dir && !open2 : open2) {
-        toggleFolder(x);
-        tree.activate(tree.items.findIndex((y) => y.path === path));
-      } else if (e.key === "ArrowLeft" && x.parent >= 0) tree.activate(x.parent);
-    });
-  }
-
-  // src/model/relevance.ts
-  var essentials = new Map(
-    Object.entries(ESSENTIALS).flatMap(([dir, list]) => list.map(([name, what], i) => [`${dir}/${name}`, { dir, name, what, i }]))
-  );
-  var essentialsOf = (dir) => (ESSENTIALS[dir] ?? []).map(([name, what]) => ({ path: `${dir}/${name}`, name, what })).filter((x) => repo.set.has(x.path));
-  var ARCH = /^(arm|arm64|ia32|x64|riscv|loong64|mips64|ppc|s390)$/;
-  var late = (path) => !byName() && ARCH.test(baseName(path));
-  var weights = /* @__PURE__ */ new Map();
-  var weighing = /* @__PURE__ */ new Map();
-  async function gather(names, ask3, keep) {
-    const r = await ask3("");
-    if (r.total <= r.shown) return keep(r);
-    const split = async (prefix, list) => {
-      let size2 = prefix.length;
-      while (list[0].length > size2 && list.every((name) => name[size2] === list[0][size2])) size2++;
-      const next = Map.groupBy(list, (name) => name.slice(0, size2 + 1));
-      await Promise.all(
-        [...next].map(async ([start, group]) => {
-          const r2 = await ask3(start);
-          return r2.total <= r2.shown || start.length > 24 || group.every((name) => name === start) ? keep(r2) : split(start, group);
-        })
-      );
-    };
-    await split("", names);
-  }
-  function weigh(dir) {
-    const known3 = weighing.get(dir);
-    if (known3) return known3;
-    const files = repo.dirs?.get(dir)?.files;
-    if (!files || !/^(src|include)(\/|$)/.test(dir)) return Promise.resolve();
-    const names = files.map(baseName), uses = /* @__PURE__ */ new Map(), bodies = /* @__PURE__ */ new Map();
-    const add = (map, path, n) => map.set(stemOf(path), (map.get(stemOf(path)) || 0) + n);
-    const plain = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const work = Promise.all([
-      gather(
-        names,
-        (start) => getJSON("search", { q: `#include "${plain(`${dir}/${start}`)}[^/"]*"`, re: true, case: true }),
-        (r) => {
-          for (const f of r.files) for (const h of f.hits) add(uses, /"([^"]+)"/.exec(h[3])?.[1] || "", 1);
-        }
-      ),
-      gather(
-        names,
-        (start) => getJSON("search", { q: "^\\}", re: true, path: `${dir}/${start}` }),
-        (r) => {
-          for (const f of r.files) if (dirName(f.path) === `${dir}/`) add(bodies, f.path, f.hits.length);
-        }
-      )
-    ]).then(() => {
-      for (const path of files) {
-        const stem = stemOf(path);
-        weights.set(path, HOUSEKEEPING.test(baseName(path)) ? -1 : Math.log2(1 + (uses.get(stem) || 0)) + Math.log2(1 + (bodies.get(stem) || 0)));
-      }
-      if (byName()) return;
-      if (opened.has(dir)) drawTree();
-      if (listing.peek() === dir) drawListing();
-    }).catch(() => {
-      weighing.delete(dir);
-    });
-    weighing.set(dir, work);
-    return work;
-  }
-  var soon = (work, ms) => Promise.race([work.then(() => true), new Promise((done) => setTimeout(done, ms, false))]);
-  var weightOf = (path) => {
-    const e = essentials.get(path);
-    return e ? 100 - e.i : weights.get(path) ?? 0;
-  };
-  function inOrder(families) {
-    if (byName())
-      return families.map((x) => [stemOf(x.path).toLowerCase(), x]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map((x) => x[1]);
-    const top = new Map(families.map((x) => [x, Math.max(...x.files.map((f) => weightOf(f[1])))]));
-    return families.map((x, i) => ({ ...x, essential: top.get(x) > 50, rank: top.get(x), i })).sort((a, b) => a.rank === void 0 || b.rank === void 0 ? 0 : b.rank - a.rank || a.i - b.i);
+  function LineageView({ lineage }) {
+    const roots = treeOf(lineage.derived), chain = [...lineage.bases].reverse();
+    return /* @__PURE__ */ jsxs("div", { class: "lineage", children: [
+      /* @__PURE__ */ jsx("h3", { children: "Herda de" }),
+      chain.length ? /* @__PURE__ */ jsxs("p", { class: "lineage-chain", children: [
+        chain.map((d) => /* @__PURE__ */ jsxs(Fragment, { children: [
+          /* @__PURE__ */ jsx(ClassLink, { def: d }),
+          /* @__PURE__ */ jsx("i", { children: "›" })
+        ] })),
+        /* @__PURE__ */ jsx("strong", { children: lineage.class.name })
+      ] }) : /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
+        "Nenhuma classe acima de ",
+        lineage.class.name,
+        "."
+      ] }),
+      /* @__PURE__ */ jsxs("h3", { children: [
+        "Herdada por",
+        /* @__PURE__ */ jsx("span", { children: lineage.derived.length + lineage.more || "" })
+      ] }),
+      roots.length ? /* @__PURE__ */ jsx("ul", { class: "lineage-tree", children: roots.map((n) => /* @__PURE__ */ jsx(Branch, { node: n })) }) : /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
+        "Nenhuma classe herda de ",
+        lineage.class.name,
+        "."
+      ] }),
+      lineage.more > 0 && /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
+        "Mais ",
+        count(lineage.more, "classe", "classes"),
+        " não mostradas."
+      ] })
+    ] });
   }
 
   // src/data/cpp.ts
@@ -1499,6 +783,66 @@ ${essentialOf(x).what}` : "")
   }
   var isCompilerName = (word) => lessonFor(word) !== void 0;
 
+  // src/reader/lesson.tsx
+  var KEYWORD = 1;
+  var STRING = 2;
+  var COMMENT = 3;
+  var PREPROC = 5;
+  var CPP_FILE = /\.(cc|cpp|cxx|c|h|hh|hpp|inc)$/;
+  var teaches = (path) => CPP_FILE.test(path) || path.startsWith("third_party/libc++/");
+  function tokenAt(file, offset) {
+    const t = firstToken(file, offset) * 2, start = file.tokens[t];
+    if (t >= file.tokens.length || start > offset) return null;
+    const end = start + (file.tokens[t + 1] >>> 4);
+    return offset < end ? { start, end, cls: file.tokens[t + 1] & 15 } : null;
+  }
+  var taught = (key, col, len) => LESSONS[key] ? { lesson: LESSONS[key], col, len } : null;
+  function lambdaAt(s, i) {
+    const open2 = s.lastIndexOf("[", s[i] === "[" ? i : i - 1), close = s.indexOf("]", open2);
+    if (open2 < 0 || close < i) return null;
+    if (!/^[\s\w&=,*.]*$/.test(s.slice(open2 + 1, close))) return null;
+    if (/[\w)\]>]\s*$/.test(s.slice(0, open2))) return null;
+    if (!/^\s*(\(|\{|mutable\b|->|noexcept\b|constexpr\b)/.test(s.slice(close + 1))) return null;
+    return taught("lambda", open2, close - open2 + 1);
+  }
+  function lessonAt(file, line, s, i) {
+    if (!teaches(file.path) || i >= s.length) return null;
+    const base = lineStart(file, line), token = tokenAt(file, base + i);
+    if (token?.cls === STRING || token?.cls === COMMENT) return null;
+    if (token?.cls === PREPROC) {
+      const text = file.text.slice(token.start, token.end).replace(/\s+/g, "");
+      return taught(text, token.start - base, token.end - token.start);
+    }
+    if (isWord(s[i])) {
+      let a = i, b = i;
+      while (isWord(s[a - 1])) a--;
+      while (isWord(s[b])) b++;
+      const word = s.slice(a, b), compiler = lessonFor(word);
+      if (compiler) return { lesson: compiler, col: a, len: b - a };
+      if (token?.cls === KEYWORD) {
+        if (word === "enum" && /^\s+(class|struct)\b/.test(s.slice(b))) return taught("enum class", a, b - a);
+        if ((word === "class" || word === "struct") && /\benum\s+$/.test(s.slice(0, a))) return taught("enum class", a, b - a);
+        return taught(word, a, b - a);
+      }
+      if ((word === "move" || word === "forward") && /(^|[^\w:])std::$/.test(s.slice(0, a))) return taught(`std::${word}`, a - 5, b - a + 5);
+      return null;
+    }
+    for (const op of ["::", "->", "&&"]) {
+      for (const at2 of [i, i - 1]) {
+        if (at2 >= 0 && s.startsWith(op, at2) && !(op === "&&" && (s[at2 - 1] === "&" || s[at2 + 2] === "&"))) return taught(op, at2, 2);
+      }
+    }
+    if (s[i] === "[" || s[i] === "]" || s[i] === "&" || s[i] === "=") return lambdaAt(s, i);
+    return null;
+  }
+  var CODE = /(\[\[[^\]]*\]\]|#\w+|\[[&=\w, *]*\]|\b\w+(?:::~?\w+)+(?:\(\))?|\b__\w+(?:\(\([^)]*\)\)|\(\))?|\b_[A-Z]\w*|\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b|\b\w+\(\))/;
+  var prose = (text) => text.split(CODE).map((part, i) => i % 2 ? /* @__PURE__ */ jsx("code", { children: part }) : part);
+  var LessonCard = ({ lesson: lesson2 }) => /* @__PURE__ */ jsxs("div", { class: "lesson", children: [
+    /* @__PURE__ */ jsx("p", { class: "lesson-head", children: /* @__PURE__ */ jsx("code", { children: lesson2.title }) }),
+    /* @__PURE__ */ jsx("p", { class: "lesson-text", children: prose(lesson2.text) }),
+    /* @__PURE__ */ jsx("p", { children: /* @__PURE__ */ jsx("a", { href: lesson2.ref, target: "_blank", rel: "noreferrer", children: "cppreference" }) })
+  ] });
+
   // src/reader/blame.tsx
   var BLAME = 232;
   var CHUNK = 200;
@@ -1576,322 +920,11 @@ ${essentialOf(x).what}` : "")
     ] })
   ] });
 
-  // src/reader/lesson.tsx
-  var KEYWORD = 1;
-  var STRING = 2;
-  var COMMENT = 3;
-  var PREPROC = 5;
-  var CPP_FILE = /\.(cc|cpp|cxx|c|h|hh|hpp|inc)$/;
-  var teaches = (path) => CPP_FILE.test(path) || path.startsWith("third_party/libc++/");
-  function tokenAt(file, offset) {
-    const t = firstToken(file, offset) * 2, start = file.tokens[t];
-    if (t >= file.tokens.length || start > offset) return null;
-    const end = start + (file.tokens[t + 1] >>> 4);
-    return offset < end ? { start, end, cls: file.tokens[t + 1] & 15 } : null;
-  }
-  var taught = (key, col, len) => LESSONS[key] ? { lesson: LESSONS[key], col, len } : null;
-  function lambdaAt(s, i) {
-    const open2 = s.lastIndexOf("[", s[i] === "[" ? i : i - 1), close = s.indexOf("]", open2);
-    if (open2 < 0 || close < i) return null;
-    if (!/^[\s\w&=,*.]*$/.test(s.slice(open2 + 1, close))) return null;
-    if (/[\w)\]>]\s*$/.test(s.slice(0, open2))) return null;
-    if (!/^\s*(\(|\{|mutable\b|->|noexcept\b|constexpr\b)/.test(s.slice(close + 1))) return null;
-    return taught("lambda", open2, close - open2 + 1);
-  }
-  function lessonAt(file, line, s, i) {
-    if (!teaches(file.path) || i >= s.length) return null;
-    const base = lineStart(file, line), token = tokenAt(file, base + i);
-    if (token?.cls === STRING || token?.cls === COMMENT) return null;
-    if (token?.cls === PREPROC) {
-      const text = file.text.slice(token.start, token.end).replace(/\s+/g, "");
-      return taught(text, token.start - base, token.end - token.start);
-    }
-    if (isWord(s[i])) {
-      let a = i, b = i;
-      while (isWord(s[a - 1])) a--;
-      while (isWord(s[b])) b++;
-      const word = s.slice(a, b), compiler = lessonFor(word);
-      if (compiler) return { lesson: compiler, col: a, len: b - a };
-      if (token?.cls === KEYWORD) {
-        if (word === "enum" && /^\s+(class|struct)\b/.test(s.slice(b))) return taught("enum class", a, b - a);
-        if ((word === "class" || word === "struct") && /\benum\s+$/.test(s.slice(0, a))) return taught("enum class", a, b - a);
-        return taught(word, a, b - a);
-      }
-      if ((word === "move" || word === "forward") && /(^|[^\w:])std::$/.test(s.slice(0, a))) return taught(`std::${word}`, a - 5, b - a + 5);
-      return null;
-    }
-    for (const op of ["::", "->", "&&"]) {
-      for (const at2 of [i, i - 1]) {
-        if (at2 >= 0 && s.startsWith(op, at2) && !(op === "&&" && (s[at2 - 1] === "&" || s[at2 + 2] === "&"))) return taught(op, at2, 2);
-      }
-    }
-    if (s[i] === "[" || s[i] === "]" || s[i] === "&" || s[i] === "=") return lambdaAt(s, i);
-    return null;
-  }
-  var CODE = /(\[\[[^\]]*\]\]|#\w+|\[[&=\w, *]*\]|\b\w+(?:::~?\w+)+(?:\(\))?|\b__\w+(?:\(\([^)]*\)\)|\(\))?|\b_[A-Z]\w*|\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b|\b\w+\(\))/;
-  var prose = (text) => text.split(CODE).map((part, i) => i % 2 ? /* @__PURE__ */ jsx("code", { children: part }) : part);
-  var LessonCard = ({ lesson: lesson2 }) => /* @__PURE__ */ jsxs("div", { class: "lesson", children: [
-    /* @__PURE__ */ jsx("p", { class: "lesson-head", children: /* @__PURE__ */ jsx("code", { children: lesson2.title }) }),
-    /* @__PURE__ */ jsx("p", { class: "lesson-text", children: prose(lesson2.text) }),
-    /* @__PURE__ */ jsx("p", { children: /* @__PURE__ */ jsx("a", { href: lesson2.ref, target: "_blank", rel: "noreferrer", children: "cppreference" }) })
-  ] });
-
-  // src/ui/lineage.tsx
-  function treeOf(derived) {
-    const roots = [], path = [];
-    for (const { depth: depth2, class: def } of derived) {
-      const node = { def, kids: [] };
-      path.length = depth2 - 1;
-      (path[depth2 - 2]?.kids ?? roots).push(node);
-      path[depth2 - 1] = node;
-    }
-    return sorted(roots);
-  }
-  var size = (n) => n.kids.reduce((s, k) => s + 1 + size(k), 0);
-  function sorted(nodes) {
-    const sizes = new Map(nodes.map((n) => [n, size(n)]));
-    for (const n of nodes) sorted(n.kids);
-    return nodes.sort((a, b) => sizes.get(b) - sizes.get(a) || a.def.name.localeCompare(b.def.name));
-  }
-  var ClassLink = ({ def }) => /* @__PURE__ */ jsx("a", { href: urlOf(def.path, def.line), title: def.path, children: def.name });
-  function Branch({ node }) {
-    if (!node.kids.length)
-      return /* @__PURE__ */ jsx("li", { class: "leaf", children: /* @__PURE__ */ jsx(ClassLink, { def: node.def }) });
-    return /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("details", { children: [
-      /* @__PURE__ */ jsxs("summary", { children: [
-        /* @__PURE__ */ jsx(ClassLink, { def: node.def }),
-        /* @__PURE__ */ jsx("span", { children: size(node) })
-      ] }),
-      /* @__PURE__ */ jsx("ul", { children: node.kids.map((k) => /* @__PURE__ */ jsx(Branch, { node: k })) })
-    ] }) });
-  }
-  function LineageView({ lineage }) {
-    const roots = treeOf(lineage.derived), chain = [...lineage.bases].reverse();
-    return /* @__PURE__ */ jsxs("div", { class: "lineage", children: [
-      /* @__PURE__ */ jsx("h3", { children: "Herda de" }),
-      chain.length ? /* @__PURE__ */ jsxs("p", { class: "lineage-chain", children: [
-        chain.map((d) => /* @__PURE__ */ jsxs(Fragment, { children: [
-          /* @__PURE__ */ jsx(ClassLink, { def: d }),
-          /* @__PURE__ */ jsx("i", { children: "›" })
-        ] })),
-        /* @__PURE__ */ jsx("strong", { children: lineage.class.name })
-      ] }) : /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
-        "Nenhuma classe acima de ",
-        lineage.class.name,
-        "."
-      ] }),
-      /* @__PURE__ */ jsxs("h3", { children: [
-        "Herdada por",
-        /* @__PURE__ */ jsx("span", { children: lineage.derived.length + lineage.more || "" })
-      ] }),
-      roots.length ? /* @__PURE__ */ jsx("ul", { class: "lineage-tree", children: roots.map((n) => /* @__PURE__ */ jsx(Branch, { node: n })) }) : /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
-        "Nenhuma classe herda de ",
-        lineage.class.name,
-        "."
-      ] }),
-      lineage.more > 0 && /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
-        "Mais ",
-        count(lineage.more, "classe", "classes"),
-        " não mostradas."
-      ] })
-    ] });
-  }
-
-  // src/reader/refs.tsx
-  var refsOf = (at2, from) => getJSON("refs", { name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) }).catch(() => null);
-  var same = (a, b) => !!a && a.path === b.path && a.line === b.line;
-  function Snippet({ use, name }) {
-    const m = new RegExp(`\\b${name.replace(/\W/g, "\\$&")}\\b`).exec(use.text);
-    if (!m) return /* @__PURE__ */ jsx("code", { children: use.text });
-    return /* @__PURE__ */ jsxs("code", { children: [
-      use.text.slice(0, m.index),
-      /* @__PURE__ */ jsx("b", { children: name }),
-      use.text.slice(m.index + name.length)
-    ] });
-  }
-  function Group({ path, uses, name, def }) {
-    return /* @__PURE__ */ jsxs("div", { class: "refs-file", children: [
-      /* @__PURE__ */ jsxs("a", { class: "refs-path", href: `/${path}`, "data-path": path, "data-line": "0", title: path, children: [
-        /* @__PURE__ */ jsx(FileIcon, { path }),
-        /* @__PURE__ */ jsx("span", { children: dirName(path).slice(0, -1) }),
-        /* @__PURE__ */ jsx("strong", { children: baseName(path) }),
-        /* @__PURE__ */ jsx("em", { children: uses.length })
-      ] }),
-      uses.map((u) => /* @__PURE__ */ jsxs("a", { class: "refs-use", href: `/${path}#L${u.line}`, "data-path": path, "data-line": u.line, "data-col": u.col, children: [
-        /* @__PURE__ */ jsx("span", { class: "refs-line", children: u.line }),
-        /* @__PURE__ */ jsxs("span", { class: "refs-body", children: [
-          /* @__PURE__ */ jsx("span", { class: "refs-within", children: same(def, u) ? "definição" : u.within || "fora de função" }),
-          /* @__PURE__ */ jsx(Snippet, { use: u, name })
-        ] })
-      ] }))
-    ] });
-  }
-  function Section({ title: title2, uses, name, def }) {
-    const files = /* @__PURE__ */ new Map();
-    for (const u of uses) {
-      const list = files.get(u.path);
-      if (list) list.push(u);
-      else files.set(u.path, [u]);
-    }
-    return /* @__PURE__ */ jsxs("section", { class: "refs-part", children: [
-      /* @__PURE__ */ jsxs("h3", { children: [
-        title2,
-        /* @__PURE__ */ jsx("span", { children: uses.length })
-      ] }),
-      [...files].map(([path, list]) => /* @__PURE__ */ jsx(Group, { path, uses: list, name, def }))
-    ] });
-  }
-  var Head = ({ label, name }) => /* @__PURE__ */ jsxs("header", { class: "refs-head", children: [
-    /* @__PURE__ */ jsxs("div", { children: [
-      /* @__PURE__ */ jsx("small", { children: label }),
-      /* @__PURE__ */ jsx("code", { children: name })
-    ] }),
-    /* @__PURE__ */ jsx("button", { type: "button", class: "refs-close", title: "Fechar (Esc)", "aria-label": "Fechar referências", children: /* @__PURE__ */ jsx("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M4 4l8 8M12 4l-8 8" }) }) })
-  ] });
-  function Panel({ name, refs }) {
-    const calls = refs?.uses ?? [];
-    return /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx(Head, { label: "Referências", name }),
-      /* @__PURE__ */ jsx("div", { class: "refs-list", children: !refs ? /* @__PURE__ */ jsx("p", { class: "refs-none", children: "O índice exato não conhece este nome." }) : /* @__PURE__ */ jsxs(Fragment, { children: [
-        refs.overrides.length ? /* @__PURE__ */ jsx(Section, { title: "Sobrescrito em", uses: refs.overrides, name, def: null }) : null,
-        /* @__PURE__ */ jsx(Section, { title: "Chamado em", uses: calls, name, def: refs.def }),
-        refs.total > calls.length ? /* @__PURE__ */ jsxs("p", { class: "refs-more", children: [
-          "Mostrando ",
-          calls.length.toLocaleString("pt-BR"),
-          " de ",
-          refs.total.toLocaleString("pt-BR"),
-          " usos."
-        ] }) : null
-      ] }) })
-    ] });
-  }
-  var asked = 0;
-  var SIDES = ["refs", "calls", "log"];
-  var refsOpen = () => SIDES.some((id) => !$(id).hidden);
-  function closeRefs() {
-    asked++;
-    for (const id of SIDES) $(id).hidden = true;
-    $("file").classList.remove("referring", "wide");
-  }
-  function openSide(which) {
-    asked++;
-    for (const id of SIDES) $(id).hidden = id !== which;
-    $("file").classList.add("referring");
-    $("file").classList.remove("wide");
-  }
-  async function openPanel(asking3, draw3) {
-    openSide("refs");
-    const n = asked, host = $("refs");
-    host.setAttribute("aria-busy", "true");
-    const data = await asking3;
-    if (n !== asked) return;
-    host.removeAttribute("aria-busy");
-    host.replaceChildren(draw3(data));
-    host.querySelector(".refs-list").scrollTop = 0;
-  }
-  var openRefs = (at2, from, known3) => openPanel(known3 !== void 0 ? known3 : refsOf(at2, from), (refs) => /* @__PURE__ */ jsx(Panel, { name: at2.name, refs }));
-  var lineageOf = (at2, from) => getJSON("family", { name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) }).catch(() => null);
-  var openLineage = (at2, from, known3) => openPanel(known3 !== void 0 ? known3 : lineageOf(at2, from), (lineage) => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsx(Head, { label: "Hierarquia", name: lineage?.class.name ?? at2.name }),
-    /* @__PURE__ */ jsx("div", { class: "refs-list", children: lineage ? /* @__PURE__ */ jsx(LineageView, { lineage }) : /* @__PURE__ */ jsxs("p", { class: "refs-none", children: [
-      "Não achei a classe ",
-      at2.name,
-      "."
-    ] }) })
-  ] }));
-  function listenToRefs() {
-    $("refs").addEventListener("click", (e) => {
-      const t = e.target;
-      if (t.closest(".refs-close")) return closeRefs();
-      const a = t.closest("a[data-path]");
-      if (t.closest("summary") && !t.closest("a")) return;
-      if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
-      e.preventDefault();
-      $("refs").querySelector(".on")?.classList.remove("on");
-      a.classList.add("on");
-      const line = +a.dataset.line;
-      const name = $("refs").querySelector(".refs-head code")?.textContent ?? "";
-      go(a.dataset.path, line, a.dataset.col ? { col: +a.dataset.col } : {}).then(() => {
-        if (!line || !view.file) return;
-        view.word = name;
-        repaintMarks();
-      });
-    });
-  }
-
-  // src/reader/follow.ts
-  var columnOf = (at2) => at2.col === void 0 ? {} : { col: at2.col };
-  async function follow(at2, from, apart) {
-    let target3;
-    if (at2.include) {
-      const path = [at2.name, `include/${at2.name}`, dirName(from) + at2.name, `src/${at2.name}`, `third_party/libc++/src/include/${at2.name}`].find((p) => repo.set.has(p));
-      if (!path) return;
-      target3 = urlOf(path);
-    } else {
-      const where = { qual: at2.qual, path: from, line: at2.line };
-      const defs = await getJSON("def", { name: at2.name, ...where, ...columnOf(at2) }).catch(() => []);
-      const here = defs.find((d) => d.path === from && d.line === at2.line);
-      const there = defs.find((d) => d !== here), compiler = lessonFor(at2.name);
-      if (!defs.length && compiler && view.file?.path === from) return pinLesson(compiler, at2.line, at2.col ?? 0);
-      target3 = there && (!here || here.decl && !there.decl) ? urlOf(there.path, there.line) : symbolURL(at2.name, where);
-    }
-    if (apart) {
-      open(target3, "_blank");
-      return;
-    }
-    remember();
-    history.pushState(null, "", target3);
-    await route();
-    if (!view.file || at2.include) return;
-    view.word = at2.name;
-    repaintMarks();
-  }
-  var press = null;
-  function listenForLinks() {
-    code.addEventListener("pointerdown", (e) => {
-      if (e.button || closest(e, ".blame")) return;
-      view.all = false;
-      press = { x: e.clientX, y: e.clientY };
-      view.selecting = true;
-      hideCard();
-    });
-    code.addEventListener("mousedown", (e) => {
-      if (e.button === 1) e.preventDefault();
-    });
-    code.addEventListener("auxclick", (e) => {
-      if (e.button !== 1) return;
-      const at2 = locate(e);
-      if (!at2?.link || at2.name === void 0) return;
-      e.preventDefault();
-      hideCard();
-      openRefs({ ...at2, name: at2.name }, reading().path);
-    });
-    addEventListener("pointerup", (e) => {
-      view.selecting = false;
-      if (!press) return;
-      const moved = Math.abs(e.clientX - press.x) + Math.abs(e.clientY - press.y) > 4;
-      press = null;
-      if (moved || !(e.target instanceof Node) || !code.contains(e.target) || closest(e, "a") || getSelection()?.isCollapsed === false) return;
-      const at2 = locate(e);
-      if (!at2) return;
-      if (at2.gutter) {
-        const start = e.shiftKey && view.range ? view.range[0] : at2.line;
-        return go(reading().path, Math.min(start, at2.line), { end: Math.max(start, at2.line), top: scrollY });
-      }
-      if (e.shiftKey && at2.link && at2.name !== void 0) return openRefs({ ...at2, name: at2.name }, reading().path);
-      const p = !at2.include ? pointAt(e) : null, taught2 = p && lessonAt(p.file, p.line, p.s, p.i);
-      if (p && taught2 && isCompilerName(p.s.slice(taught2.col, taught2.col + taught2.len))) return pinLesson(taught2.lesson, p.line, taught2.col);
-      if ((at2.link || at2.include) && at2.name !== void 0) return follow({ ...at2, name: at2.name }, reading().path, e.ctrlKey || e.metaKey);
-      view.word = at2.name || "";
-      repaintMarks();
-    });
-  }
-
   // src/reader/calls.tsx
   var HOW = { direct: "", template: "template", virtual: "virtual", value: "valor" };
   var SITES = 6;
   var state = null;
-  var asked2 = 0;
+  var asked = 0;
   var known2 = /* @__PURE__ */ new Map();
   var callsOf = (where) => {
     const key = JSON.stringify(where);
@@ -1907,7 +940,7 @@ ${essentialOf(x).what}` : "")
   };
   var funWhere = (f) => ({ path: f.path, line: f.line, name: f.name });
   var shortScope = (scope) => scope.split("::").findLast((x) => x && x !== "v8" && x !== "internal" && x !== "compiler" && x !== "maglev" && x !== "turboshaft") ?? "";
-  var rowsOf2 = (edges, parent) => edges.map((edge, i) => ({ key: `${parent?.key ?? "r"}.${i}`, edge, depth: (parent?.depth ?? -1) + 1, parent, open: false, kids: null, more: 0, loading: false, failed: false }));
+  var rowsOf = (edges, parent) => edges.map((edge, i) => ({ key: `${parent?.key ?? "r"}.${i}`, edge, depth: (parent?.depth ?? -1) + 1, parent, open: false, kids: null, more: 0, loading: false, failed: false }));
   function ancestors(row) {
     const ids = /* @__PURE__ */ new Set([state.root.id]);
     for (let r = row.parent; r; r = r.parent) ids.add(r.edge.fun.id);
@@ -1997,7 +1030,7 @@ ${f.path}:${f.line}`, children: [
       }
     );
   }
-  function List2() {
+  function List() {
     const s = state, rows = visible(), out = [];
     for (const r of rows) {
       out.push(/* @__PURE__ */ jsx(RowView, { row: r }));
@@ -2043,7 +1076,7 @@ ${f.path}:${f.line}`, children: [
     const list = host.querySelector(".calls-list");
     if (!list) return;
     const top = list.scrollTop;
-    list.replaceChildren(/* @__PURE__ */ jsx(List2, {}));
+    list.replaceChildren(/* @__PURE__ */ jsx(List, {}));
     host.querySelector(".calls-trail").replaceChildren(/* @__PURE__ */ jsx(Trail, {}));
     for (const b of host.querySelectorAll(".calls-tabs button")) b.setAttribute("aria-selected", String(b.dataset.dir === s.dir));
     if (keepScroll) list.scrollTop = top;
@@ -2059,7 +1092,7 @@ ${f.path}:${f.line}`, children: [
     row.loading = false;
     if (!got) row.failed = true;
     else {
-      row.kids = rowsOf2(dir === "up" ? got.callers : got.callees, row);
+      row.kids = rowsOf(dir === "up" ? got.callers : got.callees, row);
       row.more = got.more;
     }
     draw();
@@ -2142,7 +1175,7 @@ ${f.path}:${f.line}`, children: [
     if (t.closest(".calls-chev") || state.chosen === row) return row.open ? collapse(row) : expand(row);
     choose(row);
   }
-  var Panel2 = ({ calls }) => {
+  var Panel = ({ calls }) => {
     const f = calls.root, scope = shortScope(f.scope);
     return /* @__PURE__ */ jsxs(Fragment, { children: [
       /* @__PURE__ */ jsx(Head, { label: "Chamadas", name: (scope ? `${scope}::` : "") + f.name }),
@@ -2210,10 +1243,10 @@ ${f.path}:${f.line}`, children: [
   };
   async function openCalls(at2, from) {
     openSide("calls");
-    const n = ++asked2, host = $("calls");
+    const n = ++asked, host = $("calls");
     host.setAttribute("aria-busy", "true");
     const calls = await callsOf({ name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) });
-    if (n !== asked2 || host.hidden) return;
+    if (n !== asked || host.hidden) return;
     host.removeAttribute("aria-busy");
     if (!calls) {
       state = null;
@@ -2235,9 +1268,9 @@ ${f.path}:${f.line}`, children: [
       hideTests: false,
       hideValue: false
     };
-    state.tops.up = rowsOf2(calls.callers, null);
-    state.tops.down = rowsOf2(calls.callees, null);
-    host.replaceChildren(/* @__PURE__ */ jsx(Panel2, { calls }));
+    state.tops.up = rowsOf(calls.callers, null);
+    state.tops.down = rowsOf(calls.callees, null);
+    host.replaceChildren(/* @__PURE__ */ jsx(Panel, { calls }));
     draw(false);
     host.querySelector(".calls-list").focus({ preventScroll: true });
   }
@@ -2424,68 +1457,194 @@ ${f.path}:${f.line}`, children: [
     });
   }
 
-  // src/reader/outline.ts
-  var outline = new List(
-    $("outline"),
-    28,
-    (s) => [
-      s.decl ? "decl" : /^(class|struct|torque (class|struct|shape))$/.test(s.kind) ? "type" : "",
-      `<span style="padding-left:${s.depth * 12}px">${escapeHTML(s.name)}</span>${s.end > s.line ? `<em style="width:${Math.min(56, Math.round(Math.sqrt(s.end - s.line) * 4))}px"></em>` : ""}`,
-      `${s.scope ? `${s.scope}::` : ""}${s.name}, linha ${s.line}${s.end > s.line ? `, ${s.end - s.line + 1} linhas` : ""}`
-    ],
-    (s) => goLine(s.line)
-  );
-  function entriesOf(file) {
-    if (file.entries) return file.entries;
-    const open2 = [];
-    return file.entries = file.outline.filter((s) => s.kind !== "namespace").map((s) => {
-      while (open2.length && open2[open2.length - 1].end < s.line) open2.pop();
-      const last2 = s.scope.split("::").pop() ?? "";
-      const entry = { ...s, depth: Math.min(open2.length, 4), owner: !open2.length && /^[A-Z]/.test(last2) ? last2 : "" };
-      if (s.end > s.line) open2.push(s);
-      return entry;
+  // src/reader/follow.ts
+  var columnOf = (at2) => at2.col === void 0 ? {} : { col: at2.col };
+  async function follow(at2, from, apart) {
+    let target3;
+    if (at2.include) {
+      const path = [at2.name, `include/${at2.name}`, dirName(from) + at2.name, `src/${at2.name}`, `third_party/libc++/src/include/${at2.name}`].find((p) => repo.set.has(p));
+      if (!path) return;
+      target3 = urlOf(path);
+    } else {
+      const where = { qual: at2.qual, path: from, line: at2.line };
+      const defs = await getJSON("def", { name: at2.name, ...where, ...columnOf(at2) }).catch(() => []);
+      const here = defs.find((d) => d.path === from && d.line === at2.line);
+      const there = defs.find((d) => d !== here), compiler = lessonFor(at2.name);
+      if (!defs.length && compiler && view.file?.path === from) return pinLesson(compiler, at2.line, at2.col ?? 0);
+      target3 = there && (!here || here.decl && !there.decl) ? urlOf(there.path, there.line) : symbolURL(at2.name, where);
+    }
+    if (apart) {
+      open(target3, "_blank");
+      return;
+    }
+    remember();
+    history.pushState(null, "", target3);
+    await route();
+    if (!view.file || at2.include) return;
+    view.word = at2.name;
+    repaintMarks();
+  }
+  var press = null;
+  function listenForLinks() {
+    code.addEventListener("pointerdown", (e) => {
+      if (e.button || closest(e, ".blame")) return;
+      view.all = false;
+      press = { x: e.clientX, y: e.clientY };
+      view.selecting = true;
+      hideCard();
+    });
+    code.addEventListener("mousedown", (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
+    code.addEventListener("auxclick", (e) => {
+      if (e.button !== 1) return;
+      const at2 = locate(e);
+      if (!at2?.link || at2.name === void 0) return;
+      e.preventDefault();
+      hideCard();
+      openRefs({ ...at2, name: at2.name }, reading().path);
+    });
+    addEventListener("pointerup", (e) => {
+      view.selecting = false;
+      if (!press) return;
+      const moved = Math.abs(e.clientX - press.x) + Math.abs(e.clientY - press.y) > 4;
+      press = null;
+      if (moved || !(e.target instanceof Node) || !code.contains(e.target) || closest(e, "a") || getSelection()?.isCollapsed === false) return;
+      const at2 = locate(e);
+      if (!at2) return;
+      if (at2.gutter) {
+        const start = e.shiftKey && view.range ? view.range[0] : at2.line;
+        return go(reading().path, Math.min(start, at2.line), { end: Math.max(start, at2.line), top: scrollY });
+      }
+      if (e.shiftKey && at2.link && at2.name !== void 0) return openRefs({ ...at2, name: at2.name }, reading().path);
+      const p = !at2.include ? pointAt(e) : null, taught2 = p && lessonAt(p.file, p.line, p.s, p.i);
+      if (p && taught2 && isCompilerName(p.s.slice(taught2.col, taught2.col + taught2.len))) return pinLesson(taught2.lesson, p.line, taught2.col);
+      if ((at2.link || at2.include) && at2.name !== void 0) return follow({ ...at2, name: at2.name }, reading().path, e.ctrlKey || e.metaKey);
+      view.word = at2.name || "";
+      repaintMarks();
     });
   }
-  function drawOutline() {
-    const { file } = view;
-    if (!file) return;
-    const q = $("outline-filter").value.toLowerCase();
-    const entries = entriesOf(file);
-    outline.set(q ? entries.filter((s) => `${s.owner}::${s.name}`.toLowerCase().includes(q)).map((s) => ({ ...s, depth: 0 })) : entries);
-    followOutline();
-  }
-  function followOutline() {
-    if (!view.file || $("outline-filter").value) return;
-    const top = (scrolled() + (innerHeight - HEAD) * 0.3) / LINE + 2, items = outline.items;
-    let lo = 0, hi = items.length;
-    while (lo < hi) {
-      const mid = lo + hi >> 1;
-      if (items[mid].line <= top) lo = mid + 1;
-      else hi = mid;
-    }
-    if (lo - 1 !== outline.active && lo) outline.activate(lo - 1, true);
-    const s = items[lo - 1];
-    enclosing.value = s;
-    markTiers(s && /^Visit[A-Z]/.test(s.name) ? s.name.slice(5) : s?.kind === "handler" ? s.name : "");
-  }
-  function listenToOutline() {
-    $("outline-filter").addEventListener("input", drawOutline);
-  }
 
-  // src/search/ask.ts
-  function ask2(text) {
-    hideCard();
-    if (!sideOpen.value) toggleSide();
-    $("q").value = text;
-    $("q").focus();
-    $("q").setSelectionRange(text.length, text.length);
-    $("q").dispatchEvent(new Event("input"));
+  // src/reader/refs.tsx
+  var refsOf = (at2, from) => getJSON("refs", { name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) }).catch(() => null);
+  var same = (a, b) => !!a && a.path === b.path && a.line === b.line;
+  function Snippet({ use, name }) {
+    const m = new RegExp(`\\b${name.replace(/\W/g, "\\$&")}\\b`).exec(use.text);
+    if (!m) return /* @__PURE__ */ jsx("code", { children: use.text });
+    return /* @__PURE__ */ jsxs("code", { children: [
+      use.text.slice(0, m.index),
+      /* @__PURE__ */ jsx("b", { children: name }),
+      use.text.slice(m.index + name.length)
+    ] });
   }
-  function stepFunction(by) {
-    const file = reading(), list = entriesOf(file).filter((s) => s.end > s.line && !/class|struct|enum|shape/.test(s.kind));
-    const now = view.range?.[0] || enclosing.peek()?.line || 0;
-    const next = by > 0 ? list.find((s) => s.line > now) : list.findLast((s) => s.line < now);
-    if (next) go(file.path, next.line, { replace: true });
+  function Group({ path, uses, name, def }) {
+    return /* @__PURE__ */ jsxs("div", { class: "refs-file", children: [
+      /* @__PURE__ */ jsxs("a", { class: "refs-path", href: `/${path}`, "data-path": path, "data-line": "0", title: path, children: [
+        /* @__PURE__ */ jsx(FileIcon, { path }),
+        /* @__PURE__ */ jsx("span", { children: dirName(path).slice(0, -1) }),
+        /* @__PURE__ */ jsx("strong", { children: baseName(path) }),
+        /* @__PURE__ */ jsx("em", { children: uses.length })
+      ] }),
+      uses.map((u) => /* @__PURE__ */ jsxs("a", { class: "refs-use", href: `/${path}#L${u.line}`, "data-path": path, "data-line": u.line, "data-col": u.col, children: [
+        /* @__PURE__ */ jsx("span", { class: "refs-line", children: u.line }),
+        /* @__PURE__ */ jsxs("span", { class: "refs-body", children: [
+          /* @__PURE__ */ jsx("span", { class: "refs-within", children: same(def, u) ? "definição" : u.within || "fora de função" }),
+          /* @__PURE__ */ jsx(Snippet, { use: u, name })
+        ] })
+      ] }))
+    ] });
+  }
+  function Section({ title: title2, uses, name, def }) {
+    const files = /* @__PURE__ */ new Map();
+    for (const u of uses) {
+      const list = files.get(u.path);
+      if (list) list.push(u);
+      else files.set(u.path, [u]);
+    }
+    return /* @__PURE__ */ jsxs("section", { class: "refs-part", children: [
+      /* @__PURE__ */ jsxs("h3", { children: [
+        title2,
+        /* @__PURE__ */ jsx("span", { children: uses.length })
+      ] }),
+      [...files].map(([path, list]) => /* @__PURE__ */ jsx(Group, { path, uses: list, name, def }))
+    ] });
+  }
+  var Head = ({ label, name }) => /* @__PURE__ */ jsxs("header", { class: "refs-head", children: [
+    /* @__PURE__ */ jsxs("div", { children: [
+      /* @__PURE__ */ jsx("small", { children: label }),
+      /* @__PURE__ */ jsx("code", { children: name })
+    ] }),
+    /* @__PURE__ */ jsx("button", { type: "button", class: "refs-close", title: "Fechar (Esc)", "aria-label": "Fechar referências", children: /* @__PURE__ */ jsx("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M4 4l8 8M12 4l-8 8" }) }) })
+  ] });
+  function Panel2({ name, refs }) {
+    const calls = refs?.uses ?? [];
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx(Head, { label: "Referências", name }),
+      /* @__PURE__ */ jsx("div", { class: "refs-list", children: !refs ? /* @__PURE__ */ jsx("p", { class: "refs-none", children: "O índice exato não conhece este nome." }) : /* @__PURE__ */ jsxs(Fragment, { children: [
+        refs.overrides.length ? /* @__PURE__ */ jsx(Section, { title: "Sobrescrito em", uses: refs.overrides, name, def: null }) : null,
+        /* @__PURE__ */ jsx(Section, { title: "Chamado em", uses: calls, name, def: refs.def }),
+        refs.total > calls.length ? /* @__PURE__ */ jsxs("p", { class: "refs-more", children: [
+          "Mostrando ",
+          calls.length.toLocaleString("pt-BR"),
+          " de ",
+          refs.total.toLocaleString("pt-BR"),
+          " usos."
+        ] }) : null
+      ] }) })
+    ] });
+  }
+  var asked2 = 0;
+  var SIDES = ["refs", "calls", "log"];
+  var refsOpen = () => SIDES.some((id) => !$(id).hidden);
+  function closeRefs() {
+    asked2++;
+    for (const id of SIDES) $(id).hidden = true;
+    $("file").classList.remove("referring", "wide");
+  }
+  function openSide(which) {
+    asked2++;
+    for (const id of SIDES) $(id).hidden = id !== which;
+    $("file").classList.add("referring");
+    $("file").classList.remove("wide");
+  }
+  async function openPanel(asking3, draw3) {
+    openSide("refs");
+    const n = asked2, host = $("refs");
+    host.setAttribute("aria-busy", "true");
+    const data = await asking3;
+    if (n !== asked2) return;
+    host.removeAttribute("aria-busy");
+    host.replaceChildren(draw3(data));
+    host.querySelector(".refs-list").scrollTop = 0;
+  }
+  var openRefs = (at2, from, known3) => openPanel(known3 !== void 0 ? known3 : refsOf(at2, from), (refs) => /* @__PURE__ */ jsx(Panel2, { name: at2.name, refs }));
+  var lineageOf = (at2, from) => getJSON("family", { name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) }).catch(() => null);
+  var openLineage = (at2, from, known3) => openPanel(known3 !== void 0 ? known3 : lineageOf(at2, from), (lineage) => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx(Head, { label: "Hierarquia", name: lineage?.class.name ?? at2.name }),
+    /* @__PURE__ */ jsx("div", { class: "refs-list", children: lineage ? /* @__PURE__ */ jsx(LineageView, { lineage }) : /* @__PURE__ */ jsxs("p", { class: "refs-none", children: [
+      "Não achei a classe ",
+      at2.name,
+      "."
+    ] }) })
+  ] }));
+  function listenToRefs() {
+    $("refs").addEventListener("click", (e) => {
+      const t = e.target;
+      if (t.closest(".refs-close")) return closeRefs();
+      const a = t.closest("a[data-path]");
+      if (t.closest("summary") && !t.closest("a")) return;
+      if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+      e.preventDefault();
+      $("refs").querySelector(".on")?.classList.remove("on");
+      a.classList.add("on");
+      const line = +a.dataset.line;
+      const name = $("refs").querySelector(".refs-head code")?.textContent ?? "";
+      go(a.dataset.path, line, a.dataset.col ? { col: +a.dataset.col } : {}).then(() => {
+        if (!line || !view.file) return;
+        view.word = name;
+        repaintMarks();
+      });
+    });
   }
 
   // src/reader/log.tsx
@@ -2650,6 +1809,7 @@ ${f.path}:${f.line}`, children: [
             /* @__PURE__ */ jsx("code", { children: c.hash.slice(0, 11) })
           ] })
         ] }),
+        /* @__PURE__ */ jsx("a", { class: "log-open", href: `${urlOf(c.path)}?rev=${c.hash}`, title: "Abrir o arquivo como ficou neste commit", children: "Abrir nesta versão" }),
         c.review && /* @__PURE__ */ jsx("a", { href: c.review, target: "_blank", rel: "noreferrer", children: "Gerrit" })
       ] }),
       /* @__PURE__ */ jsx("div", { class: "log-diff-body refs-list", children: /* @__PURE__ */ jsx("p", { class: "calls-note calls-wait", children: "Carregando o diff…" }) })
@@ -2719,6 +1879,917 @@ ${f.path}:${f.line}`, children: [
     });
   }
 
+  // src/reader/rev.tsx
+  var DAY3 = new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "short", year: "numeric" });
+  var PAGES = 5;
+  var shown = "";
+  async function find(path, rev) {
+    for (let page2 = 0; page2 < PAGES; page2++) {
+      const list = await getJSON("log", { path, skip: page2 * 100 }).catch(() => null);
+      if (!list?.length) return null;
+      const hit = list.find((c) => c.hash.startsWith(rev) || rev.startsWith(c.hash));
+      if (hit) return hit;
+      if (list.length < 100) return null;
+    }
+    return null;
+  }
+  var currentLine = () => view.range?.[0] ?? Math.max(1, Math.floor(scrolled() / LINE) + 1);
+  function drawRev(file) {
+    const bar = $("rev-bar");
+    if (!file.rev) {
+      bar.hidden = true;
+      shown = "";
+      return;
+    }
+    const rev = file.rev, key = `${file.path}@${rev}`;
+    if (shown === key && !bar.hidden) return;
+    shown = key;
+    bar.hidden = false;
+    bar.replaceChildren(
+      /* @__PURE__ */ jsxs(Fragment, { children: [
+        /* @__PURE__ */ jsx("span", { class: "rev-tag", children: "Versão antiga" }),
+        /* @__PURE__ */ jsx("code", { title: rev, children: rev.slice(0, 11) }),
+        /* @__PURE__ */ jsx("span", { class: "rev-sum", children: "…" }),
+        /* @__PURE__ */ jsx("span", { class: "rev-note", title: "O texto é desta versão, mas os nomes levam às definições do código atual.", children: "links seguem o código atual" }),
+        /* @__PURE__ */ jsx(
+          "a",
+          {
+            class: "rev-now",
+            href: urlOf(file.path),
+            onClick: (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              go(file.path, currentLine(), { rev: "" });
+            },
+            children: "ver versão atual"
+          }
+        )
+      ] })
+    );
+    find(file.path, rev).then((c) => {
+      if (shown !== key) return;
+      const sum = bar.querySelector(".rev-sum");
+      if (!c) {
+        sum.textContent = "";
+        return;
+      }
+      sum.replaceChildren(
+        /* @__PURE__ */ jsxs(Fragment, { children: [
+          /* @__PURE__ */ jsx("b", { children: c.summary }),
+          /* @__PURE__ */ jsxs("time", { title: DAY3.format(c.time * 1e3), children: [
+            " · ",
+            DAY3.format(c.time * 1e3),
+            " (",
+            ago(c.time),
+            ")"
+          ] })
+        ] })
+      );
+    });
+  }
+
+  // src/data/stages.ts
+  var STAGES = [
+    ["Parsing", "Do texto à AST e aos escopos", ["src/parsing/scanner.h", "src/parsing/preparser.h", "src/parsing/parser-base.h", "src/parsing/parser.cc", "src/ast/ast.h", "src/ast/scopes.cc"]],
+    [
+      "Ignition",
+      "Gera e interpreta bytecode",
+      ["src/interpreter/bytecodes.h", "src/interpreter/bytecode-generator.cc", "src/interpreter/bytecode-array-builder.cc", "src/interpreter/interpreter-generator.cc"]
+    ],
+    [
+      "Sparkplug",
+      "Código nativo direto do bytecode",
+      ["src/baseline/baseline-compiler.cc", "src/baseline/baseline-batch-compiler.cc", "src/baseline/baseline.cc", "src/baseline/bytecode-offset-iterator.cc"]
+    ],
+    [
+      "Maglev",
+      "SSA rápido, guiado por feedback",
+      [
+        "src/maglev/maglev-graph-builder.cc",
+        "src/maglev/maglev-ir.h",
+        "src/maglev/maglev-ir.cc",
+        "src/maglev/maglev-compiler.cc",
+        "src/maglev/maglev-regalloc.cc",
+        "src/maglev/maglev-code-generator.cc"
+      ]
+    ],
+    [
+      "TurboFan",
+      "Otimização pesada, com Turboshaft",
+      [
+        "src/compiler/pipeline.cc",
+        "src/compiler/js-call-reducer.cc",
+        "src/compiler/js-native-context-specialization.cc",
+        "src/compiler/turboshaft/operations.h",
+        "src/compiler/turboshaft/assembler.h",
+        "src/compiler/turboshaft/turbolev-graph-builder.cc"
+      ]
+    ],
+    ["Objetos", "Maps, propriedades e elementos", ["src/objects/map.h", "src/objects/js-objects.h", "src/objects/js-function.h", "src/objects/shared-function-info.h", "src/objects/elements.cc"]],
+    ["Feedback e ICs", "O que o código aprende rodando", ["src/objects/feedback-vector.h", "src/ic/ic.cc", "src/ic/accessor-assembler.cc", "src/execution/tiering-manager.cc"]],
+    [
+      "Builtins",
+      "Torque, CSA e runtime em C++",
+      ["src/builtins/base.tq", "src/builtins/builtins-definitions.h", "src/builtins/array-map.tq", "src/codegen/code-stub-assembler.cc", "src/runtime/runtime.h"]
+    ],
+    ["Heap", "Alocação e coleta de lixo", ["src/heap/heap.cc", "src/heap/scavenger.cc", "src/heap/mark-compact.cc", "src/heap/concurrent-marking.cc"]],
+    ["Deoptimizer", "A volta para o bytecode", ["src/deoptimizer/deoptimizer.cc", "src/deoptimizer/translated-state.cc", "src/deoptimizer/deoptimize-reason.h"]]
+  ];
+  var FAMILIES = [
+    ["Saltos e controle", /^(Jump|Switch|Return|Throw|ReThrow|Suspend|Resume|Abort|ForIn|ForOf|SetPendingMessage|GetIterator)/],
+    ["Chamadas", /^(Call|Construct|Invoke|TailCall|FindNonDefault|GetSuper)/],
+    ["Criação", /^(Create|Clone|GetTemplate|PushContext|PopContext)/],
+    ["Propriedades", /Property|Keyed|Named|Global|Lookup|InArrayLiteral|Element/],
+    ["Carregar e guardar", /^(Lda|Sta|Ldar|Star|Mov|LdaModule|StaModule)/],
+    ["Testes e conversões", /^(Test|To[A-Z]|TypeOf|LogicalNot)/],
+    ["Aritmética e bits", /^(Add|Sub|Mul|Div|Mod|Exp|Bitwise|Shift|Inc|Dec|Negate)/],
+    ["Outros", /./]
+  ];
+  var KNOWN_AS = {
+    "src/interpreter": "Ignition",
+    "src/baseline": "Sparkplug",
+    "src/compiler": "TurboFan",
+    "src/ic": "inline caches",
+    "src/heap": "coleta de lixo",
+    out: "arquivos gerados no build"
+  };
+  var JOURNEYS = [
+    ["pessoa.nome", "GetNamedProperty"],
+    ["lista[i]", "GetKeyedProperty"],
+    ["a + b", "Add"],
+    ["a === b", "TestEqualStrict"],
+    ["fn(x)", "CallUndefinedReceiver1"],
+    ["{ x: 1 }", "CreateObjectLiteral"]
+  ];
+  var TIERS = {
+    Declaração: "O bytecode e os operandos que ele recebe.",
+    Emissão: "Onde a árvore de sintaxe vira este bytecode.",
+    Ignition: "O interpretador, a primeira vez que o código roda.",
+    Sparkplug: "Traduz o bytecode direto para código de máquina, sem otimizar.",
+    Maglev: "Otimiza rápido, usando os tipos já observados.",
+    TurboFan: "Otimiza a fundo o código mais quente."
+  };
+  var SECTIONS = [
+    ["Compilação", ["parsing", "ast", "interpreter", "baseline", "maglev", "compiler", "compiler/turboshaft", "codegen", "compiler-dispatcher", "deoptimizer"]],
+    ["Execução e memória", ["execution", "objects", "ic", "builtins", "runtime", "heap", "handles", "roots", "snapshot"]],
+    ["Recursos da linguagem", ["regexp", "strings", "numbers", "bigint", "date", "json", "wasm", "torque"]]
+  ];
+  var RAIL = [
+    ["scan", "Parsing", "src/parsing"],
+    ["flame", "Ignition", "src/interpreter"],
+    ["plug", "Sparkplug", "src/baseline"],
+    ["train", "Maglev", "src/maglev"],
+    ["fan", "TurboFan", "src/compiler"],
+    ["shaft", "Turboshaft", "src/compiler/turboshaft"],
+    ["back", "Deoptimizer", "src/deoptimizer"],
+    ["cube", "Objetos", "src/objects"],
+    ["slots", "Inline caches", "src/ic"],
+    ["nut", "Builtins", "src/builtins"],
+    ["heap", "Heap", "src/heap"]
+  ];
+
+  // src/data/essentials.ts
+  var ESSENTIALS = {
+    "src/parsing": [
+      ["parser.cc", "Monta a AST a partir dos tokens"],
+      ["parser-base.h", "A gramática, comum ao parser e ao preparser"],
+      ["scanner.cc", "Transforma o texto em tokens"],
+      ["preparser.cc", "Passa rápido pelas funções que ainda não rodaram"],
+      ["parsing.cc", "Ponto de entrada da análise"]
+    ],
+    "src/ast": [
+      ["ast.h", "Todos os nós da árvore sintática"],
+      ["scopes.cc", "Resolve variáveis e decide onde cada uma vive"],
+      ["ast-value-factory.h", "Strings e constantes usadas pela AST"],
+      ["variables.h", "O que o V8 sabe sobre cada variável"]
+    ],
+    "src/interpreter": [
+      ["bytecode-generator.cc", "Percorre a AST e gera o bytecode"],
+      ["bytecodes.h", "A lista de todos os bytecodes"],
+      ["interpreter-generator.cc", "O que cada bytecode faz ao rodar"],
+      ["bytecode-array-builder.cc", "Escreve as instruções uma a uma"],
+      ["interpreter-assembler.cc", "As peças usadas pelos handlers"],
+      ["interpreter.cc", "Liga a geração de bytecode ao resto do V8"]
+    ],
+    "src/baseline": [
+      ["baseline-compiler.cc", "Traduz cada bytecode para código nativo"],
+      ["baseline-batch-compiler.cc", "Junta funções para compilar em lote"],
+      ["baseline.cc", "Ponto de entrada do Sparkplug"]
+    ],
+    "src/maglev": [
+      ["maglev-graph-builder.cc", "Lê o bytecode e o feedback e monta o grafo"],
+      ["maglev-ir.h", "Todos os nós do grafo"],
+      ["maglev-ir.cc", "O código de máquina que cada nó gera"],
+      ["maglev-compiler.cc", "Coordena as fases da compilação"],
+      ["maglev-graph-optimizer.cc", "Simplifica o grafo já montado"],
+      ["maglev-regalloc.cc", "Escolhe os registradores"],
+      ["maglev-code-generator.cc", "Emite o código final"]
+    ],
+    "src/compiler": [
+      ["pipeline.cc", "A sequência de fases do TurboFan"],
+      ["js-native-context-specialization.cc", "Usa o feedback para especializar acessos a propriedades"],
+      ["js-call-reducer.cc", "Substitui chamadas a builtins conhecidos"],
+      ["js-inlining.cc", "Coloca o corpo de uma função dentro de outra"],
+      ["bytecode-graph-builder.cc", "Monta o grafo a partir do bytecode"],
+      ["js-heap-broker.cc", "Leitura segura do heap durante a compilação"],
+      ["simplified-lowering.cc", "Escolhe a representação de cada valor"]
+    ],
+    "src/compiler/turboshaft": [
+      ["operations.h", "Todas as operações do grafo"],
+      ["assembler.h", "Como as fases escrevem novas operações"],
+      ["turbolev-graph-builder.cc", "Converte o grafo do Maglev para o Turboshaft"],
+      ["graph.h", "A estrutura do grafo"],
+      ["copying-phase.h", "A base das fases que reescrevem o grafo"],
+      ["machine-optimization-reducer.h", "Simplificações no nível da máquina"]
+    ],
+    "src/codegen": [
+      ["code-stub-assembler.cc", "A biblioteca usada para escrever builtins"],
+      ["compiler.cc", "Decide quando e como compilar uma função"],
+      ["macro-assembler.h", "Instruções de máquina em alto nível"],
+      ["interface-descriptors.h", "Como os argumentos chegam a cada builtin"],
+      ["assembler.h", "A base dos emissores de instruções"]
+    ],
+    "src/deoptimizer": [
+      ["deoptimizer.cc", "Volta do código otimizado para o bytecode"],
+      ["translated-state.cc", "Reconstrói os valores que o otimizador eliminou"],
+      ["deoptimize-reason.h", "Todos os motivos para desotimizar"],
+      ["frame-translation-builder.cc", "Grava como refazer cada frame"]
+    ],
+    "src/execution": [
+      ["isolate.cc", "O estado de uma instância do V8"],
+      ["tiering-manager.cc", "Decide quando uma função sobe de compilador"],
+      ["frames.cc", "Percorre a pilha de chamadas"],
+      ["execution.cc", "Entra em código JavaScript a partir do C++"],
+      ["messages.cc", "Mensagens e pilhas de erro"],
+      ["stack-guard.cc", "Interrupções e limite da pilha"]
+    ],
+    "src/objects": [
+      ["map.h", "A forma de cada objeto (hidden class)"],
+      ["js-objects.cc", "Propriedades e protótipos dos objetos JavaScript"],
+      ["objects.cc", "Operações comuns a todos os objetos"],
+      ["elements.cc", "Como os elementos de arrays são guardados"],
+      ["lookup.cc", "Procura uma propriedade pela cadeia de protótipos"],
+      ["feedback-vector.h", "O que o código aprende enquanto roda"],
+      ["shared-function-info.h", "O que é comum a todas as closures de uma função"],
+      ["js-function.h", "As funções JavaScript"]
+    ],
+    "src/ic": [
+      ["ic.cc", "Aprende com cada acesso e instala o atalho"],
+      ["accessor-assembler.cc", "O caminho rápido de leitura e escrita"],
+      ["handler-configuration.h", "Como um atalho descreve onde está o valor"],
+      ["stub-cache.cc", "Cache global para acessos muito variados"]
+    ],
+    "src/builtins": [
+      ["builtins-definitions.h", "A lista de todos os builtins"],
+      ["base.tq", "Tipos e funções básicas do Torque"],
+      ["builtins-array-gen.cc", "Métodos de Array em CSA"],
+      ["builtins-call-gen.cc", "Como as chamadas são feitas"],
+      ["promise-abstract-operations.tq", "A base das promises"],
+      ["setup-builtins-internal.cc", "Gera todos os builtins"]
+    ],
+    "src/runtime": [
+      ["runtime.h", "A lista de funções do runtime"],
+      ["runtime-compiler.cc", "Pedidos de compilação e desotimização"],
+      ["runtime-object.cc", "Caminho lento das propriedades"],
+      ["runtime-test.cc", "As funções % usadas nos testes"]
+    ],
+    "src/heap": [
+      ["heap.cc", "Coordena a memória e as coletas"],
+      ["scavenger.cc", "Coleta rápida dos objetos novos"],
+      ["mark-compact.cc", "Coleta completa, com compactação"],
+      ["incremental-marking.cc", "Divide a marcação em passos curtos"],
+      ["concurrent-marking.cc", "Marca objetos em outras threads"],
+      ["factory.cc", "Cria os objetos do heap"],
+      ["heap-write-barrier.cc", "Avisa o coletor quando um ponteiro muda"]
+    ],
+    "src/handles": [
+      ["handles.h", "Ponteiros seguros enquanto o coletor move objetos"],
+      ["global-handles.cc", "Referências que sobrevivem ao escopo"]
+    ],
+    "src/snapshot": [
+      ["snapshot.cc", "Carrega o heap inicial já pronto"],
+      ["serializer.cc", "Transforma objetos em bytes"],
+      ["deserializer.cc", "Refaz os objetos a partir dos bytes"],
+      ["code-serializer.cc", "O cache de código"]
+    ],
+    "src/regexp": [
+      ["regexp.cc", "Escolhe como executar cada expressão"],
+      ["regexp-parser.cc", "Lê o padrão"],
+      ["regexp-compiler.cc", "Transforma o padrão em código"],
+      ["regexp-interpreter.cc", "Executa sem gerar código nativo"]
+    ],
+    "src/json": [
+      ["json-parser.cc", "JSON.parse"],
+      ["json-stringifier.cc", "JSON.stringify"]
+    ],
+    "src/wasm": [
+      ["function-body-decoder-impl.h", "Valida e decodifica as funções"],
+      ["module-decoder.cc", "Lê o arquivo .wasm"],
+      ["wasm-engine.cc", "O estado global do WebAssembly"],
+      ["module-compiler.cc", "Organiza a compilação dos módulos"],
+      ["turboshaft-graph-interface.cc", "Leva o WebAssembly ao Turboshaft"],
+      ["module-instantiate.cc", "Cria a instância com seus imports"]
+    ],
+    "src/torque": [
+      ["torque-parser.cc", "A gramática do Torque"],
+      ["implementation-visitor.cc", "Gera o C++ a partir do Torque"],
+      ["torque-compiler.cc", "Ponto de entrada do compilador"]
+    ],
+    "src/api": [
+      ["api.cc", "A implementação da API pública"],
+      ["api-natives.cc", "Cria objetos a partir de templates"]
+    ],
+    "src/d8": [["d8.cc", "O shell de linha de comando"]],
+    "src/debug": [
+      ["debug.cc", "Breakpoints e execução passo a passo"],
+      ["debug-interface.cc", "A API usada pelo DevTools"]
+    ],
+    "src/flags": [["flag-definitions.h", "A lista de todas as flags"]],
+    "src/sandbox": [
+      ["sandbox.cc", "Reserva a região isolada de memória"],
+      ["external-pointer-table.h", "Ponteiros para fora da sandbox"],
+      ["js-dispatch-table.h", "O código atual de cada função JavaScript"]
+    ],
+    "src/profiler": [
+      ["cpu-profiler.cc", "O perfil de CPU"],
+      ["heap-snapshot-generator.cc", "A foto do heap que o DevTools mostra"]
+    ],
+    "src/init": [
+      ["bootstrapper.cc", "Cria os objetos globais do JavaScript"],
+      ["v8.cc", "Liga e desliga o V8"]
+    ],
+    "src/numbers": [
+      ["conversions.cc", "Converte entre números e texto"],
+      ["math-random.cc", "Math.random"]
+    ],
+    "src/strings": [
+      ["string-builder.cc", "Monta strings longas"],
+      ["unicode.cc", "Codificação de texto"]
+    ],
+    "src/inspector": [
+      ["v8-debugger-agent-impl.cc", "O depurador do DevTools"],
+      ["v8-runtime-agent-impl.cc", "Avalia expressões pelo DevTools"],
+      ["v8-inspector-impl.cc", "Ponto de entrada do inspector"]
+    ],
+    include: [
+      ["v8-isolate.h", "A instância do V8 vista por quem a usa"],
+      ["v8-local-handle.h", "As referências Local"],
+      ["v8-object.h", "Objetos JavaScript em C++"],
+      ["v8-template.h", "Expõe funções C++ ao JavaScript"],
+      ["v8-script.h", "Compila e roda scripts"]
+    ]
+  };
+
+  // src/ui/list.ts
+  var List2 = class {
+    constructor(host, height, draw3, pick2) {
+      this.host = host;
+      this.height = height;
+      this.draw = draw3;
+      this.pick = pick2;
+      host.classList.add("list");
+      host.tabIndex = 0;
+      this.inner = host.appendChild(document.createElement("div"));
+      host.addEventListener("scroll", () => this.render(), { passive: true });
+      new ResizeObserver(() => this.render(true)).observe(host);
+      host.addEventListener("click", (e) => {
+        const i = this.indexOf(e.target);
+        if (i >= 0) this.pick(this.items[i], e, i);
+      });
+      host.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          this.move(e.key === "ArrowDown" ? 1 : -1);
+        } else if (e.key === "Enter" && this.items[this.active]) {
+          this.pick(this.items[this.active], e, this.active);
+        }
+      });
+    }
+    host;
+    height;
+    draw;
+    pick;
+    items = [];
+    active = -1;
+    from = 0;
+    to = 0;
+    inner;
+    pad;
+    indexOf(el) {
+      const row = closest(el instanceof Element ? el : null, ".row");
+      return row ? +row.dataset.i : -1;
+    }
+    set(items, active = -1, keepScroll = false) {
+      this.items = items;
+      this.active = active;
+      this.inner.style.height = `${items.length * this.height}px`;
+      if (!keepScroll) this.host.scrollTop = 0;
+      this.render(true);
+    }
+    render(force = false) {
+      const h = this.host.clientHeight;
+      if (!h) return;
+      const from = Math.max(0, Math.floor(this.host.scrollTop / this.height) - 8);
+      const to = Math.min(this.items.length, Math.ceil((this.host.scrollTop + h) / this.height) + 8);
+      if (!force && from === this.from && to === this.to) return;
+      this.from = from;
+      this.to = to;
+      let html = "";
+      for (let i = from; i < to; i++) {
+        const [cls, body, title2] = this.draw(this.items[i], i);
+        html += `<div class="row ${cls}${i === this.active ? " on" : ""}" data-i="${i}" title="${escapeHTML(title2 || "")}" style="top:${i * this.height}px;height:${this.height}px">${body}</div>`;
+      }
+      this.inner.innerHTML = html;
+    }
+    move(d) {
+      const i = this.active + d;
+      if (!this.items[i]) return;
+      this.activate(i);
+    }
+    activate(i, center = false) {
+      this.active = i;
+      const top = i * this.height, h = this.host.clientHeight, at2 = this.host.scrollTop, pad = this.pad?.(i) || 0;
+      if (top < at2 + pad || top + this.height > at2 + h) {
+        this.host.scrollTop = center ? top - h / 2 : top < at2 + pad ? top - pad : top + this.height - h;
+      }
+      this.render(true);
+    }
+  };
+
+  // src/ui/names.tsx
+  var TINTS = { cc: "cc", cpp: "cc", c: "cc", h: "h", tq: "tq" };
+  var tintOf = (name) => TINTS[name.slice(name.lastIndexOf(".") + 1)] || "other";
+  var extLinks = (files, but = "") => files.filter((f) => f[1] !== but).map(([ext, p]) => `<a class="ext-${tintOf(p)}" href="${urlOf(p)}">${ext}</a>`).join("");
+  var tinted = (name) => {
+    const dot = name.lastIndexOf(".");
+    return dot > 0 ? `${escapeHTML(name.slice(0, dot))}<i class="ext-${tintOf(name)}">${escapeHTML(name.slice(dot))}</i>` : escapeHTML(name);
+  };
+  var prefixed = (label, path) => {
+    const prefix = `${baseName(dirName(path).slice(0, -1))}-`;
+    return label.startsWith(prefix) ? `<em>${escapeHTML(prefix)}</em>${tinted(label.slice(prefix.length))}` : tinted(label);
+  };
+  var Tinted = ({ name }) => {
+    const dot = name.lastIndexOf(".");
+    return dot > 0 ? /* @__PURE__ */ jsxs(Fragment, { children: [
+      name.slice(0, dot),
+      /* @__PURE__ */ jsx("i", { class: `ext-${tintOf(name)}`, children: name.slice(dot) })
+    ] }) : /* @__PURE__ */ jsx(Fragment, { children: name });
+  };
+  var ExtLinks = ({ files, but = "" }) => /* @__PURE__ */ jsx(Fragment, { children: files.filter((f) => f[1] !== but).map(([ext, p]) => /* @__PURE__ */ jsx("a", { class: `ext-${tintOf(p)}`, href: urlOf(p), children: ext })) });
+
+  // src/sidebar/Rail.tsx
+  var rail = { path: "", dir: "", on: null, box: null };
+  var cutOf = ([top, bottom]) => `inset(${top}px 0 ${$("spot").offsetHeight - bottom}px 0 round 10px)`;
+  function pickStage(dir) {
+    rail.dir = dir;
+    drawSide();
+  }
+  function drawSide() {
+    const path = decodeURIComponent(location.pathname).slice(1).replace(/\/$/, "").replace(/^src\/ast\b/, "src/parsing");
+    if (rail.path !== path) {
+      rail.path = path;
+      rail.dir = "";
+    }
+    const stages = [...$("stages").children], all = $("all-bytecodes");
+    const on = stages.find((b) => rail.dir ? b.dataset.dir === rail.dir : within(path, b.dataset.dir)) || (path === "bytecodes" ? all : null);
+    for (const b of [...stages, all]) {
+      b.classList.toggle("here", b === on);
+      if (b === on) b.setAttribute("aria-current", "true");
+      else b.removeAttribute("aria-current");
+    }
+    const spot2 = $("spot"), was = rail.on, from = rail.box, to = on && [on.offsetTop, on.offsetTop + on.offsetHeight];
+    rail.on = on;
+    rail.box = to;
+    spot2.style.opacity = on ? "1" : "0";
+    if (!on || !to) return;
+    const moving2 = spot2.getAnimations().length ? getComputedStyle(spot2).clipPath : "";
+    spot2.style.clipPath = cutOf(to);
+    if (was === on || calm.matches || !document.documentElement.classList.contains("lively")) return;
+    for (const a of spot2.getAnimations()) a.cancel();
+    if (from) {
+      const down = to[0] > from[0], far = Math.min(1, Math.abs(to[0] - from[0]) / 400), duration = 380 + 160 * far;
+      const reach = down ? [from[0] + (to[0] - from[0]) * 0.18, to[1] + 5] : [to[0] - 5, from[1] + (to[1] - from[1]) * 0.18];
+      const settle = down ? [to[0] + 4, to[1] - 1] : [to[0] + 1, to[1] - 4];
+      spot2.animate(
+        [
+          { clipPath: moving2 || cutOf(from), easing: "cubic-bezier(.5, 0, .2, 1)" },
+          { clipPath: cutOf(reach), offset: 0.42, easing: "cubic-bezier(.4, 0, .1, 1)" },
+          { clipPath: cutOf(settle), offset: 0.78, easing: "ease-out" },
+          { clipPath: cutOf(to) }
+        ],
+        { duration }
+      );
+      const a = was ? stages.indexOf(was) : -1, b = stages.indexOf(on), step2 = Math.sign(b - a);
+      if (a >= 0 && b >= 0)
+        for (let k = a + step2, n = 1; k !== b; k += step2, n++) {
+          stages[k].firstElementChild?.animate(
+            { color: ["var(--soft)", "#fff", "var(--soft)"], transform: ["none", `translateY(${step2 * 3}px)`, "none"] },
+            { duration: 260, delay: duration * 0.34 * n / Math.abs(b - a), easing: "ease-out" }
+          );
+        }
+    } else spot2.animate({ clipPath: [cutOf([(to[0] + to[1]) / 2, (to[0] + to[1]) / 2]), cutOf(to)] }, { duration: 260, easing: EASE });
+    drawIcon(on.firstElementChild, from ? 150 : 40);
+  }
+  function drawIcon(svg, delay) {
+    svg.animate({ transform: ["scale(.8)", "scale(1.1)", "none"] }, { duration: 420, delay, easing: "ease-out", fill: "backwards" });
+    [...svg.querySelectorAll("path, circle, rect")].filter((x) => !x.matches(".solid, .dot")).forEach((x, i) => {
+      const size2 = Math.ceil(x.getTotalLength()) + 1;
+      x.animate(
+        { strokeDasharray: [`${size2} ${size2}`, `${size2} ${size2}`], strokeDashoffset: [size2, 0] },
+        { duration: 460, delay: delay + i * 45, easing: "cubic-bezier(.5, 0, .2, 1)", fill: "backwards" }
+      );
+    });
+  }
+  function openStage(dir) {
+    if (!repo.dirs) return;
+    if (!sideOpen.value) toggleSide();
+    opened.add("src").add(dir);
+    drawTree();
+    const i = tree.items.findIndex((x) => x.path === dir);
+    tree.host.scrollTop = (i - tree.items[i].depth) * ROW;
+    tree.render(true);
+    pickStage(dir);
+    if (calm.matches) return;
+    for (const row of tree.inner.children) {
+      const n = +row.dataset.i - i;
+      if (n >= 0 && n < 30) row.animate({ opacity: [0, 1], transform: ["translateX(-14px)", "none"] }, { duration: 260, delay: n * 14, easing: EASE, fill: "backwards" });
+    }
+  }
+  async function flipTheme(button) {
+    const root = document.documentElement, r = button.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    await swap(() => {
+      theme.value = theme.peek() === "dark" ? "light" : "dark";
+    }, "theme");
+    if (root.dataset.motion === "theme" && moving)
+      moving.ready.then(
+        () => root.animate(
+          { clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${Math.hypot(innerWidth, innerHeight)}px at ${x}px ${y}px)`] },
+          { duration: 520, easing: "cubic-bezier(.4, 0, .2, 1)", pseudoElement: "::view-transition-new(root)" }
+        )
+      ).catch(() => {
+      });
+  }
+  var Rail = () => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx("i", { id: "spot" }),
+    /* @__PURE__ */ jsx("a", { id: "home", href: "/", "data-name": "Início", children: /* @__PURE__ */ jsxs("svg", { role: "img", "aria-label": "Início", viewBox: "0 0 16 16", children: [
+      /* @__PURE__ */ jsx("path", { d: "M0 1h4v5H0zM12 1h4v5h-4zM2 6h4v4H2zM10 6h4v4h-4z" }),
+      /* @__PURE__ */ jsx("path", { class: "tip", d: "M5 10h6v5H5z" })
+    ] }) }),
+    /* @__PURE__ */ jsx("button", { type: "button", id: "toggle", "data-name": "Arquivos (Ctrl B)", "aria-label": "Árvore de arquivos", "aria-pressed": sideOpen, onClick: toggleSide, children: /* @__PURE__ */ jsx(Icon, { name: "files" }) }),
+    /* @__PURE__ */ jsx("div", { id: "stages", children: RAIL.map(([name, label, dir]) => /* @__PURE__ */ jsx("button", { type: "button", "data-dir": dir, "data-name": label, "aria-label": label, onClick: () => openStage(dir), children: /* @__PURE__ */ jsx(Icon, { name }) })) }),
+    /* @__PURE__ */ jsx("a", { id: "all-bytecodes", href: "/bytecodes", "data-name": "Bytecodes", "aria-label": "Bytecodes", children: /* @__PURE__ */ jsx(Icon, { name: "bytes" }) }),
+    /* @__PURE__ */ jsx("a", { id: "lab", href: "/run", "data-name": "Laboratório", "aria-label": "Laboratório", children: /* @__PURE__ */ jsx(Icon, { name: "play" }) }),
+    /* @__PURE__ */ jsx(
+      "button",
+      {
+        type: "button",
+        id: "theme",
+        "aria-label": () => theme.value === "dark" ? "Tema claro" : "Tema escuro",
+        title: () => theme.value === "dark" ? "Tema claro" : "Tema escuro",
+        onClick: (e) => flipTheme(e.currentTarget),
+        children: /* @__PURE__ */ jsxs("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: [
+          /* @__PURE__ */ jsx("path", { d: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12z" }),
+          /* @__PURE__ */ jsx("path", { d: "M8 2a6 6 0 0 1 0 12z", fill: "currentColor" })
+        ] })
+      }
+    )
+  ] });
+  function mountRail() {
+    mount($("rail"), /* @__PURE__ */ jsx(Rail, {}));
+    effect(() => {
+      document.documentElement.dataset.theme = theme.value;
+      localStorage.look = theme.value;
+    });
+    addEventListener("resize", drawSide);
+  }
+
+  // src/sidebar/toggle.ts
+  var EASE = "cubic-bezier(.2, .8, .2, 1)";
+  function toggleSide() {
+    const from = $("main").getBoundingClientRect().left;
+    sideOpen.value = !sideOpen.peek();
+    const shown2 = sideOpen.peek();
+    if (innerWidth > 900) localStorage.side = shown2 ? "1" : "0";
+    if (shown2 && tree.active >= 0) tree.activate(tree.active, true);
+    drawSide();
+    if (calm.matches) return;
+    const by = from - $("main").getBoundingClientRect().left;
+    if (by) $("main").animate({ transform: [`translateX(${by}px)`, "none"] }, { duration: 280, easing: EASE });
+    if (shown2) $("side").animate({ transform: ["translateX(-28px)", "none"], opacity: [0, 1] }, { duration: 280, easing: EASE });
+  }
+  function followSide() {
+    watch(sideOpen, (shown2) => document.documentElement.classList.toggle("side", shown2));
+    $("shade").onclick = toggleSide;
+  }
+
+  // src/sidebar/tree.ts
+  var opened = new Set(JSON.parse(sessionStorage.opened || '["src"]'));
+  var ROW = 30;
+  var CHEVRON = '<svg class="chevron" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
+  function markOf(x) {
+    const { name, steps } = marked.peek(), mine = steps.filter((m2) => x.dir ? within(m2.path, x.path) : x.files.some((f) => f[1] === m2.path));
+    const m = mine.find((m2) => m2.label !== "Declaração" && m2.label !== "Emissão") || mine[0];
+    return m && (!x.dir || x.path !== "src" && !opened.has(x.path)) ? `<a class="mark" href="${urlOf(m.path, m.line)}" title="${escapeHTML(name)}, ${escapeHTML(m.label)}">${m.line}</a>` : "";
+  }
+  var essentialOf = (x) => x.essential ? x.files.map((f) => essentials.get(f[1])).find(Boolean) : void 0;
+  var tree;
+  var drawRow = (x, i) => {
+    if (x.section) return ["section", `<div>${x.label}</div>`, ""];
+    const near = !!x.depth && tree.active >= 0 && x.parent === tree.items[tree.active].parent;
+    const guides = x.depth ? `<s${near ? ' class="near"' : ""} style="width:${x.depth * 16}px"></s>` : "", mark = markOf(x), pad = `style="padding-left:${6 + x.depth * 16}px"`;
+    if (x.dir) {
+      const open2 = opened.has(x.path);
+      return [
+        open2 ? "dir open" : "dir",
+        `<div ${pad}>${CHEVRON}${icon(FOLDER_ICONS[x.path] || (open2 ? "unfolded" : "folder"))}<span>${escapeHTML(x.label)}</span><small>${x.path === LIFTED ? "em compiler" : KNOWN_AS[x.path] || ""}</small>${mark}</div>${guides}`,
+        x.path
+      ];
+    }
+    const many = x.files.length > 1, on = i === tree.active;
+    return [
+      x.edge ? "edge" : "",
+      `<div ${pad}>${many ? icon("pair") : fileIcon(x.path)}<a href="${urlOf(x.path)}" tabindex="-1">${prefixed(on ? baseName(x.path) : x.label, x.path)}</a>${many ? `<small>${extLinks(x.files, on ? x.path : "")}</small>` : ""}${mark}</div>${guides}`,
+      x.path + (essentialOf(x) ? `
+${essentialOf(x).what}` : "")
+    ];
+  };
+  var pickRow = (x, e) => {
+    if (x.section) return;
+    if (!x.dir) {
+      if (e.type === "keydown") visit(urlOf(x.path));
+      return;
+    }
+    if (closest(e, "a")) return;
+    const arrow = closest(e, ".row")?.querySelector(".chevron")?.getBoundingClientRect(), at2 = e instanceof MouseEvent ? e.clientX : -1;
+    const url = `/${x.path}/`;
+    if (arrow && at2 > arrow.left - 4 && at2 < arrow.right + 4 || !dirs().has(x.path) || decodeURIComponent(location.pathname) === url) return toggleFolder(x);
+    if (!opened.has(x.path)) toggleFolder(x);
+    visit(url);
+  };
+  var trunkIs = "";
+  var rowsOf2 = () => [...tree.inner.children];
+  var itemOf = (row) => tree.items[+row.dataset.i];
+  function toggleFolder(x) {
+    const before = new Map(rowsOf2().map((row) => [itemOf(row).path || itemOf(row).label, row.offsetTop]));
+    if (!opened.delete(x.path)) opened.add(x.path);
+    drawTree();
+    if (calm.matches) return;
+    for (const row of rowsOf2()) {
+      const y = itemOf(row), was = before.get(y.path || y.label);
+      if (was === row.offsetTop) continue;
+      row.animate(was === void 0 ? { opacity: [0, 1], transform: ["translateY(-10px)", "none"] } : { transform: [`translateY(${was - row.offsetTop}px)`, "none"] }, { duration: 220, easing: EASE });
+    }
+  }
+  function drawTree() {
+    if (!repo.dirs) return;
+    sessionStorage.opened = JSON.stringify([...opened]);
+    const all = repo.dirs, items = [];
+    const folder = (path, label, depth2, inner) => {
+      items.push({ path, label, depth: depth2, dir: true, files: [], parent: -1 });
+      if (opened.has(path)) inner();
+    };
+    const walk = (path, depth2) => {
+      const d = all.get(path);
+      if (!d) return;
+      const first = (name) => (a, b) => +(b === name) - +(a === name);
+      const dirs2 = depth2 ? d.dirs : [...d.dirs].sort((a, b) => first("src")(a, b) || first("include")(a, b));
+      const sub = (x, deep) => folder(x, baseName(x), deep, () => walk(x, deep + 1));
+      if (path === "src") {
+        const left = new Set(dirs2);
+        for (const [label, names] of [...SECTIONS, ["Infraestrutura", null]]) {
+          items.push({ section: true, label, depth: depth2, path: "", files: [], parent: -1 });
+          for (const x of names ? names.map((n) => `src/${n}`).filter((x2) => left.has(x2) || x2 === LIFTED && all.has(x2)) : [...left]) {
+            left.delete(x);
+            sub(x, depth2);
+          }
+        }
+      } else for (const x of dirs2) if (x !== LIFTED && !late(x)) sub(x, depth2);
+      const list = inOrder(familiesOf(d.files.filter((f) => f === at.peek() || !HOUSEKEEPING.test(baseName(f)))));
+      if (!byName() && path && !weights.has(d.files[0]) && !weighing.has(path)) weigh(path);
+      list.forEach((x, i) => {
+        const path2 = x.files.some((f) => f[1] === at.peek()) ? at.peek() : x.path;
+        items.push({ ...x, path: path2, depth: depth2, parent: -1, edge: x.essential && list[i + 1] && !list[i + 1].essential });
+      });
+      if (path !== "src") {
+        for (const x of dirs2) if (late(x)) sub(x, depth2);
+      }
+    };
+    walk("", 0);
+    const last2 = [];
+    items.forEach((x, i) => {
+      x.parent = x.depth ? last2[x.depth - 1] : -1;
+      last2[x.depth] = i;
+    });
+    tree.set(items, at.peek() ? items.findIndex((x) => x.path === at.peek()) : -1, true);
+  }
+  function revealInTree(path) {
+    at.value = path;
+    if (!repo.dirs) return;
+    const parts = path.split("/");
+    for (let i = 1; i < parts.length + +repo.dirs.has(path); i++) {
+      const dir = parts.slice(0, i).join("/");
+      if (within(path, dir)) opened.add(dir);
+    }
+    drawTree();
+    if (tree.active >= 0) tree.activate(tree.active, true);
+  }
+  var trails = /* @__PURE__ */ new Map();
+  var tierTimer = 0;
+  var asking = "";
+  function markTiers(name) {
+    if (name === asking) return;
+    asking = name;
+    clearTimeout(tierTimer);
+    tierTimer = window.setTimeout(
+      async () => {
+        const steps = !name ? [] : trails.get(name) || await getJSON("symbol", { name }).then((s) => s.trail?.steps || []).catch(() => []);
+        if (name) trails.set(name, steps);
+        if (asking !== name) return;
+        marked.value = { name, steps };
+      },
+      name ? 120 : 0
+    );
+  }
+  function createTree() {
+    tree = new List2($("tree"), ROW, drawRow, pickRow);
+    const paintRows = tree.render.bind(tree);
+    watch(marked, () => tree.render(true));
+    tree.move = (d) => {
+      let i = tree.active + d;
+      if (tree.items[i]?.section) i += d;
+      if (tree.items[i]) tree.activate(i);
+    };
+    tree.pad = (i) => tree.items[i].depth * ROW;
+    $("tree").insertAdjacentHTML("afterbegin", '<div id="trunk"></div><div id="pill"></div>');
+    tree.render = (force = false) => {
+      paintRows(force);
+      $("pill").style.opacity = tree.active < 0 ? "0" : "1";
+      if (tree.active >= 0) $("pill").style.transform = `translateY(${tree.active * ROW + 1}px)`;
+      const top = tree.host.scrollTop, rows = [];
+      for (let k = 0; ; k++) {
+        let i = Math.floor(top / ROW) + k;
+        while (tree.items[i] && tree.items[i].depth > k) i = tree.items[i].parent;
+        const x = tree.items[i];
+        if (!x?.dir || x.depth !== k || !opened.has(x.path) || i * ROW >= top + k * ROW) break;
+        rows.push(i);
+      }
+      if (!force && trunkIs === rows.join()) return;
+      trunkIs = rows.join();
+      $("trunk").innerHTML = rows.map((i, k) => {
+        const [cls, body, title2] = tree.draw(tree.items[i], i);
+        return `<div class="row ${cls}${i === tree.active ? " on" : ""}" data-i="${i}" title="${escapeHTML(title2 ?? "")}" style="top:${k * ROW}px;height:${ROW}px">${body}</div>`;
+      }).join("");
+    };
+    $("tree").addEventListener("keydown", (e) => {
+      const x = tree.items[tree.active];
+      if (!x || e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      e.preventDefault();
+      const open2 = x.dir && opened.has(x.path), path = x.path;
+      if (e.key === "ArrowRight" ? x.dir && !open2 : open2) {
+        toggleFolder(x);
+        tree.activate(tree.items.findIndex((y) => y.path === path));
+      } else if (e.key === "ArrowLeft" && x.parent >= 0) tree.activate(x.parent);
+    });
+  }
+
+  // src/model/relevance.ts
+  var essentials = new Map(
+    Object.entries(ESSENTIALS).flatMap(([dir, list]) => list.map(([name, what], i) => [`${dir}/${name}`, { dir, name, what, i }]))
+  );
+  var essentialsOf = (dir) => (ESSENTIALS[dir] ?? []).map(([name, what]) => ({ path: `${dir}/${name}`, name, what })).filter((x) => repo.set.has(x.path));
+  var ARCH = /^(arm|arm64|ia32|x64|riscv|loong64|mips64|ppc|s390)$/;
+  var late = (path) => !byName() && ARCH.test(baseName(path));
+  var weights = /* @__PURE__ */ new Map();
+  var weighing = /* @__PURE__ */ new Map();
+  async function gather(names, ask3, keep) {
+    const r = await ask3("");
+    if (r.total <= r.shown) return keep(r);
+    const split = async (prefix, list) => {
+      let size2 = prefix.length;
+      while (list[0].length > size2 && list.every((name) => name[size2] === list[0][size2])) size2++;
+      const next = Map.groupBy(list, (name) => name.slice(0, size2 + 1));
+      await Promise.all(
+        [...next].map(async ([start, group]) => {
+          const r2 = await ask3(start);
+          return r2.total <= r2.shown || start.length > 24 || group.every((name) => name === start) ? keep(r2) : split(start, group);
+        })
+      );
+    };
+    await split("", names);
+  }
+  function weigh(dir) {
+    const known3 = weighing.get(dir);
+    if (known3) return known3;
+    const files = repo.dirs?.get(dir)?.files;
+    if (!files || !/^(src|include)(\/|$)/.test(dir)) return Promise.resolve();
+    const names = files.map(baseName), uses = /* @__PURE__ */ new Map(), bodies = /* @__PURE__ */ new Map();
+    const add = (map, path, n) => map.set(stemOf(path), (map.get(stemOf(path)) || 0) + n);
+    const plain = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const work = Promise.all([
+      gather(
+        names,
+        (start) => getJSON("search", { q: `#include "${plain(`${dir}/${start}`)}[^/"]*"`, re: true, case: true }),
+        (r) => {
+          for (const f of r.files) for (const h of f.hits) add(uses, /"([^"]+)"/.exec(h[3])?.[1] || "", 1);
+        }
+      ),
+      gather(
+        names,
+        (start) => getJSON("search", { q: "^\\}", re: true, path: `${dir}/${start}` }),
+        (r) => {
+          for (const f of r.files) if (dirName(f.path) === `${dir}/`) add(bodies, f.path, f.hits.length);
+        }
+      )
+    ]).then(() => {
+      for (const path of files) {
+        const stem = stemOf(path);
+        weights.set(path, HOUSEKEEPING.test(baseName(path)) ? -1 : Math.log2(1 + (uses.get(stem) || 0)) + Math.log2(1 + (bodies.get(stem) || 0)));
+      }
+      if (byName()) return;
+      if (opened.has(dir)) drawTree();
+      if (listing.peek() === dir) drawListing();
+    }).catch(() => {
+      weighing.delete(dir);
+    });
+    weighing.set(dir, work);
+    return work;
+  }
+  var soon = (work, ms) => Promise.race([work.then(() => true), new Promise((done) => setTimeout(done, ms, false))]);
+  var weightOf = (path) => {
+    const e = essentials.get(path);
+    return e ? 100 - e.i : weights.get(path) ?? 0;
+  };
+  function inOrder(families) {
+    if (byName())
+      return families.map((x) => [stemOf(x.path).toLowerCase(), x]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map((x) => x[1]);
+    const top = new Map(families.map((x) => [x, Math.max(...x.files.map((f) => weightOf(f[1])))]));
+    return families.map((x, i) => ({ ...x, essential: top.get(x) > 50, rank: top.get(x), i })).sort((a, b) => a.rank === void 0 || b.rank === void 0 ? 0 : b.rank - a.rank || a.i - b.i);
+  }
+
+  // src/reader/outline.ts
+  var outline = new List2(
+    $("outline"),
+    28,
+    (s) => [
+      s.decl ? "decl" : /^(class|struct|torque (class|struct|shape))$/.test(s.kind) ? "type" : "",
+      `<span style="padding-left:${s.depth * 12}px">${escapeHTML(s.name)}</span>${s.end > s.line ? `<em style="width:${Math.min(56, Math.round(Math.sqrt(s.end - s.line) * 4))}px"></em>` : ""}`,
+      `${s.scope ? `${s.scope}::` : ""}${s.name}, linha ${s.line}${s.end > s.line ? `, ${s.end - s.line + 1} linhas` : ""}`
+    ],
+    (s) => goLine(s.line)
+  );
+  function entriesOf(file) {
+    if (file.entries) return file.entries;
+    const open2 = [];
+    return file.entries = file.outline.filter((s) => s.kind !== "namespace").map((s) => {
+      while (open2.length && open2[open2.length - 1].end < s.line) open2.pop();
+      const last2 = s.scope.split("::").pop() ?? "";
+      const entry = { ...s, depth: Math.min(open2.length, 4), owner: !open2.length && /^[A-Z]/.test(last2) ? last2 : "" };
+      if (s.end > s.line) open2.push(s);
+      return entry;
+    });
+  }
+  function drawOutline() {
+    const { file } = view;
+    if (!file) return;
+    const q = $("outline-filter").value.toLowerCase();
+    const entries = entriesOf(file);
+    outline.set(q ? entries.filter((s) => `${s.owner}::${s.name}`.toLowerCase().includes(q)).map((s) => ({ ...s, depth: 0 })) : entries);
+    followOutline();
+  }
+  function followOutline() {
+    if (!view.file || $("outline-filter").value) return;
+    const top = (scrolled() + (innerHeight - HEAD) * 0.3) / LINE + 2, items = outline.items;
+    let lo = 0, hi = items.length;
+    while (lo < hi) {
+      const mid = lo + hi >> 1;
+      if (items[mid].line <= top) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo - 1 !== outline.active && lo) outline.activate(lo - 1, true);
+    const s = items[lo - 1];
+    enclosing.value = s;
+    markTiers(s && /^Visit[A-Z]/.test(s.name) ? s.name.slice(5) : s?.kind === "handler" ? s.name : "");
+  }
+  function listenToOutline() {
+    $("outline-filter").addEventListener("input", drawOutline);
+  }
+
+  // src/search/ask.ts
+  function ask2(text) {
+    hideCard();
+    if (!sideOpen.value) toggleSide();
+    $("q").value = text;
+    $("q").focus();
+    $("q").setSelectionRange(text.length, text.length);
+    $("q").dispatchEvent(new Event("input"));
+  }
+  function stepFunction(by) {
+    const file = reading(), list = entriesOf(file).filter((s) => s.end > s.line && !/class|struct|enum|shape/.test(s.kind));
+    const now = view.range?.[0] || enclosing.peek()?.line || 0;
+    const next = by > 0 ? list.find((s) => s.line > now) : list.findLast((s) => s.line < now);
+    if (next) go(file.path, next.line, { replace: true });
+  }
+
   // src/reader/Header.tsx
   var place = signal("");
   var title = signal("exodon");
@@ -2763,6 +2834,19 @@ ${f.path}:${f.line}`, children: [
       html: () => copied.value ? `${DONE}Copiado` : COPY + (spot.value?.range ? `Copiar ${rangeText(spot.value.range, ":", "-")}` : "Copiar caminho")
     }
   );
+  var linkedTimer = 0;
+  var linked = signal(false);
+  async function copyPermalink() {
+    const file = reading(), rev = file.rev || head.peek();
+    await navigator.clipboard.writeText(`${location.origin}${urlOf(file.path)}?rev=${rev}${rangeText(view.range, "#L", "-L")}`);
+    linked.value = true;
+    clearTimeout(linkedTimer);
+    linkedTimer = window.setTimeout(() => {
+      linked.value = false;
+    }, 1400);
+  }
+  var LINK = '<svg viewBox="0 0 16 16"><path d="M6.5 9.5a3 3 0 0 0 4.2 0l2.1-2.1a3 3 0 0 0-4.2-4.2l-.9.9"/><path d="M9.5 6.5a3 3 0 0 0-4.2 0L3.2 8.6a3 3 0 0 0 4.2 4.2l.9-.9"/></svg>';
+  var Permalink = () => /* @__PURE__ */ jsx("button", { type: "button", id: "permalink", title: "Copiar um link fixo para esta versão do arquivo", onClick: copyPermalink, html: () => linked.value ? `${DONE}Copiado` : `${LINK}Permalink` });
   var History = () => /* @__PURE__ */ jsx(
     "button",
     {
@@ -2798,10 +2882,19 @@ ${f.path}:${f.line}`, children: [
       " fora de build"
     ] });
   };
-  var GitHub = () => /* @__PURE__ */ jsxs("a", { class: "out", target: "_blank", rel: "noreferrer", href: () => spot.value && `https://github.com/v8/v8/blob/${head.value}/${spot.value.path}${rangeText(spot.value.range, "#L", "-L")}`, children: [
-    "GitHub",
-    /* @__PURE__ */ jsx("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M5 11 11.5 4.5M6 4h6v6" }) })
-  ] });
+  var GitHub = () => /* @__PURE__ */ jsxs(
+    "a",
+    {
+      class: "out",
+      target: "_blank",
+      rel: "noreferrer",
+      href: () => spot.value && `https://github.com/v8/v8/blob/${view.file?.rev || head.value}/${spot.value.path}${rangeText(spot.value.range, "#L", "-L")}`,
+      children: [
+        "GitHub",
+        /* @__PURE__ */ jsx("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M5 11 11.5 4.5M6 4h6v6" }) })
+      ]
+    }
+  );
   var Within = ({ file }) => /* @__PURE__ */ jsx("a", { id: "within", href: () => enclosing.value && urlOf(file.path, enclosing.value.line), children: () => {
     const s = enclosing.value, owner = s?.scope.split("::").pop() ?? "";
     return s && /* @__PURE__ */ jsxs(Fragment, { children: [
@@ -2828,9 +2921,10 @@ ${f.path}:${f.line}`, children: [
       variants: /* @__PURE__ */ jsx(Variants, { file }),
       tools: /* @__PURE__ */ jsxs(Fragment, { children: [
         file.dead.length > 0 && /* @__PURE__ */ jsx(DeadLines, { file }),
-        /* @__PURE__ */ jsx(History, {}),
+        !file.rev && /* @__PURE__ */ jsx(History, {}),
         /* @__PURE__ */ jsx(Log, {}),
         /* @__PURE__ */ jsx(Copy, {}),
+        /* @__PURE__ */ jsx(Permalink, {}),
         () => head.value && /* @__PURE__ */ jsx(GitHub, {})
       ] })
     });
@@ -3798,7 +3892,7 @@ print(add("a", 1));
   }
   var nameLink = (name, at2) => `<a data-name="${name}" href="${at2.path === "src/interpreter/bytecodes.h" ? symbolURL(name) : urlOf(at2.path, at2.line)}" title="${escapeHTML(at2.path)}">${name}</a>`;
   var HEADER = /^(\[generated|Bytecode length|Parameter count|Register count|Frame size|Constant pool|Handler Table|Source Position|Compiling|-----)/;
-  function linked(text, run) {
+  function linked2(text, run) {
     return text.split("\n").map((line) => HEADER.test(line) ? escapeHTML(line) : escapeHTML(line).replace(/\b[A-Z][A-Za-z0-9_]*\b/g, (w) => run.names[w] ? nameLink(w, run.names[w]) : w)).join("\n");
   }
   function reasonLink(reason, run) {
@@ -3872,7 +3966,7 @@ print(add("a", 1));
           " linhas"
         ] })
       ] }),
-      /* @__PURE__ */ jsx("pre", { html: linked(s.text, run) })
+      /* @__PURE__ */ jsx("pre", { html: linked2(s.text, run) })
     ] });
   }
   function reached(sections) {
@@ -3981,18 +4075,18 @@ print(add("a", 1));
     ] });
   }
   function Uses({ files }) {
-    const shown = [];
+    const shown2 = [];
     let n = 0;
     for (const f of files) {
       if (n >= LIMIT) break;
-      shown.push(f);
+      shown2.push(f);
       n += f.hits.length;
     }
     let layer = "";
-    const names = shown.map((f) => baseName(f.path));
+    const names = shown2.map((f) => baseName(f.path));
     const twins = new Set(names.filter((name, i) => names.indexOf(name) !== i));
     return /* @__PURE__ */ jsxs("div", { class: "uses", children: [
-      /* @__PURE__ */ jsx("nav", { class: "uses-index", "aria-label": "Arquivos com usos", children: shown.map((f, i) => /* @__PURE__ */ jsxs("button", { type: "button", "data-group": `use-${i}`, title: f.path, children: [
+      /* @__PURE__ */ jsx("nav", { class: "uses-index", "aria-label": "Arquivos com usos", children: shown2.map((f, i) => /* @__PURE__ */ jsxs("button", { type: "button", "data-group": `use-${i}`, title: f.path, children: [
         /* @__PURE__ */ jsxs("span", { children: [
           baseName(f.path),
           twins.has(baseName(f.path)) && /* @__PURE__ */ jsx("small", { children: f.path.split("/").slice(-2, -1)[0] ?? "" })
@@ -4009,13 +4103,13 @@ print(add("a", 1));
             " próximo e anterior"
           ] })
         ] }),
-        shown.map((f, i) => /* @__PURE__ */ jsxs(Fragment, { children: [
+        shown2.map((f, i) => /* @__PURE__ */ jsxs(Fragment, { children: [
           f.layer !== layer && /* @__PURE__ */ jsx("h3", { class: "use-layer", children: layer = f.layer }),
           /* @__PURE__ */ jsx(Group2, { file: f, i })
         ] })),
-        files.length > shown.length && /* @__PURE__ */ jsxs("p", { class: "uses-more", children: [
+        files.length > shown2.length && /* @__PURE__ */ jsxs("p", { class: "uses-more", children: [
           "Mostrando ",
-          shown.length.toLocaleString("pt-BR"),
+          shown2.length.toLocaleString("pt-BR"),
           " de ",
           files.length.toLocaleString("pt-BR"),
           " arquivos."
@@ -4109,14 +4203,14 @@ print(add("a", 1));
     ":",
     from.line
   ] }) : null;
-  var SymbolPage = ({ name, found, all, steps, shown, others, layers, files, lineage, from }) => /* @__PURE__ */ jsxs(Fragment, { children: [
+  var SymbolPage = ({ name, found, all, steps, shown: shown2, others, layers, files, lineage, from }) => /* @__PURE__ */ jsxs(Fragment, { children: [
     /* @__PURE__ */ jsx(Origin, { from }),
     /* @__PURE__ */ jsx("h1", { class: "quiet", children: name }),
     /* @__PURE__ */ jsx(Lead, { name, found, files }),
     steps.length > 0 && /* @__PURE__ */ jsx("div", { class: "steps", children: steps.map(([x, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: x.line, most: 28, title: x.label, note: TIERS[x.label] || x.note })) }),
-    shown.map(([d, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: d.line, most: 28, end: d.end, title: scopeOf(d) || d.kind })),
+    shown2.map(([d, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: d.line, most: 28, end: d.end, title: scopeOf(d) || d.kind })),
     others.length > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx("h2", { children: steps.length || shown.length ? "Outras definições" : "Definições" }),
+      /* @__PURE__ */ jsx("h2", { children: steps.length || shown2.length ? "Outras definições" : "Definições" }),
       /* @__PURE__ */ jsx("ul", { class: "others", children: others.map((d) => /* @__PURE__ */ jsxs("li", { children: [
         /* @__PURE__ */ jsx("a", { href: urlOf(d.path, d.line), children: scopeOf(d) || d.kind }),
         d.decl ? " declaração" : "",
@@ -4169,12 +4263,12 @@ print(add("a", 1));
     const mine = (x) => all || (!x.arch || x.arch === "x64") && !x.test && !x.path.startsWith("test/");
     const steps = found.trail ? found.trail.steps.filter((x) => all || !FOREIGN.test(x.note)) : [];
     const defs = found.defs.filter(mine).filter((d) => !steps.some((x) => x.path === d.path && x.line === d.line));
-    const real = defs.filter((d) => !d.decl), shown = steps.length ? [] : (real.length ? real : defs).slice(0, 3);
-    const others = defs.filter((d) => !shown.includes(d)).slice(0, 40);
+    const real = defs.filter((d) => !d.decl), shown2 = steps.length ? [] : (real.length ? real : defs).slice(0, 3);
+    const others = defs.filter((d) => !shown2.includes(d)).slice(0, 40);
     const get = (p) => loaded(p).catch(() => null);
     const [stepFiles, defFiles, lineage] = await Promise.all([
       Promise.all(steps.map((x) => get(x.path))),
-      Promise.all(shown.map((d) => get(d.path))),
+      Promise.all(shown2.map((d) => get(d.path))),
       found.defs.some((d) => /^(class|struct)$/.test(d.kind)) ? family : null
     ]);
     if (stale(visit2)) return;
@@ -4189,7 +4283,7 @@ print(add("a", 1));
             found,
             all,
             steps: steps.map((x, i) => [x, stepFiles[i]]),
-            shown: shown.map((d, i) => [d, defFiles[i]]),
+            shown: shown2.map((d, i) => [d, defFiles[i]]),
             others,
             layers,
             files: new Set(found.defs.filter(mine).map((d) => d.path)).size,
@@ -4209,13 +4303,14 @@ print(add("a", 1));
   function remember() {
     history.replaceState({ ...history.state, top: scrollY }, "");
   }
-  async function go(path, line = 0, { replace = false, top, end, response, col } = {}) {
+  async function go(path, line = 0, { replace = false, top, end, response, col, rev } = {}) {
     hideCard();
     const visit2 = begin();
     if (!replace) remember();
     let file;
     try {
-      file = await load(path, response);
+      rev = rev ?? (view.file?.path === path ? view.file.rev : void 0) ?? "";
+      file = await load(path, response, rev || void 0);
     } catch {
       await booted;
       if (stale(visit2)) return;
@@ -4223,10 +4318,7 @@ print(add("a", 1));
       return page(
         /* @__PURE__ */ jsxs(Fragment, { children: [
           /* @__PURE__ */ jsx("h1", { children: "Arquivo não encontrado" }),
-          /* @__PURE__ */ jsxs("p", { children: [
-            path,
-            " não existe nesta revisão. Procure pelo nome no topo da página."
-          ] })
+          /* @__PURE__ */ jsx("p", { children: rev ? `${path} não existe na revisão ${rev.slice(0, 11)}.` : `${path} não existe nesta revisão. Procure pelo nome no topo da página.` })
         ] }),
         "Não encontrado"
       );
@@ -4234,7 +4326,7 @@ print(add("a", 1));
     if (stale(visit2)) return;
     if (line) line = Math.min(line, file.lines.length);
     if (end) end = Math.min(end, file.lines.length);
-    const url = urlOf(path, line) + (end && end !== line ? `-L${end}` : "");
+    const url = urlOf(path) + (rev ? `?rev=${rev}` : "") + (line ? `#L${line}` : "") + (end && end !== line ? `-L${end}` : "");
     if (replace) history.replaceState(history.state, "", url);
     else history.pushState(null, "", url);
     const change = () => {
@@ -4244,6 +4336,7 @@ print(add("a", 1));
         $("file").hidden = false;
         view.word = "";
         drawHeader(file);
+        drawRev(file);
         show(file, top);
         growMap();
         $("outline-filter").value = "";
@@ -4286,9 +4379,10 @@ print(add("a", 1));
     if (path === "run") return lab(top);
     if (path.startsWith("symbol/")) return symbol(path.slice(7), params, top);
     if (path.endsWith("/")) return directory(path.slice(0, -1), top);
-    const response = window.early?.path === path ? window.early.response : void 0;
+    const rev = params.rev && /^[0-9a-f]{7,40}$/i.test(params.rev) ? params.rev : "";
+    const response = !rev && window.early?.path === path ? window.early.response : void 0;
     window.early = null;
-    return go(path, range ? +range[1] : 0, { replace: true, top, end: range?.[2] ? +range[2] : 0, response });
+    return go(path, range ? +range[1] : 0, { replace: true, top, end: range?.[2] ? +range[2] : 0, response, rev });
   }
   var saveTimer = 0;
   var isPage = (path) => !path || /^(search|bytecodes|run|symbol\/.*|.*\/)$/.test(path);
@@ -4455,7 +4549,7 @@ print(add("a", 1));
     const el = document.createElement("div");
     el.className = "block";
     el.style.cssText = `top:${b * BLOCK * LINE}px;width:100%;height:${(last2 - first + 1) * LINE}px`;
-    const side = view.blame ? BLAME : 0;
+    const side = view.blame && !file.rev ? BLAME : 0;
     const dead = deadIn(file, first, last2);
     el.innerHTML = `${side ? `<div class="blame" style="width:${side}px">${blameHTML(file, first, last2)}</div>` : ""}<pre class="gut" style="width:${view.gutter - side}px;left:${side}px">${dead.map(([a, b2]) => `<b class="dead-bar" title="${DEAD}" style="top:${(a - first) * LINE}px;height:${(b2 - a + 1) * LINE}px"></b>`).join("")}${numbers}</pre><div class="body"><div></div><pre>
 ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.map(([a, b2]) => `<s class="dead" style="top:${(a - first) * LINE}px;height:${(b2 - a + 1) * LINE}px"></s>`).join("")}</div>`;
@@ -4488,7 +4582,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
       canvas.insertBefore(el, next);
       blocks.set(b, el);
     }
-    if (view.blame) wantBlame(file, from, to);
+    if (view.blame && !file.rev) wantBlame(file, from, to);
     code.classList.toggle("shifted", code.scrollLeft > 0);
     drawSticky();
   }
@@ -4512,7 +4606,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
     }
   }
   function layout2(file) {
-    view.gutter = Math.ceil((String(file.lines.length).length + 1.5) * view.char) + PAD + (view.blame ? BLAME : 0);
+    view.gutter = Math.ceil((String(file.lines.length).length + 1.5) * view.char) + PAD + (view.blame && !file.rev ? BLAME : 0);
     for (const el of blocks.values()) el.remove();
     blocks.clear();
     stickyKey = "";
@@ -4996,16 +5090,16 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
             tx = e.clientX / innerWidth * 2 - 1;
             ty = e.clientY / innerHeight * 2 - 1;
           };
-          const resized = new ResizeObserver(size2), shown = new IntersectionObserver(([e]) => {
+          const resized = new ResizeObserver(size2), shown2 = new IntersectionObserver(([e]) => {
             seen = e.isIntersecting;
             if (seen) kick();
           });
           resized.observe(this);
-          shown.observe(this);
+          shown2.observe(this);
           if (!still) addEventListener("pointermove", look, { passive: true });
           this.stop = () => {
             resized.disconnect();
-            shown.disconnect();
+            shown2.disconnect();
             cancelAnimationFrame(raf);
             seen = false;
             removeEventListener("pointermove", look);

@@ -1,3 +1,4 @@
+import { drawRev } from './reader/rev.tsx';
 import { booted } from './boot.ts';
 import { load } from './model/source.ts';
 import { bytecodes } from './pages/bytecodes.tsx';
@@ -30,6 +31,7 @@ export interface Going {
   end?: number;
   response?: Promise<Response>;
   col?: number;
+  rev?: string;
 }
 
 export interface Visited {
@@ -40,13 +42,14 @@ export function remember() {
   history.replaceState({ ...history.state, top: scrollY }, '');
 }
 
-export async function go(path: string, line = 0, { replace = false, top, end, response, col }: Going = {}): Promise<unknown> {
+export async function go(path: string, line = 0, { replace = false, top, end, response, col, rev }: Going = {}): Promise<unknown> {
   hideCard();
   const visit = begin();
   if (!replace) remember();
   let file: SourceFile;
   try {
-    file = await load(path, response);
+    rev = rev ?? (view.file?.path === path ? view.file.rev : undefined) ?? '';
+    file = await load(path, response, rev || undefined);
   } catch {
     await booted;
     if (stale(visit)) return;
@@ -54,7 +57,7 @@ export async function go(path: string, line = 0, { replace = false, top, end, re
     return page(
       <>
         <h1>Arquivo não encontrado</h1>
-        <p>{path} não existe nesta revisão. Procure pelo nome no topo da página.</p>
+        <p>{rev ? `${path} não existe na revisão ${rev.slice(0, 11)}.` : `${path} não existe nesta revisão. Procure pelo nome no topo da página.`}</p>
       </>,
       'Não encontrado',
     );
@@ -62,7 +65,7 @@ export async function go(path: string, line = 0, { replace = false, top, end, re
   if (stale(visit)) return;
   if (line) line = Math.min(line, file.lines.length);
   if (end) end = Math.min(end, file.lines.length);
-  const url = urlOf(path, line) + (end && end !== line ? `-L${end}` : '');
+  const url = urlOf(path) + (rev ? `?rev=${rev}` : '') + (line ? `#L${line}` : '') + (end && end !== line ? `-L${end}` : '');
   if (replace) history.replaceState(history.state, '', url);
   else history.pushState(null, '', url);
   const change = () => {
@@ -72,6 +75,7 @@ export async function go(path: string, line = 0, { replace = false, top, end, re
       $('file').hidden = false;
       view.word = '';
       drawHeader(file);
+      drawRev(file);
       show(file, top);
       growMap();
       $('outline-filter').value = '';
@@ -117,9 +121,10 @@ export function route(state?: Visited | null): unknown {
   if (path === 'run') return lab(top);
   if (path.startsWith('symbol/')) return symbol(path.slice(7), params, top);
   if (path.endsWith('/')) return directory(path.slice(0, -1), top);
-  const response = window.early?.path === path ? window.early.response : undefined;
+  const rev = params.rev && /^[0-9a-f]{7,40}$/i.test(params.rev) ? params.rev : '';
+  const response = !rev && window.early?.path === path ? window.early.response : undefined;
   window.early = null;
-  return go(path, range ? +range[1] : 0, { replace: true, top, end: range?.[2] ? +range[2] : 0, response });
+  return go(path, range ? +range[1] : 0, { replace: true, top, end: range?.[2] ? +range[2] : 0, response, rev });
 }
 export let saveTimer = 0;
 

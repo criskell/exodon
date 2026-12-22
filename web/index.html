@@ -12,7 +12,7 @@
       document.documentElement.classList.toggle('side', innerWidth > 900 && localStorage.side !== '0');
       window.early = (() => {
         const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/)?(blob\/[^/]+\/)?/, '');
-        return path && !/^(search|bytecodes|run|symbol\/.*|.*\/)$/.test(path) ? { path, response: fetch('/api/file?path=' + encodeURIComponent(path)) } : null;
+        return path && !/[?&]rev=/.test(location.search) && !/^(search|bytecodes|run|symbol\/.*|.*\/)$/.test(path) ? { path, response: fetch('/api/file?path=' + encodeURIComponent(path)) } : null;
       })();
     </script>
     <style>
@@ -34,6 +34,7 @@
       <main id="page" hidden></main>
       <main id="file" hidden>
         <div id="column">
+          <div id="rev-bar" hidden></div>
           <div id="pin"><div id="sticky" hidden></div></div>
           <div id="code" tabindex="0"><div id="canvas"></div></div>
         </div>

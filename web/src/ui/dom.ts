@@ -35,6 +35,7 @@ interface Elements {
   outline: HTMLDivElement;
   refs: HTMLElement;
   calls: HTMLElement;
+  'rev-bar': HTMLDivElement;
   log: HTMLElement;
   find: HTMLFormElement;
   'find-input': HTMLInputElement;

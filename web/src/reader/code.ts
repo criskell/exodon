@@ -167,7 +167,7 @@ export function makeBlock(b: number) {
   const el = document.createElement('div') as Block;
   el.className = 'block';
   el.style.cssText = `top:${b * BLOCK * LINE}px;width:100%;height:${(last - first + 1) * LINE}px`;
-  const side = view.blame ? BLAME : 0;
+  const side = view.blame && !file.rev ? BLAME : 0;
   const dead = deadIn(file, first, last);
   el.innerHTML = `${side ? `<div class="blame" style="width:${side}px">${blameHTML(file, first, last)}</div>` : ''}<pre class="gut" style="width:${view.gutter - side}px;left:${side}px">${dead.map(([a, b]) => `<b class="dead-bar" title="${DEAD}" style="top:${(a - first) * LINE}px;height:${(b - a + 1) * LINE}px"></b>`).join('')}${numbers}</pre><div class="body"><div></div><pre>\n${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre>${dead.map(([a, b]) => `<s class="dead" style="top:${(a - first) * LINE}px;height:${(b - a + 1) * LINE}px"></s>`).join('')}</div>`;
   el.marks = el.lastElementChild!.firstElementChild as HTMLElement;
@@ -203,7 +203,7 @@ export function draw() {
     canvas.insertBefore(el, next);
     blocks.set(b, el);
   }
-  if (view.blame) wantBlame(file, from, to);
+  if (view.blame && !file.rev) wantBlame(file, from, to);
   code.classList.toggle('shifted', code.scrollLeft > 0);
   drawSticky();
 }
@@ -232,7 +232,7 @@ export function drawSticky() {
 }
 
 function layout(file: SourceFile) {
-  view.gutter = Math.ceil((String(file.lines.length).length + 1.5) * view.char) + PAD + (view.blame ? BLAME : 0);
+  view.gutter = Math.ceil((String(file.lines.length).length + 1.5) * view.char) + PAD + (view.blame && !file.rev ? BLAME : 0);
   for (const el of blocks.values()) el.remove();
   blocks.clear();
   stickyKey = '';
