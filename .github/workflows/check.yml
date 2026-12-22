@@ -34,6 +34,8 @@ jobs:
           node-version: 24
       - run: pnpm install --frozen-lockfile
         working-directory: web
+      - run: pnpm format:check
+        working-directory: web
       - run: pnpm lint
         working-directory: web
       - run: pnpm check
