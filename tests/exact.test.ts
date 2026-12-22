@@ -77,6 +77,14 @@ const CLICKS = [
     to: 'build/linux/debian_bullseye_amd64-sysroot/usr/include/x86_64-linux-gnu/bits/stdint-uintn.h',
     line: /uint32_t/,
   },
+  {
+    title: 'a member of a template parameter opens the parameter it depends on',
+    from: 'P<Ts>::value',
+    file: 'src/base/template-meta-programming/list.h',
+    word: 'value',
+    to: 'src/base/template-meta-programming/list.h',
+    line: /template <typename\.\.\. Ts, template <typename> typename P>/,
+  },
 ];
 
 for (const { title, from, file, word, to, line } of CLICKS) {
@@ -90,6 +98,7 @@ for (const { title, from, file, word, to, line } of CLICKS) {
     await reader.goto(`/${file}#L${number}`);
     await reader.clickWord(number, word);
     await reader.waitForFile(to);
+    await reader.page.waitForFunction(start => location.hash !== `#L${start}`, number);
     assert.match(await reader.currentLine(), line);
   });
 }
