@@ -58,3 +58,15 @@ test('only a commit hash is passed to git', async () => {
   const response = await fetch(`${SERVER}/api/diff?${new URLSearchParams({ path: 'src/maglev/maglev-ir.h', hash: '--output=/tmp/x' })}`);
   assert.equal(response.status, 400);
 });
+
+test('a file can be read as it was at an older commit', async () => {
+  const changes = await log('src/maglev/maglev-ir.h');
+  const old = changes[50].hash;
+  const read = async (rev: string) => fetch(`${SERVER}/api/file?${new URLSearchParams({ path: 'src/maglev/maglev-ir.h', rev })}`);
+  const [then, now] = await Promise.all([read(old), fetch(`${SERVER}/api/file?path=src/maglev/maglev-ir.h`)]);
+  assert.equal(then.status, 200);
+  const [a, b] = [Buffer.from(await then.arrayBuffer()), Buffer.from(await now.arrayBuffer())];
+  assert.notDeepEqual(a, b);
+  assert.match(a.subarray(8, 8 + a.readUInt32LE(0)).toString(), new RegExp(`"rev":"${old}"`));
+  for (const rev of ['HEAD', '--output=x', `${old}:../x`]) assert.equal((await read(rev)).status, 404);
+});
