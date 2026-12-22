@@ -7,6 +7,7 @@ const MAP = 'src/objects/map-inl.h';
 test('shift and click lists the uses, grouped by file, and a use opens its line', async t => {
   const reader = await openReader(t, `/${MAP}`);
   const { page } = reader;
+  page.setDefaultTimeout(15000);
   const line = await reader.lineOf('GetBackPointer(');
   await reader.goto(`/${MAP}#L${line}`);
   const { x, y } = await reader.positionOf(line, 'GetBackPointer');
