@@ -9,6 +9,7 @@ import { type Child, mount, raw } from '../ui/jsx-runtime.ts';
 import { batch, signal } from '../ui/signal.ts';
 import { blaming, toggleBlame } from './blame.tsx';
 import { toggleLog } from './log.tsx';
+import { DEAD, LINE, scrolled, scrollToLine } from './code.ts';
 
 type Range = [number, number] | null;
 
@@ -85,6 +86,23 @@ const Log = () => (
   />
 );
 
+const AHEAD = 3;
+
+function nextDead(file: SourceFile) {
+  const top = Math.floor(scrolled() / LINE) + 1 + AHEAD,
+    range = file.dead.find(([a]) => a > top) ?? file.dead[0];
+  if (range) scrollToLine((range[0] - 1 - AHEAD) * LINE);
+}
+
+const DeadLines = ({ file }: { file: SourceFile }) => {
+  const n = file.dead.reduce((sum, [a, b]) => sum + b - a + 1, 0);
+  return (
+    <button type="button" id="dead-lines" title={`${DEAD}. Clique para ir ao próximo trecho.`} onClick={() => nextDead(file)}>
+      {n.toLocaleString('pt-BR')} {n === 1 ? 'linha' : 'linhas'} fora de build
+    </button>
+  );
+};
+
 const GitHub = () => (
   <a class="out" target="_blank" rel="noreferrer" href={() => spot.value && `https://github.com/v8/v8/blob/${head.value}/${spot.value.path}${rangeText(spot.value.range, '#L', '-L')}`}>
     GitHub
@@ -153,6 +171,7 @@ export function drawHeader(file: SourceFile) {
     variants: <Variants file={file} />,
     tools: (
       <>
+        {file.dead.length > 0 && <DeadLines file={file} />}
         <History />
         <Log />
         <Copy />

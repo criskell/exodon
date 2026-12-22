@@ -29,6 +29,7 @@ export interface SourceFile {
   entries?: Entry[];
   scopes?: Sym[];
   shape?: Float32Array;
+  dead: [from: number, to: number][];
 }
 
 export interface Dir {

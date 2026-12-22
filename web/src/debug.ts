@@ -4,7 +4,7 @@ import { getJSON } from './model/api.ts';
 import { essentials, weights } from './model/relevance.ts';
 import { home } from './pages/home.tsx';
 import { symbol } from './pages/symbol.tsx';
-import { blocks, code, draw, LINE, lineAt, lineStart, lineText } from './reader/code.ts';
+import { blocks, code, draw, isDead, LINE, lineAt, lineStart, lineText } from './reader/code.ts';
 import { go, route, visit } from './router.tsx';
 import { opened, ROW, tree } from './sidebar/tree.ts';
 import { marked, repo, view } from './state.ts';
@@ -40,6 +40,7 @@ const exposed = () => ({
   lineAt,
   lineStart,
   lineText,
+  isDead,
   go,
   visit,
   route,
@@ -68,6 +69,7 @@ declare global {
   var draw: Exposed['draw'];
   var lineAt: Exposed['lineAt'];
   var lineStart: Exposed['lineStart'];
+  var isDead: Exposed['isDead'];
   var lineText: Exposed['lineText'];
   var go: Exposed['go'];
   var visit: Exposed['visit'];

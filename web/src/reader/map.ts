@@ -1,7 +1,7 @@
 import { enclosing, reading, view } from '../state.ts';
 import { $, escapeHTML } from '../ui/dom.ts';
 import { calm } from '../ui/page.ts';
-import { HEAD, LINE, lineAt, scrolled } from './code.ts';
+import { HEAD, LINE, isDead, lineAt, scrolled } from './code.ts';
 
 let grown = 0;
 export const growMap = () => {
@@ -67,8 +67,10 @@ export function paintMap() {
       ease = Math.min(1, Math.max(0, (age - (i / bars) * 280) / 400)),
       tall = Math.max(1, file.shape![i] * (h - 2) * (1 - (1 - ease) ** 3));
     g.fillStyle = next > first && line < last ? seen : now && next >= now.line && line < now.end ? own : rest;
+    g.globalAlpha = file.dead.length && isDead(file, Math.floor((line + next) / 2) + 1) ? 0.28 : 1;
     g.fillRect(i * step, h - tall, Math.max(1, step - 1), tall);
   }
+  g.globalAlpha = 1;
   g.fillStyle = name;
   if (now) g.fillRect(((now.line - 1) / n) * w, 0, 1.5, h);
   if (view.found.length) {

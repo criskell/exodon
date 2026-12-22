@@ -148,6 +148,16 @@ export function repaintMarks() {
   });
 }
 
+export const DEAD = 'Nenhum build compila este trecho (#if desligado em todos)';
+
+export function deadIn(file: SourceFile, first: number, last: number) {
+  const out: [number, number][] = [];
+  for (const [a, b] of file.dead) if (b >= first && a <= last) out.push([Math.max(a, first), Math.min(b, last)]);
+  return out;
+}
+
+export const isDead = (file: SourceFile, line: number) => file.dead.some(([a, b]) => line >= a && line <= b);
+
 export function makeBlock(b: number) {
   const file = reading(),
     first = b * BLOCK + 1,
@@ -158,7 +168,8 @@ export function makeBlock(b: number) {
   el.className = 'block';
   el.style.cssText = `top:${b * BLOCK * LINE}px;width:100%;height:${(last - first + 1) * LINE}px`;
   const side = view.blame ? BLAME : 0;
-  el.innerHTML = `${side ? `<div class="blame" style="width:${side}px">${blameHTML(file, first, last)}</div>` : ''}<pre class="gut" style="width:${view.gutter - side}px;left:${side}px">${numbers}</pre><div class="body"><div></div><pre>\n${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
+  const dead = deadIn(file, first, last);
+  el.innerHTML = `${side ? `<div class="blame" style="width:${side}px">${blameHTML(file, first, last)}</div>` : ''}<pre class="gut" style="width:${view.gutter - side}px;left:${side}px">${dead.map(([a, b]) => `<b class="dead-bar" title="${DEAD}" style="top:${(a - first) * LINE}px;height:${(b - a + 1) * LINE}px"></b>`).join('')}${numbers}</pre><div class="body"><div></div><pre>\n${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre>${dead.map(([a, b]) => `<s class="dead" style="top:${(a - first) * LINE}px;height:${(b - a + 1) * LINE}px"></s>`).join('')}</div>`;
   el.marks = el.lastElementChild!.firstElementChild as HTMLElement;
   paintMarks(b, el);
   return el;

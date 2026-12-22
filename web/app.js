@@ -192,7 +192,7 @@
     const outline2 = meta.outline.map(([name, kind, scope, line, end, decl]) => ({ name, kind, scope, line, end, decl: !!decl }));
     if (text.includes("	")) widest *= 2;
     const names = new Set(outline2.map((s) => text.indexOf(s.name, lines[s.line - 1])));
-    return { ...meta, path, text, tokens, lines, widest, outline: outline2, names };
+    return { ...meta, path, text, tokens, lines, widest, outline: outline2, names, dead: meta.dead ?? [] };
   }
   function load(path, response) {
     const hit = cache.get(path);
@@ -2784,6 +2784,20 @@ ${f.path}:${f.line}`, children: [
       html: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v4.3M8 10.2v4.3"/></svg>Commits'
     }
   );
+  var AHEAD = 3;
+  function nextDead(file) {
+    const top = Math.floor(scrolled() / LINE) + 1 + AHEAD, range = file.dead.find(([a]) => a > top) ?? file.dead[0];
+    if (range) scrollToLine((range[0] - 1 - AHEAD) * LINE);
+  }
+  var DeadLines = ({ file }) => {
+    const n = file.dead.reduce((sum, [a, b]) => sum + b - a + 1, 0);
+    return /* @__PURE__ */ jsxs("button", { type: "button", id: "dead-lines", title: `${DEAD}. Clique para ir ao próximo trecho.`, onClick: () => nextDead(file), children: [
+      n.toLocaleString("pt-BR"),
+      " ",
+      n === 1 ? "linha" : "linhas",
+      " fora de build"
+    ] });
+  };
   var GitHub = () => /* @__PURE__ */ jsxs("a", { class: "out", target: "_blank", rel: "noreferrer", href: () => spot.value && `https://github.com/v8/v8/blob/${head.value}/${spot.value.path}${rangeText(spot.value.range, "#L", "-L")}`, children: [
     "GitHub",
     /* @__PURE__ */ jsx("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M5 11 11.5 4.5M6 4h6v6" }) })
@@ -2813,6 +2827,7 @@ ${f.path}:${f.line}`, children: [
       ] }),
       variants: /* @__PURE__ */ jsx(Variants, { file }),
       tools: /* @__PURE__ */ jsxs(Fragment, { children: [
+        file.dead.length > 0 && /* @__PURE__ */ jsx(DeadLines, { file }),
         /* @__PURE__ */ jsx(History, {}),
         /* @__PURE__ */ jsx(Log, {}),
         /* @__PURE__ */ jsx(Copy, {}),
@@ -3533,8 +3548,10 @@ ${f.path}:${f.line}`, children: [
     for (let i = 0; i < bars; i++) {
       const line = i * n / bars, next = (i + 1) * n / bars, ease = Math.min(1, Math.max(0, (age - i / bars * 280) / 400)), tall = Math.max(1, file.shape[i] * (h - 2) * (1 - (1 - ease) ** 3));
       g.fillStyle = next > first && line < last2 ? seen : now && next >= now.line && line < now.end ? own : rest;
+      g.globalAlpha = file.dead.length && isDead(file, Math.floor((line + next) / 2) + 1) ? 0.28 : 1;
       g.fillRect(i * step2, h - tall, Math.max(1, step2 - 1), tall);
     }
+    g.globalAlpha = 1;
     g.fillStyle = name;
     if (now) g.fillRect((now.line - 1) / n * w, 0, 1.5, h);
     if (view.found.length) {
@@ -4423,6 +4440,13 @@ print(add("a", 1));
       paintMarks(b, el);
     });
   }
+  var DEAD = "Nenhum build compila este trecho (#if desligado em todos)";
+  function deadIn(file, first, last2) {
+    const out = [];
+    for (const [a, b] of file.dead) if (b >= first && a <= last2) out.push([Math.max(a, first), Math.min(b, last2)]);
+    return out;
+  }
+  var isDead = (file, line) => file.dead.some(([a, b]) => line >= a && line <= b);
   function makeBlock(b) {
     const file = reading(), first = b * BLOCK + 1, last2 = Math.min(file.lines.length, first + BLOCK - 1);
     let numbers = "";
@@ -4432,8 +4456,9 @@ print(add("a", 1));
     el.className = "block";
     el.style.cssText = `top:${b * BLOCK * LINE}px;width:100%;height:${(last2 - first + 1) * LINE}px`;
     const side = view.blame ? BLAME : 0;
-    el.innerHTML = `${side ? `<div class="blame" style="width:${side}px">${blameHTML(file, first, last2)}</div>` : ""}<pre class="gut" style="width:${view.gutter - side}px;left:${side}px">${numbers}</pre><div class="body"><div></div><pre>
-${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
+    const dead = deadIn(file, first, last2);
+    el.innerHTML = `${side ? `<div class="blame" style="width:${side}px">${blameHTML(file, first, last2)}</div>` : ""}<pre class="gut" style="width:${view.gutter - side}px;left:${side}px">${dead.map(([a, b2]) => `<b class="dead-bar" title="${DEAD}" style="top:${(a - first) * LINE}px;height:${(b2 - a + 1) * LINE}px"></b>`).join("")}${numbers}</pre><div class="body"><div></div><pre>
+${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.map(([a, b2]) => `<s class="dead" style="top:${(a - first) * LINE}px;height:${(b2 - a + 1) * LINE}px"></s>`).join("")}</div>`;
     el.marks = el.lastElementChild.firstElementChild;
     paintMarks(b, el);
     return el;
@@ -4687,6 +4712,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
     lineAt,
     lineStart,
     lineText,
+    isDead,
     go,
     visit,
     route,
