@@ -2378,31 +2378,31 @@ mark {
 }
 #essentials {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 12px;
 }
 #essentials a {
   height: 100%;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-content: start;
-  gap: 3px 11px;
-  padding: 13px 16px 14px;
+  gap: 6px 12px;
+  padding: 16px 18px 18px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--panel);
-  font: 14px/20px var(--sans);
+  font: 16px/22px var(--sans);
 }
 #essentials a:hover {
   border-color: var(--accent);
   background: var(--raise);
 }
 #essentials .icon {
-  margin-top: 1px;
+  margin-top: 3px;
   color: var(--accent);
 }
 #essentials b {
-  font-weight: 500;
+  font: 500 16px/22px var(--mono);
   color: var(--head);
   overflow-wrap: anywhere;
 }
@@ -2412,8 +2412,9 @@ mark {
 }
 #essentials span {
   grid-column: 2;
-  font-size: 13.5px;
-  color: var(--soft);
+  font-size: 15px;
+  line-height: 23px;
+  color: var(--name);
 }
 .group {
   display: flex;
