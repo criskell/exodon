@@ -3,13 +3,13 @@ import { urlOf } from '../ui/dom.ts';
 import { symbolURL } from '../ui/format.ts';
 import type { Block, Graph, GraphNode } from './maglev.ts';
 
-const CH = 7.9,
+const CH = 8.1,
   ROW = 22,
-  HEAD = 32,
+  HEAD = 38,
   PAD = 10,
-  GAP_X = 36,
-  GAP_Y = 46,
-  LANE = 16,
+  GAP_X = 48,
+  GAP_Y = 64,
+  LANE = 18,
   MIN_W = 190,
   MAX_W = 460;
 
@@ -74,6 +74,28 @@ function place(graph: Graph) {
 
 const BRANCH = ['sim', 'não'];
 
+type P = [number, number];
+
+function stairs(points: P[], u = 4) {
+  const p = points.filter((q, i) => !i || Math.abs(q[0] - points[i - 1][0]) + Math.abs(q[1] - points[i - 1][1]) >= 1);
+  const dir = (a: P, b: P): P => [Math.sign(b[0] - a[0]), Math.sign(b[1] - a[1])];
+  const len = (a: P, b: P) => Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1]);
+  const out: P[] = [p[0]];
+  for (let i = 1; i < p.length - 1; i++) {
+    const a = dir(p[i - 1], p[i]),
+      b = dir(p[i], p[i + 1]),
+      [x, y] = p[i];
+    if ((a[0] === b[0] && a[1] === b[1]) || Math.min(len(p[i - 1], p[i]), len(p[i], p[i + 1])) < 4 * u) {
+      out.push([x, y]);
+      continue;
+    }
+    const at = (m: number, n: number): P => [x - a[0] * m * u + b[0] * n * u, y - a[1] * m * u + b[1] * n * u];
+    out.push(at(2, 0), at(2, 1), at(1, 1), at(1, 2), at(0, 2));
+  }
+  out.push(p[p.length - 1]);
+  return `M${out.map(q => q.join(',')).join('L')}`;
+}
+
 function edges(graph: Graph) {
   const { placed, index, width, height } = place(graph);
   const forward: string[] = [],
@@ -86,25 +108,46 @@ function edges(graph: Graph) {
       const t = placed[index.get(id) ?? -1];
       if (!t) return;
       if (t.index > p.index) {
-        const sx = p.x + (p.w * (k + 1)) / (n + 1),
-          sy = p.y + p.h,
-          tx = t.x + t.w / 2,
+        const sx = Math.round(p.x + (p.w * (k + 1)) / (n + 1)),
+          sy = p.y + p.h + 10,
+          tx = Math.round(t.x + t.w / 2),
           ty = t.y,
-          mid = (sy + ty) / 2;
-        forward.push(`M${sx},${sy} C${sx},${mid} ${tx},${mid} ${tx},${ty - 4}`);
-        if (n > 1) tags.push({ x: sx + (k ? 8 : -30), y: sy + 16, text: BRANCH[k] ?? '' });
+          mid = Math.round(sy + (ty - sy) / 2);
+        forward.push(
+          stairs(
+            Math.abs(sx - tx) < 2
+              ? [
+                  [tx, sy],
+                  [tx, ty - 2],
+                ]
+              : [
+                  [sx, sy],
+                  [sx, mid],
+                  [tx, mid],
+                  [tx, ty - 2],
+                ],
+          ),
+        );
+        if (n > 1) tags.push({ x: sx + 8, y: sy + 12, text: BRANCH[k] ?? '' });
       } else {
-        const lane = width + 18 + LANE * lanes++,
-          sy = p.y + p.h - 14,
-          ty = t.y + 15,
+        const lane = width + 24 + LANE * lanes++,
+          sy = p.y + p.h - 16,
+          ty = t.y + 16,
           sx = p.x + p.w,
           tx = t.x + t.w;
-        back.push(`M${sx},${sy} H${lane - 8} Q${lane},${sy} ${lane},${sy - 8} V${ty + 8} Q${lane},${ty} ${lane - 8},${ty} H${tx + 4}`);
-        tags.push({ x: lane + 6, y: (sy + ty) / 2, text: 'laço' });
+        back.push(
+          stairs([
+            [sx, sy],
+            [lane, sy],
+            [lane, ty],
+            [tx + 2, ty],
+          ]),
+        );
+        tags.push({ x: lane + 8, y: (sy + ty) / 2, text: 'laço' });
       }
     });
   }
-  return { placed, forward, back, tags, width: width + (lanes ? 18 + LANE * lanes + 30 : 0), height };
+  return { placed, forward, back, tags, width: width + (lanes ? 24 + LANE * lanes + 40 : 0), height };
 }
 
 const opLink = (op: string, run: Run) => {
@@ -150,18 +193,27 @@ export function GraphView({ graph, run }: { graph: Graph; run: Run }) {
           ))}
         </ul>
       )}
-      <div class="g-canvas" style={`width:${width}px;height:${height + 8}px`}>
-        <svg width={width} height={height + 8} aria-hidden="true">
+      <div class="g-canvas" style={`width:${width}px;height:${height + 12}px`}>
+        <svg width={width} height={height + 12} aria-hidden="true">
           <defs>
-            <marker id="g-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-              <path d="M0,0 L8,4 L0,8 z" />
+            <marker id="g-arrow" class="px-arrow" viewBox="0 0 12 20" refX="12" refY="10" markerWidth="12" markerHeight="20" markerUnits="userSpaceOnUse" orient="auto">
+              <path d="M0,0H4V4H8V8H12V12H8V16H4V20H0Z" />
+            </marker>
+            <pattern id="g-dust" class="px-dust" width="16" height="12" patternUnits="userSpaceOnUse">
+              <path d="M0,0h4v4h-4zM8,0h4v4h-4zM4,4h4v4h-4zM12,8h4v4h-4z" />
+            </pattern>
+            <marker id="g-back" class="px-arrow back" viewBox="0 0 12 20" refX="12" refY="10" markerWidth="12" markerHeight="20" markerUnits="userSpaceOnUse" orient="auto">
+              <path d="M0,0H4V4H8V8H12V12H8V16H4V20H0Z" />
             </marker>
           </defs>
+          {placed.map(p => (
+            <rect x={p.x + 4} y={p.y + p.h} width={p.w - 8} height="10" fill="url(#g-dust)" />
+          ))}
           {forward.map(d => (
-            <path class="g-edge" d={d} marker-end="url(#g-arrow)" />
+            <path class="px-wire" d={d} marker-end="url(#g-arrow)" />
           ))}
           {back.map(d => (
-            <path class="g-edge g-back" d={d} marker-end="url(#g-arrow)" />
+            <path class="px-wire back" d={d} marker-end="url(#g-back)" />
           ))}
         </svg>
         {tags.map(t => (

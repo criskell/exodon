@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { bytecodeHelp, deoptReason } from '../web/src/data/lab.ts';
 import { openReader } from './support/reader.ts';
 
-const DONE = '#lab:not([aria-busy="true"]) :is(.lab-side-head, .fail)';
+const DONE = '#lab:not([aria-busy="true"]) :is(#lab-time:not(:empty), .fail)';
 
 test('the lab tells how the example climbs the tiers and why it falls back', async t => {
   const { page } = await openReader(t, '/run');
@@ -12,18 +12,17 @@ test('the lab tells how the example climbs the tiers and why it falls back', asy
   await page.reload();
   await page.waitForSelector(DONE);
   if (await page.isVisible('.fail')) return t.skip('this clone has no d8 build');
-  assert.match((await page.locator('.lab-side-head span').textContent()) ?? '', /^\d{1,3}(\.\d{3})* ms$/);
+  assert.match((await page.textContent('#lab-time')) ?? '', /^\d{1,3}(\.\d{3})* ms$/);
+  assert.equal((await page.textContent('#lab-print'))?.trim(), 'a1');
 
   const add = page.locator('.lab-fn[data-fn="add"]');
-  assert.deepEqual(await add.locator('.lab-track li').evaluateAll(l => l.map(x => (x as HTMLElement).dataset.tier)), ['ignition', 'maglev', 'turbofan']);
-  assert.match((await add.locator('.lab-track li[data-tier="maglev"] span').textContent()) ?? '', /^\d+(,\d+)? ms$/);
+  assert.equal(await add.locator('.lab-path svg').getAttribute('aria-label'), 'Ignition → Maglev → TurboFan → Desotimizou');
+  assert.match((await add.locator('.px-node').nth(1).locator('.px-sub').textContent()) ?? '', /^\d+(,\d+)? ms$/);
+  assert.equal(await add.locator('.px-node.hot .px-title').textContent(), 'TurboFan');
   const fall = (await add.locator('.lab-fall').textContent()) ?? '';
   assert.ok(fall.includes(deoptReason('not a Smi')!), fall);
   assert.match((await add.locator('.lab-fall a.lab-reason').getAttribute('href')) ?? '', /deoptimize-reason\.h#L\d+$/);
-  assert.match((await page.textContent('.lab-note')) ?? '', /Ignition → Maglev → TurboFan · desotimizou/);
-  assert.deepEqual(await page.locator('#lab-fns button').allTextContents(), ['add', 'Script']);
-  assert.equal(await page.getAttribute('#lab-fns .on', 'data-fn'), 'add');
-  assert.equal((await page.textContent('.lab-print'))?.trim(), 'a1');
+  assert.deepEqual(await page.locator('.lab-fn').evaluateAll(l => l.map(x => (x as HTMLElement).dataset.fn)), ['add', '']);
 
   const graph = add.locator('.lab-view[data-view="graph"]');
   assert.ok(await graph.isVisible());
@@ -49,9 +48,9 @@ test('an example from the menu replaces the code and runs it', async t => {
   await page.click('#lab-example [data-example="osr"]');
   await page.waitForFunction(() => document.querySelector('.lab-fn')?.getAttribute('data-fn') === 'count');
   const count = page.locator('.lab-fn[data-fn="count"]');
-  assert.equal(await count.locator('.lab-track abbr', { hasText: 'OSR' }).count(), 1);
+  assert.equal(await count.locator('.px-sub', { hasText: /^OSR · / }).count(), 1);
   assert.equal(await page.getAttribute('#lab-example [data-example="osr"]', 'aria-pressed'), 'true');
-  assert.ok(await count.locator('.g-back').count());
+  assert.ok(await count.locator('.lab-graph .px-wire.back').count());
   assert.ok(await count.locator('.g-tag.loop').count());
   await page.evaluate(() => localStorage.removeItem('lab'));
 });
@@ -66,7 +65,7 @@ test('typing in the editor stays there and control enter runs it', async t => {
   assert.equal(await page.inputValue('#lab-code'), 'print("hr/")');
   assert.equal(new URL(page.url()).pathname, '/run');
   await page.keyboard.press('Control+Enter');
-  await page.waitForFunction(() => document.querySelector('.lab-print')?.textContent?.trim() === 'hr/');
+  await page.waitForFunction(() => document.querySelector('#lab-print')?.textContent?.trim() === 'hr/');
   assert.equal(await page.locator('.lab-fn h2 code').count(), 0);
   await page.evaluate(() => localStorage.removeItem('lab'));
 });

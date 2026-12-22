@@ -24,7 +24,7 @@ export interface Attributes {
 export type Component<P = object> = (props: P & { children?: Child }) => Node;
 
 const SVG = 'http://www.w3.org/2000/svg';
-const DRAWN = new Set(['svg', 'path', 'circle', 'rect', 'line', 'polyline', 'g', 'defs', 'marker']);
+const DRAWN = new Set(['svg', 'path', 'circle', 'rect', 'line', 'polyline', 'g', 'defs', 'marker', 'pattern', 'text']);
 
 const live = (fn: unknown): fn is Signal<unknown> | (() => unknown) => fn instanceof Signal || typeof fn === 'function';
 const read = (v: Signal<unknown> | (() => unknown)) => (v instanceof Signal ? v.value : v());

@@ -1,4 +1,4 @@
-import { bytecodeHelp, DEOPT_KINDS, deoptReason, SECTIONS, TIER_REASONS, TIERS } from '../data/lab.ts';
+import { bytecodeHelp, DEOPT_KINDS, deoptReason, SECTIONS, TIERS } from '../data/lab.ts';
 import { GraphView, lightGraph } from '../lab/Graph.tsx';
 import { parseGraph } from '../lab/maglev.ts';
 import { hover, showNode } from '../reader/card.tsx';
@@ -6,7 +6,6 @@ import { begin } from '../state.ts';
 import type { Located, Run, RunSection } from '../types.ts';
 import { $, escapeHTML, urlOf } from '../ui/dom.ts';
 import { symbolURL } from '../ui/format.ts';
-import { tools } from '../reader/Header.tsx';
 import { page } from '../ui/page.ts';
 import { highlight } from '../lab/js.ts';
 
@@ -55,8 +54,6 @@ print(count(10000000));
 
 type TierKey = keyof typeof TIERS;
 
-const ORDER: TierKey[] = ['ignition', 'sparkplug', 'maglev', 'turbofan'];
-
 let asking: AbortController | undefined,
   last: Run | null = null;
 
@@ -98,41 +95,78 @@ function Reason({ reason, run }: { reason: string; run: Run }) {
   );
 }
 
-const reachedOf = (steps: Step[]) => {
-  const reached = new Set<TierKey>(['ignition']);
-  for (const s of steps) if (s.kind === 'up') reached.add(s.tier);
-  return ORDER.filter(key => reached.has(key));
-};
+type Stop = { title: string; sub: string; kind: '' | 'hot' | 'bad' };
 
-function Track({ steps }: { steps: Step[] }) {
-  const ups = new Map(steps.flatMap(s => (s.kind === 'up' ? [[s.tier, s] as const] : [])));
-  const firstUp = steps.find(s => s.kind === 'up');
+function stops(steps: Step[]): Stop[] {
+  const out: Stop[] = [{ title: 'Ignition', sub: 'interpretada', kind: '' }];
+  for (const s of steps) {
+    if (s.kind === 'up') out.push({ title: TIERS[s.tier].name, sub: `${s.osr ? 'OSR · ' : ''}${ms(s.ms)}`, kind: '' });
+    else out.push({ title: 'Desotimizou', sub: `${s.reason} · @${s.offset}`, kind: 'bad' });
+  }
+  const top = out.findLastIndex(s => s.kind !== 'bad');
+  if (top > 0) out[top].kind = 'hot';
+  return out;
+}
+
+const W = 196,
+  H = 58,
+  GAP = 64;
+
+function Path({ steps }: { steps: Step[] }) {
+  const all = stops(steps),
+    width = all.length * W + (all.length - 1) * GAP,
+    fell = all.findIndex(s => s.kind === 'bad');
+  const fit = (text: string, size: number) => text.slice(0, Math.floor((W - 28) / (size * 0.6)));
   return (
-    <ol class="lab-track">
-      {reachedOf(steps).map(key => {
-        const up = ups.get(key);
-        return (
-          <li data-tier={key}>
-            <abbr title={up && up === firstUp ? `${TIERS[key].what} ${TIER_REASONS[up.reason] ?? ''}` : TIERS[key].what}>{TIERS[key].name}</abbr>
-            {up && <span>{ms(up.ms)}</span>}
-            {up?.osr && <abbr title={SECTIONS.osr}>OSR</abbr>}
-          </li>
-        );
-      })}
-    </ol>
+    <div class="lab-path">
+      <svg viewBox={`-4 0 ${width + 8} ${H + (fell > 0 ? 56 : 18)}`} style={`width:${width + 8}px;height:${H + (fell > 0 ? 56 : 18)}px`} role="img" aria-label={all.map(s => s.title).join(' → ')}>
+        <defs>
+          <marker id="px-arrow" class="px-arrow" viewBox="0 0 12 20" refX="12" refY="10" markerWidth="12" markerHeight="20" markerUnits="userSpaceOnUse" orient="auto">
+            <path d="M0,0H4V4H8V8H12V12H8V16H4V20H0Z" />
+          </marker>
+          <marker id="px-back" class="px-arrow back" viewBox="0 0 12 20" refX="12" refY="10" markerWidth="12" markerHeight="20" markerUnits="userSpaceOnUse" orient="auto">
+            <path d="M0,0H4V4H8V8H12V12H8V16H4V20H0Z" />
+          </marker>
+          <pattern id="px-dust" class="px-dust" width="16" height="12" patternUnits="userSpaceOnUse">
+            <path d="M0,0h4v4h-4zM8,0h4v4h-4zM4,4h4v4h-4zM12,8h4v4h-4z" />
+          </pattern>
+        </defs>
+        {all.slice(1).map((s, i) => (
+          <path class={`px-wire${s.kind === 'bad' ? ' bad' : ''}`} d={`M${i * (W + GAP) + W},${H / 2}H${(i + 1) * (W + GAP) - 2}`} marker-end="url(#px-arrow)" />
+        ))}
+        {fell > 0 && <path class="px-wire back" d={`M${fell * (W + GAP) + W / 2},${H + 12}V${H + 40}H${W / 2}V${H + 16}`} marker-end="url(#px-back)" />}
+        {all.map((s, i) => {
+          const x = i * (W + GAP);
+          return (
+            <g class={`px-node ${s.kind}`}>
+              <rect class="px-fall" x={x + 4} y={H} width={W - 8} height="10" fill="url(#px-dust)" />
+              <path class="px-body" d={`M${x + 4},0H${x + W - 4}V4H${x + W}V${H - 4}H${x + W - 4}V${H}H${x + 4}V${H - 4}H${x}V4H${x + 4}Z`} />
+              <text class="px-title" x={x + 14} y="27">
+                {fit(s.title, 20)}
+              </text>
+              <text class="px-sub" x={x + 14} y="45">
+                {fit(s.sub, 13)}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
   );
 }
 
 function Falls({ steps, run }: { steps: Step[]; run: Run }) {
-  const falls = steps.flatMap(s => (s.kind === 'down' ? [s] : []));
   return (
     <>
-      {falls.map(f => (
-        <p class="lab-fall">
-          <b title={`${SECTIONS.deopt} Desotimização ${DEOPT_KINDS[f.how] ?? f.how}.`}>Desotimizou{f.tier ? ` do ${TIERS[f.tier].name}` : ''}</b> no bytecode @{f.offset}. {deoptReason(f.reason) ?? ''}{' '}
-          <Reason reason={f.reason} run={run} />
-        </p>
-      ))}
+      {steps.flatMap(f =>
+        f.kind === 'down'
+          ? [
+              <p class="lab-fall" title={`Desotimização ${DEOPT_KINDS[f.how] ?? f.how}.`}>
+                <strong>Por que desotimizou?</strong> {deoptReason(f.reason) ?? ''} Voltou ao Ignition no bytecode @{f.offset}. <Reason reason={f.reason} run={run} />
+              </p>,
+            ]
+          : [],
+      )}
     </>
   );
 }
@@ -177,7 +211,8 @@ function View({ kind, sections, run }: { kind: string; sections: RunSection[]; r
     return (
       <>
         <p class="lab-why">
-          Passe o mouse num nó: as entradas acendem em azul, quem usa o resultado fica contornado. <span class="warn">@N</span> marca onde o código verifica uma aposta e pode desotimizar.
+          Passe o mouse num nó: as entradas dele acendem em azul e quem usa o resultado acende em branco. Os nós com <span class="warn">@N</span> verificam uma aposta de tipo e, se ela falhar, voltam
+          ao bytecode N.
         </p>
         {graphs.map((g, i) => (
           <>
@@ -200,100 +235,52 @@ function View({ kind, sections, run }: { kind: string; sections: RunSection[]; r
   );
 }
 
-type Fn = { title: string; sections: RunSection[]; steps: Step[]; line: number };
+type Fn = { title: string; sections: RunSection[]; steps: Step[] };
 
-const fnLine = (code: string, title: string) => {
-  if (!title) return 0;
-  const name = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const at = code.search(new RegExp(`function\\s*\\*?\\s*${name}\\b|\\b${name}\\s*[=:]\\s*(?:async\\s*)?(?:function|\\()`));
-  return at < 0 ? 0 : code.slice(0, at).split('\n').length;
-};
-
-function functionsOf(run: Run, code: string): Fn[] {
+function functionsOf(run: Run): Fn[] {
   const groups = Map.groupBy(
     run.sections.filter(s => s.kind !== 'output'),
     s => s.title,
   );
-  return [...groups].map(([title, sections]) => ({ title, sections, steps: story(sections), line: fnLine(code, title) })).sort((a, b) => +!a.title - +!b.title || a.line - b.line);
+  const level = (f: Fn) => f.steps.filter(s => s.kind === 'up').length;
+  return [...groups].map(([title, sections]) => ({ title, sections, steps: story(sections) })).sort((a, b) => +!a.title - +!b.title || level(b) - level(a));
 }
 
-const level = (fn: Fn) => ORDER.indexOf(reachedOf(fn.steps).at(-1)!);
-const fell = (fn: Fn) => fn.steps.some(s => s.kind === 'down');
-const fnName = (fn: Fn) => fn.title || 'Script';
-
-function Detail({ fn, run }: { fn: Fn; run: Run }) {
+function FnPart({ fn, run }: { fn: Fn; run: Run }) {
   const has = (kind: string) => fn.sections.some(s => s.kind === (kind === 'graph' ? 'maglev' : kind) && (kind !== 'graph' || parseGraph(s.text)));
   const views = VIEWS.filter(([kind]) => has(kind)),
     open = views[0]?.[0] ?? '';
+  const ups = fn.steps.filter(s => s.kind === 'up').length,
+    downs = fn.steps.length - ups;
   return (
     <section class="lab-fn" data-fn={fn.title}>
-      <div class="lab-fn-head">
-        <h2>{fn.title ? <code>{fn.title}</code> : <abbr title={SECTIONS.top}>Script</abbr>}</h2>
-        <Track steps={fn.steps} />
-        {views.length > 0 && (
-          <div class="order lab-views" role="group" aria-label="Visões">
+      <h2>{fn.title ? <code>{fn.title}</code> : 'Script'}</h2>
+      <p class="lab-where">
+        {!fn.title && `${SECTIONS.top} `}
+        {ups ? `Otimizada ${ups === 1 ? 'uma vez' : `${ups} vezes`}` : 'Não ficou quente o bastante para ser otimizada'}
+        {downs ? `, desotimizada ${downs === 1 ? 'uma vez' : `${downs} vezes`}.` : '.'}
+      </p>
+      <Path steps={fn.steps} />
+      <Falls steps={fn.steps} run={run} />
+      {views.length > 0 && (
+        <div class="lab-box">
+          <div class="lab-bar lab-views" role="group" aria-label="Visões">
             {views.map(([kind, label]) => (
               <button type="button" data-view={kind} aria-pressed={String(kind === open)}>
                 {label}
               </button>
             ))}
           </div>
-        )}
-      </div>
-      <Falls steps={fn.steps} run={run} />
-      {!fn.steps.length && <p class="lab-calm">Não ficou quente o bastante para ser otimizada: rodou só no Ignition.</p>}
-      {views.map(([kind]) => (
-        <div class="lab-view" data-view={kind} hidden={kind !== open}>
-          <View kind={kind} sections={fn.sections} run={run} />
+          {views.map(([kind]) => (
+            <div class="lab-view" data-view={kind} hidden={kind !== open}>
+              <View kind={kind} sections={fn.sections} run={run} />
+            </div>
+          ))}
         </div>
-      ))}
+      )}
     </section>
   );
 }
-
-let fns: Fn[] = [],
-  chosen: string | null = null;
-
-function choose(title: string) {
-  const fn = fns.find(f => f.title === title);
-  if (!fn || !last) return;
-  chosen = title;
-  for (const row of document.querySelectorAll<HTMLElement>('#lab-fns [data-fn]')) row.classList.toggle('on', row.dataset.fn === title);
-  $('lab-out')!.replaceChildren(<Detail fn={fn} run={last} />);
-}
-
-const Side = ({ run }: { run: Run }) => {
-  const printed = run.sections
-    .filter(s => s.kind === 'output')
-    .map(s => s.text)
-    .join('');
-  return (
-    <>
-      <p class="lab-side-head">Funções</p>
-      <ul id="lab-fns">
-        {fns.map(fn => (
-          <li>
-            <button type="button" class={`${fn.title === chosen ? 'on' : ''}${fell(fn) ? ' fell' : ''}`} data-fn={fn.title} onClick={() => choose(fn.title)}>
-              <span>{fnName(fn)}</span>
-              <em
-                style={`width:${8 + level(fn) * 9}px`}
-                title={reachedOf(fn.steps)
-                  .map(k => TIERS[k].name)
-                  .join(' → ')}
-              />
-            </button>
-          </li>
-        ))}
-      </ul>
-      <p class="lab-side-head">
-        Saída
-        <span>{run.timeout ? 'parou em 10 s' : `${run.ms.toLocaleString('pt-BR')} ms`}</span>
-      </p>
-      <pre class="lab-print">{printed || ' '}</pre>
-      {run.truncated && <p class="lab-calm">A saída foi cortada.</p>}
-    </>
-  );
-};
 
 const ROLE = { ignition: 'Ignition', maglev: 'Maglev', turbofan: 'TurboFan', codegen: 'Codegen' } as const;
 
@@ -359,27 +346,13 @@ export function listenToLab() {
   });
 }
 
-function notes(code: string) {
-  const at = new Map(fns.filter(f => f.line).map(f => [f.line, f]));
-  return code
-    .split('\n')
-    .map((text, i) => {
-      const fn = at.get(i + 1),
-        tiers = fn && reachedOf(fn.steps);
-      const note = fn && tiers!.length > 1 ? `<span class="lab-note${fell(fn) ? ' fell' : ''}">${tiers!.map(k => TIERS[k].name).join(' → ')}${fell(fn) ? ' · desotimizou' : ''}</span>` : '';
-      return highlight(text) + note;
-    })
-    .join('\n');
-}
-
 function repaint() {
   const area = $('lab-code');
   if (!area) return;
   const code = area.value,
     lines = code.split('\n').length;
   $('lab-lines')!.textContent = Array.from({ length: lines }, (_, i) => i + 1).join('\n');
-  $('lab-paint')!.innerHTML = `${notes(code)}\n`;
-  area.style.height = `${lines * 24}px`;
+  $('lab-paint')!.innerHTML = `${code.split('\n').map(highlight).join('\n')}\n`;
 }
 
 async function execute() {
@@ -390,6 +363,7 @@ async function execute() {
   asking?.abort();
   const { signal } = (asking = new AbortController());
   $('lab')!.setAttribute('aria-busy', 'true');
+  $('lab-run')!.textContent = 'Executando…';
   const answer = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }), signal })
     .then(async r =>
       r.ok
@@ -403,21 +377,29 @@ async function execute() {
     .catch((e: Error) => (e.name === 'AbortError' ? null : 'Não consegui falar com o servidor.'));
   if (signal.aborted || answer === null || !$('lab-out')) return;
   $('lab')!.removeAttribute('aria-busy');
+  $('lab-run')!.textContent = 'Executar';
   if (typeof answer === 'string') {
     last = null;
-    fns = [];
-    $('lab-side')!.replaceChildren();
-    out.replaceChildren(<p class="lab-calm fail">{answer}</p>);
-    return repaint();
+    $('lab-print')!.replaceChildren(<span class="fail">{answer}</span>);
+    $('lab-time')!.textContent = '';
+    out.replaceChildren();
+    return;
   }
   last = answer;
-  fns = functionsOf(answer, code);
-  const best = [...fns].sort((a, b) => level(b) - level(a) || +fell(b) - +fell(a))[0];
-  chosen = fns.some(f => f.title === chosen) ? chosen : (best?.title ?? null);
-  $('lab-side')!.replaceChildren(<Side run={answer} />);
-  repaint();
-  if (chosen !== null) choose(chosen);
-  else out.replaceChildren();
+  const printed = answer.sections
+    .filter(s => s.kind === 'output')
+    .map(s => s.text)
+    .join('')
+    .trimEnd();
+  $('lab-print')!.textContent = printed || '(nada impresso)';
+  $('lab-time')!.textContent = answer.timeout ? 'parou em 10 s' : `${answer.ms.toLocaleString('pt-BR')} ms${answer.truncated ? ' · saída cortada' : ''}`;
+  out.replaceChildren(
+    <>
+      {functionsOf(answer).map(fn => (
+        <FnPart fn={fn} run={answer} />
+      ))}
+    </>,
+  );
 }
 
 function onKey(e: KeyboardEvent) {
@@ -428,62 +410,60 @@ function onKey(e: KeyboardEvent) {
   } else if (e.key === 'Tab' && !e.shiftKey) {
     e.preventDefault();
     area.setRangeText('  ', area.selectionStart, area.selectionEnd, 'end');
-    edited();
+    repaint();
   }
 }
 
-function edited() {
-  fns = fns.map(f => ({ ...f, line: 0 }));
-  repaint();
-}
-
 function pick(id: string) {
-  const chosenExample = EXAMPLES.find(x => x.id === id);
-  if (!chosenExample) return;
-  $('lab-code')!.value = chosenExample.code;
+  const example = EXAMPLES.find(x => x.id === id);
+  if (!example) return;
+  $('lab-code')!.value = example.code;
   for (const b of document.querySelectorAll<HTMLElement>('#lab-example [data-example]')) b.setAttribute('aria-pressed', String(b.dataset.example === id));
-  chosen = null;
-  edited();
+  repaint();
   execute();
 }
 
-const Tools = () => (
-  <>
-    <div class="order" id="lab-example" role="group" aria-label="Exemplos">
-      {EXAMPLES.map(x => (
-        <button type="button" data-example={x.id} aria-pressed={String(localStorage.lab === x.code)} onClick={() => pick(x.id)}>
-          {x.label}
-        </button>
-      ))}
-    </div>
-    <button type="button" id="lab-run" title="Executar (Ctrl+Enter)" onClick={execute}>
-      Executar
-    </button>
-  </>
-);
-
 const Lab = () => (
   <div class="lab" id="lab">
-    <div class="lab-main">
+    <div class="lab-hero">
+      <p class="lab-kicker">d8 · Ignition · Sparkplug · Maglev · TurboFan</p>
+      <h1>Laboratório</h1>
+      <p>Escreva JavaScript, rode no d8 deste V8 e veja cada função subir de nível, ser otimizada e, às vezes, cair de volta.</p>
+    </div>
+    <section class="lab-box lab-editor">
+      <div class="lab-bar" id="lab-example" role="group" aria-label="Exemplos">
+        {EXAMPLES.map(x => (
+          <button type="button" data-example={x.id} aria-pressed={String(localStorage.lab === x.code || (!localStorage.lab && x === EXAMPLES[0]))} onClick={() => pick(x.id)}>
+            {x.label}
+          </button>
+        ))}
+        <button type="button" id="lab-run" class="primary" onClick={execute}>
+          Executar
+        </button>
+        <kbd>Ctrl ↵</kbd>
+      </div>
       <div class="lab-code">
         <pre id="lab-lines" aria-hidden="true" />
         <div class="lab-text">
           <pre id="lab-paint" aria-hidden="true" />
-          <textarea id="lab-code" spellcheck={false} aria-label="Código JavaScript" onKeyDown={onKey} onInput={edited}>
+          <textarea id="lab-code" spellcheck={false} aria-label="Código JavaScript" onKeyDown={onKey} onInput={repaint}>
             {localStorage.lab || EXAMPLES[0].code}
           </textarea>
         </div>
       </div>
-      <div id="lab-out" />
-    </div>
-    <aside id="lab-side" />
+      <div class="lab-output">
+        <span>Saída</span>
+        <pre id="lab-print" />
+        <span id="lab-time" />
+      </div>
+    </section>
+    <div id="lab-out" />
   </div>
 );
 
 export function lab(top?: number) {
   begin();
   page(<Lab />, 'Laboratório', top, '<a href="/">v8</a><s>/</s>d8');
-  tools.value = <Tools />;
   repaint();
   execute();
 }

@@ -220,7 +220,7 @@
 
   // src/ui/jsx-runtime.ts
   var SVG = "http://www.w3.org/2000/svg";
-  var DRAWN = /* @__PURE__ */ new Set(["svg", "path", "circle", "rect", "line", "polyline", "g", "defs", "marker"]);
+  var DRAWN = /* @__PURE__ */ new Set(["svg", "path", "circle", "rect", "line", "polyline", "g", "defs", "marker", "pattern", "text"]);
   var live = (fn) => fn instanceof Signal || typeof fn === "function";
   var read = (v) => v instanceof Signal ? v.value : v();
   function bind(node, fn) {
@@ -1132,16 +1132,16 @@
     ] });
   }
   function RowView({ row }) {
-    const f = row.edge.fun, scope = shortScope(f.scope), loop = recursive(row), can = expandable(row), chosen2 = state.chosen === row;
+    const f = row.edge.fun, scope = shortScope(f.scope), loop = recursive(row), can = expandable(row), chosen = state.chosen === row;
     return /* @__PURE__ */ jsxs(
       "div",
       {
-        class: `calls-row${chosen2 ? " on" : ""}`,
+        class: `calls-row${chosen ? " on" : ""}`,
         role: "treeitem",
         "data-key": row.key,
         "data-how": row.edge.how,
         "aria-level": row.depth + 1,
-        "aria-selected": chosen2 ? "true" : "false",
+        "aria-selected": chosen ? "true" : "false",
         "aria-expanded": can ? String(row.open) : false,
         "aria-busy": row.loading ? "true" : false,
         style: `--depth:${row.depth}`,
@@ -4098,10 +4098,6 @@ ${essentialOf(x).what}` : "")
     osr: "On-stack replacement: o laço ficou quente enquanto ainda estava rodando, então o V8 compilou uma versão otimizada e trocou para ela no meio do laço, sem esperar a função ser chamada de novo.",
     deopt: "Desotimização: uma aposta do código otimizado falhou (por exemplo, chegou uma string onde só tinham chegado números). O V8 joga fora esse código, volta ao bytecode do Ignition no ponto exato em que estava e continua dali. Se a função continuar quente, ela é otimizada de novo com o tipo novo incluído."
   };
-  var TIER_REASONS = {
-    "hot and stable": "A função rodou muitas vezes e o feedback de tipos parou de mudar, então vale a pena otimizar.",
-    "small function": "A função é pequena, então otimizar custa pouco e compensa cedo."
-  };
   var DEOPTS = {
     "not a Smi": "O código otimizado esperava um Smi (inteiro pequeno, guardado direto no ponteiro) e chegou outra coisa, como uma string, um double ou um objeto.",
     Smi: "O código otimizado esperava um objeto do heap e chegou um Smi (inteiro pequeno).",
@@ -4280,13 +4276,13 @@ ${essentialOf(x).what}` : "")
   }
 
   // src/lab/Graph.tsx
-  var CH = 7.9;
+  var CH = 8.1;
   var ROW2 = 22;
-  var HEAD2 = 32;
+  var HEAD2 = 38;
   var PAD = 10;
-  var GAP_X = 36;
-  var GAP_Y = 46;
-  var LANE = 16;
+  var GAP_X = 48;
+  var GAP_Y = 64;
+  var LANE = 18;
   var MIN_W = 190;
   var MAX_W = 460;
   var label = (n) => `n${n.id} ${n.op}${n.args ? `(${n.args})` : ""}${n.inputs.length ? ` ${n.inputs.map((i) => `n${i}`).join(", ")}` : ""}`;
@@ -4334,6 +4330,23 @@ ${essentialOf(x).what}` : "")
     return { placed, index, width, height };
   }
   var BRANCH = ["sim", "não"];
+  function stairs(points, u = 4) {
+    const p = points.filter((q, i) => !i || Math.abs(q[0] - points[i - 1][0]) + Math.abs(q[1] - points[i - 1][1]) >= 1);
+    const dir = (a, b) => [Math.sign(b[0] - a[0]), Math.sign(b[1] - a[1])];
+    const len = (a, b) => Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1]);
+    const out = [p[0]];
+    for (let i = 1; i < p.length - 1; i++) {
+      const a = dir(p[i - 1], p[i]), b = dir(p[i], p[i + 1]), [x, y] = p[i];
+      if (a[0] === b[0] && a[1] === b[1] || Math.min(len(p[i - 1], p[i]), len(p[i], p[i + 1])) < 4 * u) {
+        out.push([x, y]);
+        continue;
+      }
+      const at2 = (m, n) => [x - a[0] * m * u + b[0] * n * u, y - a[1] * m * u + b[1] * n * u];
+      out.push(at2(2, 0), at2(2, 1), at2(1, 1), at2(1, 2), at2(0, 2));
+    }
+    out.push(p[p.length - 1]);
+    return `M${out.map((q) => q.join(",")).join("L")}`;
+  }
   function edges(graph) {
     const { placed, index, width, height } = place2(graph);
     const forward = [], back2 = [], tags = [];
@@ -4344,17 +4357,36 @@ ${essentialOf(x).what}` : "")
         const t = placed[index.get(id) ?? -1];
         if (!t) return;
         if (t.index > p.index) {
-          const sx = p.x + p.w * (k + 1) / (n + 1), sy = p.y + p.h, tx = t.x + t.w / 2, ty = t.y, mid = (sy + ty) / 2;
-          forward.push(`M${sx},${sy} C${sx},${mid} ${tx},${mid} ${tx},${ty - 4}`);
-          if (n > 1) tags.push({ x: sx + (k ? 8 : -30), y: sy + 16, text: BRANCH[k] ?? "" });
+          const sx = Math.round(p.x + p.w * (k + 1) / (n + 1)), sy = p.y + p.h + 10, tx = Math.round(t.x + t.w / 2), ty = t.y, mid = Math.round(sy + (ty - sy) / 2);
+          forward.push(
+            stairs(
+              Math.abs(sx - tx) < 2 ? [
+                [tx, sy],
+                [tx, ty - 2]
+              ] : [
+                [sx, sy],
+                [sx, mid],
+                [tx, mid],
+                [tx, ty - 2]
+              ]
+            )
+          );
+          if (n > 1) tags.push({ x: sx + 8, y: sy + 12, text: BRANCH[k] ?? "" });
         } else {
-          const lane = width + 18 + LANE * lanes++, sy = p.y + p.h - 14, ty = t.y + 15, sx = p.x + p.w, tx = t.x + t.w;
-          back2.push(`M${sx},${sy} H${lane - 8} Q${lane},${sy} ${lane},${sy - 8} V${ty + 8} Q${lane},${ty} ${lane - 8},${ty} H${tx + 4}`);
-          tags.push({ x: lane + 6, y: (sy + ty) / 2, text: "laço" });
+          const lane = width + 24 + LANE * lanes++, sy = p.y + p.h - 16, ty = t.y + 16, sx = p.x + p.w, tx = t.x + t.w;
+          back2.push(
+            stairs([
+              [sx, sy],
+              [lane, sy],
+              [lane, ty],
+              [tx + 2, ty]
+            ])
+          );
+          tags.push({ x: lane + 8, y: (sy + ty) / 2, text: "laço" });
         }
       });
     }
-    return { placed, forward, back: back2, tags, width: width + (lanes ? 18 + LANE * lanes + 30 : 0), height };
+    return { placed, forward, back: back2, tags, width: width + (lanes ? 24 + LANE * lanes + 40 : 0), height };
   }
   var opLink = (op, run) => {
     const at2 = run.names[op];
@@ -4390,11 +4422,16 @@ ${essentialOf(x).what}` : "")
         ] }),
         /* @__PURE__ */ jsx("span", { children: c.args || c.op })
       ] })) }),
-      /* @__PURE__ */ jsxs("div", { class: "g-canvas", style: `width:${width}px;height:${height + 8}px`, children: [
-        /* @__PURE__ */ jsxs("svg", { width, height: height + 8, "aria-hidden": "true", children: [
-          /* @__PURE__ */ jsx("defs", { children: /* @__PURE__ */ jsx("marker", { id: "g-arrow", viewBox: "0 0 8 8", refX: "7", refY: "4", markerWidth: "7", markerHeight: "7", orient: "auto", children: /* @__PURE__ */ jsx("path", { d: "M0,0 L8,4 L0,8 z" }) }) }),
-          forward.map((d) => /* @__PURE__ */ jsx("path", { class: "g-edge", d, "marker-end": "url(#g-arrow)" })),
-          back2.map((d) => /* @__PURE__ */ jsx("path", { class: "g-edge g-back", d, "marker-end": "url(#g-arrow)" }))
+      /* @__PURE__ */ jsxs("div", { class: "g-canvas", style: `width:${width}px;height:${height + 12}px`, children: [
+        /* @__PURE__ */ jsxs("svg", { width, height: height + 12, "aria-hidden": "true", children: [
+          /* @__PURE__ */ jsxs("defs", { children: [
+            /* @__PURE__ */ jsx("marker", { id: "g-arrow", class: "px-arrow", viewBox: "0 0 12 20", refX: "12", refY: "10", markerWidth: "12", markerHeight: "20", markerUnits: "userSpaceOnUse", orient: "auto", children: /* @__PURE__ */ jsx("path", { d: "M0,0H4V4H8V8H12V12H8V16H4V20H0Z" }) }),
+            /* @__PURE__ */ jsx("pattern", { id: "g-dust", class: "px-dust", width: "16", height: "12", patternUnits: "userSpaceOnUse", children: /* @__PURE__ */ jsx("path", { d: "M0,0h4v4h-4zM8,0h4v4h-4zM4,4h4v4h-4zM12,8h4v4h-4z" }) }),
+            /* @__PURE__ */ jsx("marker", { id: "g-back", class: "px-arrow back", viewBox: "0 0 12 20", refX: "12", refY: "10", markerWidth: "12", markerHeight: "20", markerUnits: "userSpaceOnUse", orient: "auto", children: /* @__PURE__ */ jsx("path", { d: "M0,0H4V4H8V8H12V12H8V16H4V20H0Z" }) })
+          ] }),
+          placed.map((p) => /* @__PURE__ */ jsx("rect", { x: p.x + 4, y: p.y + p.h, width: p.w - 8, height: "10", fill: "url(#g-dust)" })),
+          forward.map((d) => /* @__PURE__ */ jsx("path", { class: "px-wire", d, "marker-end": "url(#g-arrow)" })),
+          back2.map((d) => /* @__PURE__ */ jsx("path", { class: "px-wire back", d, "marker-end": "url(#g-back)" }))
         ] }),
         tags.map((t) => /* @__PURE__ */ jsx("span", { class: `g-tag${t.text === "laço" ? " loop" : ""}`, style: `left:${t.x}px;top:${t.y - 11}px`, children: t.text })),
         placed.map((p) => /* @__PURE__ */ jsxs("section", { class: "g-block", "data-block": p.block.id, style: `left:${p.x}px;top:${p.y}px;width:${p.w}px;height:${p.h}px`, children: [
@@ -4569,7 +4606,6 @@ print(count(10000000));
 `
     }
   ];
-  var ORDER = ["ignition", "sparkplug", "maglev", "turbofan"];
   var asking2;
   var last = null;
   var tierOf = (s) => /TURBOFAN/.test(s) ? "turbofan" : /MAGLEV/.test(s) ? "maglev" : /SPARKPLUG/.test(s) ? "sparkplug" : null;
@@ -4597,37 +4633,55 @@ print(count(10000000));
     const at2 = run.reasons[reason];
     return at2 ? /* @__PURE__ */ jsx("a", { class: "lab-reason", href: urlOf(at2.path, at2.line), title: `${at2.path}:${at2.line}`, children: reason }) : /* @__PURE__ */ jsx("code", { class: "lab-reason", children: reason });
   }
-  var reachedOf = (steps) => {
-    const reached = /* @__PURE__ */ new Set(["ignition"]);
-    for (const s of steps) if (s.kind === "up") reached.add(s.tier);
-    return ORDER.filter((key) => reached.has(key));
-  };
-  function Track({ steps }) {
-    const ups = new Map(steps.flatMap((s) => s.kind === "up" ? [[s.tier, s]] : []));
-    const firstUp = steps.find((s) => s.kind === "up");
-    return /* @__PURE__ */ jsx("ol", { class: "lab-track", children: reachedOf(steps).map((key) => {
-      const up = ups.get(key);
-      return /* @__PURE__ */ jsxs("li", { "data-tier": key, children: [
-        /* @__PURE__ */ jsx("abbr", { title: up && up === firstUp ? `${TIERS2[key].what} ${TIER_REASONS[up.reason] ?? ""}` : TIERS2[key].what, children: TIERS2[key].name }),
-        up && /* @__PURE__ */ jsx("span", { children: ms(up.ms) }),
-        up?.osr && /* @__PURE__ */ jsx("abbr", { title: SECTIONS2.osr, children: "OSR" })
-      ] });
-    }) });
+  function stops(steps) {
+    const out = [{ title: "Ignition", sub: "interpretada", kind: "" }];
+    for (const s of steps) {
+      if (s.kind === "up") out.push({ title: TIERS2[s.tier].name, sub: `${s.osr ? "OSR · " : ""}${ms(s.ms)}`, kind: "" });
+      else out.push({ title: "Desotimizou", sub: `${s.reason} · @${s.offset}`, kind: "bad" });
+    }
+    const top = out.findLastIndex((s) => s.kind !== "bad");
+    if (top > 0) out[top].kind = "hot";
+    return out;
+  }
+  var W = 196;
+  var H = 58;
+  var GAP = 64;
+  function Path({ steps }) {
+    const all = stops(steps), width = all.length * W + (all.length - 1) * GAP, fell = all.findIndex((s) => s.kind === "bad");
+    const fit = (text, size2) => text.slice(0, Math.floor((W - 28) / (size2 * 0.6)));
+    return /* @__PURE__ */ jsx("div", { class: "lab-path", children: /* @__PURE__ */ jsxs("svg", { viewBox: `-4 0 ${width + 8} ${H + (fell > 0 ? 56 : 18)}`, style: `width:${width + 8}px;height:${H + (fell > 0 ? 56 : 18)}px`, role: "img", "aria-label": all.map((s) => s.title).join(" → "), children: [
+      /* @__PURE__ */ jsxs("defs", { children: [
+        /* @__PURE__ */ jsx("marker", { id: "px-arrow", class: "px-arrow", viewBox: "0 0 12 20", refX: "12", refY: "10", markerWidth: "12", markerHeight: "20", markerUnits: "userSpaceOnUse", orient: "auto", children: /* @__PURE__ */ jsx("path", { d: "M0,0H4V4H8V8H12V12H8V16H4V20H0Z" }) }),
+        /* @__PURE__ */ jsx("marker", { id: "px-back", class: "px-arrow back", viewBox: "0 0 12 20", refX: "12", refY: "10", markerWidth: "12", markerHeight: "20", markerUnits: "userSpaceOnUse", orient: "auto", children: /* @__PURE__ */ jsx("path", { d: "M0,0H4V4H8V8H12V12H8V16H4V20H0Z" }) }),
+        /* @__PURE__ */ jsx("pattern", { id: "px-dust", class: "px-dust", width: "16", height: "12", patternUnits: "userSpaceOnUse", children: /* @__PURE__ */ jsx("path", { d: "M0,0h4v4h-4zM8,0h4v4h-4zM4,4h4v4h-4zM12,8h4v4h-4z" }) })
+      ] }),
+      all.slice(1).map((s, i) => /* @__PURE__ */ jsx("path", { class: `px-wire${s.kind === "bad" ? " bad" : ""}`, d: `M${i * (W + GAP) + W},${H / 2}H${(i + 1) * (W + GAP) - 2}`, "marker-end": "url(#px-arrow)" })),
+      fell > 0 && /* @__PURE__ */ jsx("path", { class: "px-wire back", d: `M${fell * (W + GAP) + W / 2},${H + 12}V${H + 40}H${W / 2}V${H + 16}`, "marker-end": "url(#px-back)" }),
+      all.map((s, i) => {
+        const x = i * (W + GAP);
+        return /* @__PURE__ */ jsxs("g", { class: `px-node ${s.kind}`, children: [
+          /* @__PURE__ */ jsx("rect", { class: "px-fall", x: x + 4, y: H, width: W - 8, height: "10", fill: "url(#px-dust)" }),
+          /* @__PURE__ */ jsx("path", { class: "px-body", d: `M${x + 4},0H${x + W - 4}V4H${x + W}V${H - 4}H${x + W - 4}V${H}H${x + 4}V${H - 4}H${x}V4H${x + 4}Z` }),
+          /* @__PURE__ */ jsx("text", { class: "px-title", x: x + 14, y: "27", children: fit(s.title, 20) }),
+          /* @__PURE__ */ jsx("text", { class: "px-sub", x: x + 14, y: "45", children: fit(s.sub, 13) })
+        ] });
+      })
+    ] }) });
   }
   function Falls({ steps, run }) {
-    const falls = steps.flatMap((s) => s.kind === "down" ? [s] : []);
-    return /* @__PURE__ */ jsx(Fragment, { children: falls.map((f) => /* @__PURE__ */ jsxs("p", { class: "lab-fall", children: [
-      /* @__PURE__ */ jsxs("b", { title: `${SECTIONS2.deopt} Desotimização ${DEOPT_KINDS[f.how] ?? f.how}.`, children: [
-        "Desotimizou",
-        f.tier ? ` do ${TIERS2[f.tier].name}` : ""
-      ] }),
-      " no bytecode @",
-      f.offset,
-      ". ",
-      deoptReason(f.reason) ?? "",
-      " ",
-      /* @__PURE__ */ jsx(Reason, { reason: f.reason, run })
-    ] })) });
+    return /* @__PURE__ */ jsx(Fragment, { children: steps.flatMap(
+      (f) => f.kind === "down" ? [
+        /* @__PURE__ */ jsxs("p", { class: "lab-fall", title: `Desotimização ${DEOPT_KINDS[f.how] ?? f.how}.`, children: [
+          /* @__PURE__ */ jsx("strong", { children: "Por que desotimizou?" }),
+          " ",
+          deoptReason(f.reason) ?? "",
+          " Voltou ao Ignition no bytecode @",
+          f.offset,
+          ". ",
+          /* @__PURE__ */ jsx(Reason, { reason: f.reason, run })
+        ] })
+      ] : []
+    ) });
   }
   var nameLink = (name, at2, cls = "") => `<a data-name="${name}"${cls ? ` class="${cls}"` : ""} href="${at2.path === "src/interpreter/bytecodes.h" ? symbolURL(name) : urlOf(at2.path, at2.line)}">${name}</a>`;
   var linkNames = (text, run) => escapeHTML(text).replace(/\b[A-Z][A-Za-z0-9_]*\b/g, (w) => run.names[w] ? nameLink(w, run.names[w]) : w);
@@ -4653,9 +4707,9 @@ print(count(10000000));
       const graphs = sections.filter((s) => s.kind === "maglev").flatMap((s) => parseGraph(s.text) ?? []);
       return /* @__PURE__ */ jsxs(Fragment, { children: [
         /* @__PURE__ */ jsxs("p", { class: "lab-why", children: [
-          "Passe o mouse num nó: as entradas acendem em azul, quem usa o resultado fica contornado. ",
+          "Passe o mouse num nó: as entradas dele acendem em azul e quem usa o resultado acende em branco. Os nós com ",
           /* @__PURE__ */ jsx("span", { class: "warn", children: "@N" }),
-          " marca onde o código verifica uma aposta e pode desotimizar."
+          " verificam uma aposta de tipo e, se ela falhar, voltam ao bytecode N."
         ] }),
         graphs.map((g, i) => /* @__PURE__ */ jsxs(Fragment, { children: [
           graphs.length > 1 && /* @__PURE__ */ jsxs("h4", { class: "lab-again", children: [
@@ -4672,67 +4726,33 @@ print(count(10000000));
       /* @__PURE__ */ jsx("pre", { class: "lab-dump", html: kind === "bytecode" ? bytecodeHTML(text, run) : codeHTML(text, run) })
     ] });
   }
-  var fnLine = (code2, title2) => {
-    if (!title2) return 0;
-    const name = title2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const at2 = code2.search(new RegExp(`function\\s*\\*?\\s*${name}\\b|\\b${name}\\s*[=:]\\s*(?:async\\s*)?(?:function|\\()`));
-    return at2 < 0 ? 0 : code2.slice(0, at2).split("\n").length;
-  };
-  function functionsOf(run, code2) {
+  function functionsOf(run) {
     const groups = Map.groupBy(
       run.sections.filter((s) => s.kind !== "output"),
       (s) => s.title
     );
-    return [...groups].map(([title2, sections]) => ({ title: title2, sections, steps: story(sections), line: fnLine(code2, title2) })).sort((a, b) => +!a.title - +!b.title || a.line - b.line);
+    const level = (f) => f.steps.filter((s) => s.kind === "up").length;
+    return [...groups].map(([title2, sections]) => ({ title: title2, sections, steps: story(sections) })).sort((a, b) => +!a.title - +!b.title || level(b) - level(a));
   }
-  var level = (fn) => ORDER.indexOf(reachedOf(fn.steps).at(-1));
-  var fell = (fn) => fn.steps.some((s) => s.kind === "down");
-  var fnName = (fn) => fn.title || "Script";
-  function Detail({ fn, run }) {
+  function FnPart({ fn, run }) {
     const has = (kind) => fn.sections.some((s) => s.kind === (kind === "graph" ? "maglev" : kind) && (kind !== "graph" || parseGraph(s.text)));
     const views = VIEWS2.filter(([kind]) => has(kind)), open2 = views[0]?.[0] ?? "";
+    const ups = fn.steps.filter((s) => s.kind === "up").length, downs = fn.steps.length - ups;
     return /* @__PURE__ */ jsxs("section", { class: "lab-fn", "data-fn": fn.title, children: [
-      /* @__PURE__ */ jsxs("div", { class: "lab-fn-head", children: [
-        /* @__PURE__ */ jsx("h2", { children: fn.title ? /* @__PURE__ */ jsx("code", { children: fn.title }) : /* @__PURE__ */ jsx("abbr", { title: SECTIONS2.top, children: "Script" }) }),
-        /* @__PURE__ */ jsx(Track, { steps: fn.steps }),
-        views.length > 0 && /* @__PURE__ */ jsx("div", { class: "order lab-views", role: "group", "aria-label": "Visões", children: views.map(([kind, label2]) => /* @__PURE__ */ jsx("button", { type: "button", "data-view": kind, "aria-pressed": String(kind === open2), children: label2 })) })
+      /* @__PURE__ */ jsx("h2", { children: fn.title ? /* @__PURE__ */ jsx("code", { children: fn.title }) : "Script" }),
+      /* @__PURE__ */ jsxs("p", { class: "lab-where", children: [
+        !fn.title && `${SECTIONS2.top} `,
+        ups ? `Otimizada ${ups === 1 ? "uma vez" : `${ups} vezes`}` : "Não ficou quente o bastante para ser otimizada",
+        downs ? `, desotimizada ${downs === 1 ? "uma vez" : `${downs} vezes`}.` : "."
       ] }),
+      /* @__PURE__ */ jsx(Path, { steps: fn.steps }),
       /* @__PURE__ */ jsx(Falls, { steps: fn.steps, run }),
-      !fn.steps.length && /* @__PURE__ */ jsx("p", { class: "lab-calm", children: "Não ficou quente o bastante para ser otimizada: rodou só no Ignition." }),
-      views.map(([kind]) => /* @__PURE__ */ jsx("div", { class: "lab-view", "data-view": kind, hidden: kind !== open2, children: /* @__PURE__ */ jsx(View, { kind, sections: fn.sections, run }) }))
+      views.length > 0 && /* @__PURE__ */ jsxs("div", { class: "lab-box", children: [
+        /* @__PURE__ */ jsx("div", { class: "lab-bar lab-views", role: "group", "aria-label": "Visões", children: views.map(([kind, label2]) => /* @__PURE__ */ jsx("button", { type: "button", "data-view": kind, "aria-pressed": String(kind === open2), children: label2 })) }),
+        views.map(([kind]) => /* @__PURE__ */ jsx("div", { class: "lab-view", "data-view": kind, hidden: kind !== open2, children: /* @__PURE__ */ jsx(View, { kind, sections: fn.sections, run }) }))
+      ] })
     ] });
   }
-  var fns = [];
-  var chosen = null;
-  function choose3(title2) {
-    const fn = fns.find((f) => f.title === title2);
-    if (!fn || !last) return;
-    chosen = title2;
-    for (const row of document.querySelectorAll("#lab-fns [data-fn]")) row.classList.toggle("on", row.dataset.fn === title2);
-    $("lab-out").replaceChildren(/* @__PURE__ */ jsx(Detail, { fn, run: last }));
-  }
-  var Side = ({ run }) => {
-    const printed = run.sections.filter((s) => s.kind === "output").map((s) => s.text).join("");
-    return /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx("p", { class: "lab-side-head", children: "Funções" }),
-      /* @__PURE__ */ jsx("ul", { id: "lab-fns", children: fns.map((fn) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { type: "button", class: `${fn.title === chosen ? "on" : ""}${fell(fn) ? " fell" : ""}`, "data-fn": fn.title, onClick: () => choose3(fn.title), children: [
-        /* @__PURE__ */ jsx("span", { children: fnName(fn) }),
-        /* @__PURE__ */ jsx(
-          "em",
-          {
-            style: `width:${8 + level(fn) * 9}px`,
-            title: reachedOf(fn.steps).map((k) => TIERS2[k].name).join(" → ")
-          }
-        )
-      ] }) })) }),
-      /* @__PURE__ */ jsxs("p", { class: "lab-side-head", children: [
-        "Saída",
-        /* @__PURE__ */ jsx("span", { children: run.timeout ? "parou em 10 s" : `${run.ms.toLocaleString("pt-BR")} ms` })
-      ] }),
-      /* @__PURE__ */ jsx("pre", { class: "lab-print", children: printed || " " }),
-      run.truncated && /* @__PURE__ */ jsx("p", { class: "lab-calm", children: "A saída foi cortada." })
-    ] });
-  };
   var ROLE = { ignition: "Ignition", maglev: "Maglev", turbofan: "TurboFan", codegen: "Codegen" };
   var NodeCard = ({ name, run, op }) => {
     const def = run.names[name], roles = run.roles?.[name] ?? [], help = op ? bytecodeHelp(name) : void 0;
@@ -4776,22 +4796,13 @@ print(count(10000000));
       if (tab) openView(tab);
     });
   }
-  function notes(code2) {
-    const at2 = new Map(fns.filter((f) => f.line).map((f) => [f.line, f]));
-    return code2.split("\n").map((text, i) => {
-      const fn = at2.get(i + 1), tiers = fn && reachedOf(fn.steps);
-      const note = fn && tiers.length > 1 ? `<span class="lab-note${fell(fn) ? " fell" : ""}">${tiers.map((k) => TIERS2[k].name).join(" → ")}${fell(fn) ? " · desotimizou" : ""}</span>` : "";
-      return highlight(text) + note;
-    }).join("\n");
-  }
   function repaint2() {
     const area = $("lab-code");
     if (!area) return;
     const code2 = area.value, lines = code2.split("\n").length;
     $("lab-lines").textContent = Array.from({ length: lines }, (_, i) => i + 1).join("\n");
-    $("lab-paint").innerHTML = `${notes(code2)}
+    $("lab-paint").innerHTML = `${code2.split("\n").map(highlight).join("\n")}
 `;
-    area.style.height = `${lines * 24}px`;
   }
   async function execute() {
     const code2 = $("lab-code")?.value ?? "", out = $("lab-out");
@@ -4800,26 +4811,27 @@ print(count(10000000));
     asking2?.abort();
     const { signal: signal2 } = asking2 = new AbortController();
     $("lab").setAttribute("aria-busy", "true");
+    $("lab-run").textContent = "Executando…";
     const answer = await fetch("/api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code2 }), signal: signal2 }).then(
       async (r) => r.ok ? r.json() : r.status === 404 ? "Não há um d8 compilado neste V8. Compile com o gn e o ninja em out/ e tente de novo." : r.status === 400 ? "O código passa de 200 KB." : `O servidor respondeu ${r.status}.`
     ).catch((e) => e.name === "AbortError" ? null : "Não consegui falar com o servidor.");
     if (signal2.aborted || answer === null || !$("lab-out")) return;
     $("lab").removeAttribute("aria-busy");
+    $("lab-run").textContent = "Executar";
     if (typeof answer === "string") {
       last = null;
-      fns = [];
-      $("lab-side").replaceChildren();
-      out.replaceChildren(/* @__PURE__ */ jsx("p", { class: "lab-calm fail", children: answer }));
-      return repaint2();
+      $("lab-print").replaceChildren(/* @__PURE__ */ jsx("span", { class: "fail", children: answer }));
+      $("lab-time").textContent = "";
+      out.replaceChildren();
+      return;
     }
     last = answer;
-    fns = functionsOf(answer, code2);
-    const best = [...fns].sort((a, b) => level(b) - level(a) || +fell(b) - +fell(a))[0];
-    chosen = fns.some((f) => f.title === chosen) ? chosen : best?.title ?? null;
-    $("lab-side").replaceChildren(/* @__PURE__ */ jsx(Side, { run: answer }));
-    repaint2();
-    if (chosen !== null) choose3(chosen);
-    else out.replaceChildren();
+    const printed = answer.sections.filter((s) => s.kind === "output").map((s) => s.text).join("").trimEnd();
+    $("lab-print").textContent = printed || "(nada impresso)";
+    $("lab-time").textContent = answer.timeout ? "parou em 10 s" : `${answer.ms.toLocaleString("pt-BR")} ms${answer.truncated ? " · saída cortada" : ""}`;
+    out.replaceChildren(
+      /* @__PURE__ */ jsx(Fragment, { children: functionsOf(answer).map((fn) => /* @__PURE__ */ jsx(FnPart, { fn, run: answer })) })
+    );
   }
   function onKey2(e) {
     const area = e.currentTarget;
@@ -4829,43 +4841,47 @@ print(count(10000000));
     } else if (e.key === "Tab" && !e.shiftKey) {
       e.preventDefault();
       area.setRangeText("  ", area.selectionStart, area.selectionEnd, "end");
-      edited();
+      repaint2();
     }
   }
-  function edited() {
-    fns = fns.map((f) => ({ ...f, line: 0 }));
-    repaint2();
-  }
   function pick2(id) {
-    const chosenExample = EXAMPLES.find((x) => x.id === id);
-    if (!chosenExample) return;
-    $("lab-code").value = chosenExample.code;
+    const example = EXAMPLES.find((x) => x.id === id);
+    if (!example) return;
+    $("lab-code").value = example.code;
     for (const b of document.querySelectorAll("#lab-example [data-example]")) b.setAttribute("aria-pressed", String(b.dataset.example === id));
-    chosen = null;
-    edited();
+    repaint2();
     execute();
   }
-  var Tools = () => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsx("div", { class: "order", id: "lab-example", role: "group", "aria-label": "Exemplos", children: EXAMPLES.map((x) => /* @__PURE__ */ jsx("button", { type: "button", "data-example": x.id, "aria-pressed": String(localStorage.lab === x.code), onClick: () => pick2(x.id), children: x.label })) }),
-    /* @__PURE__ */ jsx("button", { type: "button", id: "lab-run", title: "Executar (Ctrl+Enter)", onClick: execute, children: "Executar" })
-  ] });
   var Lab = () => /* @__PURE__ */ jsxs("div", { class: "lab", id: "lab", children: [
-    /* @__PURE__ */ jsxs("div", { class: "lab-main", children: [
+    /* @__PURE__ */ jsxs("div", { class: "lab-hero", children: [
+      /* @__PURE__ */ jsx("p", { class: "lab-kicker", children: "d8 · Ignition · Sparkplug · Maglev · TurboFan" }),
+      /* @__PURE__ */ jsx("h1", { children: "Laboratório" }),
+      /* @__PURE__ */ jsx("p", { children: "Escreva JavaScript, rode no d8 deste V8 e veja cada função subir de nível, ser otimizada e, às vezes, cair de volta." })
+    ] }),
+    /* @__PURE__ */ jsxs("section", { class: "lab-box lab-editor", children: [
+      /* @__PURE__ */ jsxs("div", { class: "lab-bar", id: "lab-example", role: "group", "aria-label": "Exemplos", children: [
+        EXAMPLES.map((x) => /* @__PURE__ */ jsx("button", { type: "button", "data-example": x.id, "aria-pressed": String(localStorage.lab === x.code || !localStorage.lab && x === EXAMPLES[0]), onClick: () => pick2(x.id), children: x.label })),
+        /* @__PURE__ */ jsx("button", { type: "button", id: "lab-run", class: "primary", onClick: execute, children: "Executar" }),
+        /* @__PURE__ */ jsx("kbd", { children: "Ctrl ↵" })
+      ] }),
       /* @__PURE__ */ jsxs("div", { class: "lab-code", children: [
         /* @__PURE__ */ jsx("pre", { id: "lab-lines", "aria-hidden": "true" }),
         /* @__PURE__ */ jsxs("div", { class: "lab-text", children: [
           /* @__PURE__ */ jsx("pre", { id: "lab-paint", "aria-hidden": "true" }),
-          /* @__PURE__ */ jsx("textarea", { id: "lab-code", spellcheck: false, "aria-label": "Código JavaScript", onKeyDown: onKey2, onInput: edited, children: localStorage.lab || EXAMPLES[0].code })
+          /* @__PURE__ */ jsx("textarea", { id: "lab-code", spellcheck: false, "aria-label": "Código JavaScript", onKeyDown: onKey2, onInput: repaint2, children: localStorage.lab || EXAMPLES[0].code })
         ] })
       ] }),
-      /* @__PURE__ */ jsx("div", { id: "lab-out" })
+      /* @__PURE__ */ jsxs("div", { class: "lab-output", children: [
+        /* @__PURE__ */ jsx("span", { children: "Saída" }),
+        /* @__PURE__ */ jsx("pre", { id: "lab-print" }),
+        /* @__PURE__ */ jsx("span", { id: "lab-time" })
+      ] })
     ] }),
-    /* @__PURE__ */ jsx("aside", { id: "lab-side" })
+    /* @__PURE__ */ jsx("div", { id: "lab-out" })
   ] });
   function lab(top) {
     begin();
     page(/* @__PURE__ */ jsx(Lab, {}), "Laboratório", top, '<a href="/">v8</a><s>/</s>d8');
-    tools.value = /* @__PURE__ */ jsx(Tools, {});
     repaint2();
     execute();
   }
@@ -5853,7 +5869,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
         };
         connectedCallback() {
           const canvas2 = this.firstElementChild, g = canvas2.getContext("2d"), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-          let cols = 0, rows = 0, cw = 0, ch = 0, W = 0, H = 0, raf = 0, last2 = 0, seen = false, depth2 = new Float32Array(0), light = new Int8Array(0), tx = 0, ty = 0, gx = 0, gy = 0;
+          let cols = 0, rows = 0, cw = 0, ch = 0, W2 = 0, H2 = 0, raf = 0, last2 = 0, seen = false, depth2 = new Float32Array(0), light = new Int8Array(0), tx = 0, ty = 0, gx = 0, gy = 0;
           const text = () => repo.bytecodes.length ? `${repo.bytecodes.map((b) => b[0]).join(" ")} ` : "Ldar Star Add Return ";
           const draw3 = (ms2) => {
             raf = seen && !still ? requestAnimationFrame(draw3) : 0;
@@ -5863,13 +5879,13 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
             gx += (tx - gx) * 0.06;
             gy += (ty - gy) * 0.06;
             const a = Math.sin(s * 0.5) * 0.55 + gx * 0.3, b = 0.14 + Math.sin(s * 0.37) * 0.14 + gy * 0.2;
-            const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), k = Math.min(W / 4.2, H / 2.7) * 4;
+            const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), k = Math.min(W2 / 4.2, H2 / 2.7) * 4;
             depth2.fill(-9);
             light.fill(-1);
             for (let i = 0; i < solid.length; i += 6) {
               const X = solid[i], Y = solid[i + 1], Z = solid[i + 2];
               const x = X * ca + Z * sa, w = -X * sa + Z * ca, y = Y * cb - w * sb, z = Y * sb + w * cb, p = k / (4 - z);
-              const c = (W / 2 + x * p) / cw | 0, r = (H / 2 - y * p) / ch | 0;
+              const c = (W2 / 2 + x * p) / cw | 0, r = (H2 / 2 - y * p) / ch | 0;
               if (c < 0 || r < 0 || c >= cols || r >= rows) continue;
               const q = r * cols + c;
               if (z <= depth2[q]) continue;
@@ -5878,7 +5894,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
               const ny = solid[i + 4] * cb - nw * sb, nz = solid[i + 4] * sb + nw * cb;
               light[q] = Math.min(5, Math.max(0, 0.08 + 0.92 * (-0.45 * nx + 0.6 * ny + 0.66 * nz)) * 6 | 0);
             }
-            g.clearRect(0, 0, W, H);
+            g.clearRect(0, 0, W2, H2);
             const shades = SHADES[document.documentElement.dataset.theme ?? "dark"], words = this.words ||= text(), shift = still ? 0 : s * 2 | 0;
             for (let r = 0; r < rows; r++) {
               for (let c = 0; c < cols; ) {
@@ -5898,19 +5914,19 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
             if (!raf && depth2.length) raf = requestAnimationFrame(draw3);
           };
           const size2 = () => {
-            W = this.clientWidth;
-            H = this.clientHeight;
-            if (!W) return;
-            const q = Math.min(devicePixelRatio, 2), px = W < 420 ? 8 : 11;
-            canvas2.width = W * q;
-            canvas2.height = H * q;
+            W2 = this.clientWidth;
+            H2 = this.clientHeight;
+            if (!W2) return;
+            const q = Math.min(devicePixelRatio, 2), px = W2 < 420 ? 8 : 11;
+            canvas2.width = W2 * q;
+            canvas2.height = H2 * q;
             g.setTransform(q, 0, 0, q, 0, 0);
             g.font = `500 ${px}px "Geist Mono"`;
             g.textBaseline = "top";
             cw = g.measureText("0".repeat(50)).width / 50;
             ch = px * 1.2;
-            cols = Math.ceil(W / cw);
-            rows = Math.ceil(H / ch);
+            cols = Math.ceil(W2 / cw);
+            rows = Math.ceil(H2 / ch);
             depth2 = new Float32Array(cols * rows);
             light = new Int8Array(cols * rows);
             last2 = 0;
@@ -5959,7 +5975,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
 
   // src/sidebar/Side.tsx
   var Tracked = () => /* @__PURE__ */ jsx("p", { id: "tracked", hidden: () => !marked.value.steps.length, children: () => /* @__PURE__ */ jsx("a", { href: symbolURL(marked.value.name), children: marked.value.name }) });
-  var Side2 = () => /* @__PURE__ */ jsxs(Fragment, { children: [
+  var Side = () => /* @__PURE__ */ jsxs(Fragment, { children: [
     /* @__PURE__ */ jsxs("form", { id: "top", role: "search", onSubmit: (e) => e.preventDefault(), children: [
       /* @__PURE__ */ jsxs("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: [
         /* @__PURE__ */ jsx("circle", { cx: "7", cy: "7", r: "4.3" }),
@@ -5977,7 +5993,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
     ] })
   ] });
   function mountSide() {
-    mount($("side"), /* @__PURE__ */ jsx(Side2, {}));
+    mount($("side"), /* @__PURE__ */ jsx(Side, {}));
   }
 
   // src/sidebar/index.ts
