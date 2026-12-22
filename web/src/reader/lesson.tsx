@@ -1,4 +1,5 @@
 import { LESSONS, type Lesson, lessonFor } from '../data/cpp.ts';
+import { TORQUE } from '../data/torque.ts';
 import type { SourceFile } from '../types.ts';
 import { firstToken, isWord, lineStart } from './code.ts';
 
@@ -14,7 +15,11 @@ const KEYWORD = 1,
   PREPROC = 5;
 const CPP_FILE = /\.(cc|cpp|cxx|c|h|hh|hpp|inc)$/;
 
-export const teaches = (path: string) => CPP_FILE.test(path) || path.startsWith('third_party/libc++/');
+const isTorque = (path: string) => path.endsWith('.tq');
+
+export const teaches = (path: string) => isTorque(path) || CPP_FILE.test(path) || path.startsWith('third_party/libc++/');
+
+export const lessonOf = (path: string, word: string): Lesson | undefined => (isTorque(path) ? TORQUE[word] : LESSONS[word]);
 
 function tokenAt(file: SourceFile, offset: number) {
   const t = firstToken(file, offset) * 2,
@@ -36,8 +41,28 @@ function lambdaAt(s: string, i: number): Taught | null {
   return taught('lambda', open, close - open + 1);
 }
 
+function torqueAt(file: SourceFile, line: number, s: string, i: number): Taught | null {
+  const token = tokenAt(file, lineStart(file, line) + i);
+  if (token?.cls === STRING || token?.cls === COMMENT || !isWord(s[i])) return null;
+  let a = i,
+    b = i;
+  while (isWord(s[a - 1])) a--;
+  while (isWord(s[b])) b++;
+  const word = s.slice(a, b),
+    at = (key: string, col: number, len: number) => (TORQUE[key] ? { lesson: TORQUE[key], col, len } : null);
+  if (word === 'js' && s.startsWith('-implicit', b)) return at('js-implicit', a, b - a + 9);
+  if (word === 'implicit' && s.slice(a - 3, a) === 'js-') return at('js-implicit', a - 3, b - a + 3);
+  if (s[a - 1] === '@') return at(`@${word}`, a - 1, b - a + 1);
+  if (word === 'javascript' && !/^\s+builtin\b/.test(s.slice(b))) return null;
+  if (word === 'builtin' && /\bjavascript\s+$/.test(s.slice(0, a))) return at('javascript', a, b - a);
+  const statement = word === 'dcheck' || word === 'check' || word === 'static_assert' || word === 'debug';
+  if (statement && !/^\s*[(;]/.test(s.slice(b))) return null;
+  return token?.cls === KEYWORD || statement || word === 'bit' || word === 'bits' ? at(word, a, b - a) : null;
+}
+
 export function lessonAt(file: SourceFile, line: number, s: string, i: number): Taught | null {
   if (!teaches(file.path) || i >= s.length) return null;
+  if (isTorque(file.path)) return torqueAt(file, line, s, i);
   const base = lineStart(file, line),
     token = tokenAt(file, base + i);
   if (token?.cls === STRING || token?.cls === COMMENT) return null;
@@ -82,7 +107,7 @@ export const LessonCard = ({ lesson }: { lesson: Lesson }) => (
     <p class="lesson-text">{prose(lesson.text)}</p>
     <p>
       <a href={lesson.ref} target="_blank" rel="noreferrer">
-        cppreference
+        {lesson.ref.includes('cppreference') ? 'cppreference' : 'v8.dev'}
       </a>
     </p>
   </div>

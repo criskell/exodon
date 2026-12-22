@@ -1,4 +1,4 @@
-import { LESSONS, type Lesson } from '../data/cpp.ts';
+import type { Lesson } from '../data/cpp.ts';
 import { getJSON } from '../model/api.ts';
 import { load } from '../model/source.ts';
 import { reading, view } from '../state.ts';
@@ -9,7 +9,7 @@ import { CommitCard, commitAt } from './blame.tsx';
 import { openCalls } from './calls.tsx';
 import { code, columns, extent, HEAD, LINE, lineText, locate, pointAt, repaintMarks, snippet } from './code.ts';
 import { columnOf, follow } from './follow.ts';
-import { LessonCard, lessonAt, teaches } from './lesson.tsx';
+import { LessonCard, lessonAt, lessonOf, teaches } from './lesson.tsx';
 import { openLineage, openRefs, refsOf } from './refs.tsx';
 
 const WHY: Record<NonNullable<Def['why']>, [label: string, title: string]> = {
@@ -150,7 +150,7 @@ const lessonInExcerpt = (el: EventTarget | null) => {
   const token = closest(el instanceof Element ? el : null, '#page figure i:is(.t1, .t5)'),
     path = token?.closest<HTMLElement>('figure')?.dataset.path;
   if (!token || !path || !teaches(path)) return null;
-  const lesson = LESSONS[(token.textContent ?? '').replace(/\s+/g, '')];
+  const lesson = lessonOf(path, (token.textContent ?? '').replace(/\s+/g, ''));
   return lesson ? { token, path, lesson } : null;
 };
 
