@@ -50,9 +50,25 @@ pub struct Spot<'a> {
 }
 
 #[derive(Serialize)]
+pub struct Role<'a> {
+    role: &'static str,
+    path: &'a str,
+    line: u32,
+}
+
+const ROLES: &[(&str, &str, &str, &str)] = &[
+    ("ignition", "src/interpreter/interpreter-generator.cc", "IGNITION_HANDLER(", ","),
+    ("maglev", "src/maglev/maglev-graph-builder.cc", "MaglevGraphBuilder::Visit", "()"),
+    ("turbofan", "src/compiler/bytecode-graph-builder.cc", "BytecodeGraphBuilder::Visit", "()"),
+    ("codegen", "src/maglev/maglev-ir.cc", "::GenerateCode(", ""),
+    ("codegen", "src/maglev/x64/maglev-ir-x64.cc", "::GenerateCode(", ""),
+];
+
+#[derive(Serialize)]
 pub struct Run<'a> {
     sections: Vec<Section>,
     names: FxHashMap<String, Spot<'a>>,
+    roles: FxHashMap<String, Vec<Role<'a>>>,
     reasons: FxHashMap<String, Spot<'a>>,
     ms: u128,
     truncated: bool,
@@ -231,6 +247,25 @@ fn listed<'a>(ix: &'a Index, word: &str) -> Option<Spot<'a>> {
     Some(Spot { path: &f.path, line: f.line_at(at) })
 }
 
+fn roles<'a>(ix: &'a Index, names: &FxHashMap<String, Spot<'a>>) -> FxHashMap<String, Vec<Role<'a>>> {
+    let mut found: FxHashMap<String, Vec<Role<'a>>> = FxHashMap::default();
+    for (name, spot) in names {
+        let bytecode = spot.path == "src/interpreter/bytecodes.h";
+        for &(role, path, before, after) in ROLES {
+            if bytecode == (role == "codegen") {
+                continue;
+            }
+            let Some(&file) = ix.by_path.get(path) else { continue };
+            let f = &ix.files[file as usize];
+            let needle = if role == "codegen" { format!("void {name}{before}") } else { format!("{before}{name}{after}") };
+            if let Some(at) = memchr::memmem::find(ix.src(f), needle.as_bytes()) {
+                found.entry(name.clone()).or_default().push(Role { role, path: &f.path, line: f.line_at(at) });
+            }
+        }
+    }
+    found
+}
+
 fn reasons<'a>(ix: &'a Index, sections: &[Section]) -> FxHashMap<String, Spot<'a>> {
     let mut found = FxHashMap::default();
     for s in sections.iter().filter(|s| matches!(s.kind, Kind::Tier | Kind::Deopt)) {
@@ -261,7 +296,8 @@ pub fn run<'a>(ix: &'a Index, d8: &Path, code: &str) -> Res<Run<'a>> {
     let started = Instant::now();
     let (out, truncated, timeout) = execute(d8, code)?;
     let sections = sections(&plain(&out));
-    Ok(Run { names: names(ix, &sections), reasons: reasons(ix, &sections), sections, ms: started.elapsed().as_millis(), truncated, timeout })
+    let names = names(ix, &sections);
+    Ok(Run { roles: roles(ix, &names), names, reasons: reasons(ix, &sections), sections, ms: started.elapsed().as_millis(), truncated, timeout })
 }
 
 #[cfg(test)]
