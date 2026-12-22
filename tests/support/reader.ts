@@ -115,6 +115,14 @@ class Reader {
     return this.page.evaluate(path => tree.items.some(item => item.path === path || item.files?.some(file => file[1] === path)), path);
   }
 
+  async waitForTreeItem(path: string, shown = true) {
+    await this.page.waitForFunction(({ path, shown }) => tree.items.some(item => item.path === path || item.files?.some(file => file[1] === path)) === shown, { path, shown });
+  }
+
+  async waitForFolder(path: string, open: boolean) {
+    await this.page.waitForFunction(({ path, open }) => opened.has(path) === open, { path, open });
+  }
+
   isFolderOpen(path: string) {
     return this.page.evaluate(path => opened.has(path), path);
   }

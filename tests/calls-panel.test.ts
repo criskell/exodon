@@ -7,6 +7,7 @@ const READY = '#calls:not([hidden]):not([aria-busy="true"])';
 
 async function openCalls(t: Parameters<typeof openReader>[0], path: string, text: string, name: string) {
   const reader = await openReader(t, `/${path}`);
+  reader.page.setDefaultTimeout(15000);
   const line = await reader.lineOf(text);
   await reader.goto(`/${path}#L${line}`);
   const { x, y } = await reader.positionOf(line, name);

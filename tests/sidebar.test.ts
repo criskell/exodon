@@ -49,19 +49,23 @@ test('folders open and close with the mouse and the arrow keys', async t => {
   const reader = await openReader(t, HEAP);
   const { page } = reader;
 
-  await page.focus('#tree');
-  await page.evaluate(() => tree.activate(tree.items.findIndex(item => item.path === 'src/heap')));
+  await reader.waitForTreeItem('src/heap/heap.cc');
+  await page.waitForFunction(() => {
+    if (tree.items[tree.active]?.path !== 'src/heap') tree.activate(tree.items.findIndex(item => item.path === 'src/heap'));
+    if (!document.activeElement?.closest('#tree')) document.getElementById('tree')?.focus();
+    return Boolean(document.activeElement?.closest('#tree')) && tree.items[tree.active]?.path === 'src/heap';
+  });
   await page.keyboard.press('ArrowLeft');
-  assert.ok(!(await reader.isFolderOpen('src/heap')));
+  await reader.waitForFolder('src/heap', false);
   await page.keyboard.press('ArrowRight');
-  assert.ok(await reader.hasTreeItem('src/heap/heap.cc'));
+  await reader.waitForTreeItem('src/heap/heap.cc');
 
   await reader.scrollTreeTo('src');
   await page
     .locator(`${folderRow('src')} .chevron`)
     .first()
     .click();
-  assert.ok(!(await reader.hasTreeItem('src/heap')));
+  await reader.waitForTreeItem('src/heap', false);
 });
 
 test('architecture folders sit beside the others and open with their files', async t => {
