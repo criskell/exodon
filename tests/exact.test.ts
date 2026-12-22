@@ -176,3 +176,13 @@ test('a compiler builtin has no definition to jump to', async t => {
   const [own] = await reader.definitionOf(path, line, 'V8_ALLOW_UNUSED');
   assert.equal(own?.line, line);
 });
+
+test('a std name in code no build compiles is guessed from the libc++ the compiler used elsewhere', async t => {
+  const reader = await openReader(t, '/src/base/platform/platform-win32.cc');
+  const path = 'src/base/platform/platform-win32.cc';
+  const line = await lineIn(path, 'static std::vector<OS::SharedLibraryAddress> LoadSymbols(');
+  const defs = await reader.definitionOf(path, line, 'vector', 'std');
+  if (!defs.length) return t.skip('this clone has no exact index');
+  assert.ok(defs.every(d => d.path.startsWith('third_party/libc++/')));
+  assert.equal(defs[0]?.why, 'uncompiled');
+});

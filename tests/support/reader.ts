@@ -85,8 +85,8 @@ class Reader {
     );
   }
 
-  definitionOf(path: string, line: number, name: string) {
-    return this.page.evaluate(query => getJSON<Def[]>('def', query), { path, line, name });
+  definitionOf(path: string, line: number, name: string, qual = '') {
+    return this.page.evaluate(query => getJSON<Def[]>('def', query), { path, line, name, qual });
   }
 
   textOf(line: number) {
