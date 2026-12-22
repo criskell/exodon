@@ -82,3 +82,10 @@ test('GitHub paths open the same file', async t => {
   const reader = await openReader(t, '/v8/v8/blob/main/src/objects/map.cc');
   assert.equal(await reader.location(), '/src/objects/map.cc');
 });
+
+test('a guess in a file no build compiles is marked on the card', async t => {
+  const path = 'src/base/platform/platform-freebsd.cc';
+  const reader = await openReader(t, `/${path}#L42`);
+  await reader.hoverUntil(42, 'OS', '#card .why-uncompiled');
+  assert.match((await reader.page.getAttribute('#card .why-uncompiled', 'title')) ?? '', /Nenhum dos builds/);
+});

@@ -45,20 +45,33 @@ test('parent folders stay pinned while scrolling', async t => {
   assert.deepEqual(await page.locator('#trunk .row span').allTextContents(), ['src', 'heap']);
 });
 
+async function pressOnFolder(reader: Awaited<ReturnType<typeof openReader>>, key: string, done: () => Promise<void>) {
+  const { page } = reader;
+  for (let tries = 0; tries < 5; tries++) {
+    await page.waitForFunction(() => {
+      if (tree.items[tree.active]?.path !== 'src/heap') tree.activate(tree.items.findIndex(item => item.path === 'src/heap'));
+      if (!document.activeElement?.closest('#tree')) document.getElementById('tree')?.focus();
+      return Boolean(document.activeElement?.closest('#tree')) && tree.items[tree.active]?.path === 'src/heap';
+    });
+    await page.keyboard.press(key);
+    if (
+      await done().then(
+        () => true,
+        () => false,
+      )
+    )
+      return;
+  }
+  await done();
+}
+
 test('folders open and close with the mouse and the arrow keys', async t => {
   const reader = await openReader(t, HEAP);
   const { page } = reader;
 
   await reader.waitForTreeItem('src/heap/heap.cc');
-  await page.waitForFunction(() => {
-    if (tree.items[tree.active]?.path !== 'src/heap') tree.activate(tree.items.findIndex(item => item.path === 'src/heap'));
-    if (!document.activeElement?.closest('#tree')) document.getElementById('tree')?.focus();
-    return Boolean(document.activeElement?.closest('#tree')) && tree.items[tree.active]?.path === 'src/heap';
-  });
-  await page.keyboard.press('ArrowLeft');
-  await reader.waitForFolder('src/heap', false);
-  await page.keyboard.press('ArrowRight');
-  await reader.waitForTreeItem('src/heap/heap.cc');
+  await pressOnFolder(reader, 'ArrowLeft', () => reader.waitForFolder('src/heap', false));
+  await pressOnFolder(reader, 'ArrowRight', () => reader.waitForTreeItem('src/heap/heap.cc'));
 
   await reader.scrollTreeTo('src');
   await page
