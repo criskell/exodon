@@ -151,12 +151,16 @@ pub fn lines(path: &str, hash: u64, from: u32, to: u32) -> Res<Blame> {
         .collect();
     reviews(h, &order);
     let commits = h.commits.lock().unwrap();
-    let commits = order.iter().map(|x| commits.get(x).cloned().unwrap_or_default()).map(|mut c| {
-        if c.review == "-" {
-            c.review.clear();
-        }
-        c
-    }).collect();
+    let commits = order
+        .iter()
+        .map(|x| commits.get(x).cloned().unwrap_or_default())
+        .map(|mut c| {
+            if c.review == "-" {
+                c.review.clear();
+            }
+            c
+        })
+        .collect();
     Ok(Blame { commits, lines, whole })
 }
 

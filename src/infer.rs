@@ -9,7 +9,8 @@ const MAX_VOTES: usize = 4000;
 const SAME_OWNER: u32 = 200;
 const MAX_OTHERS: usize = 4;
 const MAX_BODY: usize = 1500;
-const NOT_TYPES: &[&[u8]] = &[b"return", b"else", b"case", b"goto", b"new", b"delete", b"throw", b"co_return", b"and", b"or", b"not", b"typename", b"template", b"in", b"public", b"private", b"protected"];
+const NOT_TYPES: &[&[u8]] =
+    &[b"return", b"else", b"case", b"goto", b"new", b"delete", b"throw", b"co_return", b"and", b"or", b"not", b"typename", b"template", b"in", b"public", b"private", b"protected"];
 
 #[derive(PartialEq, Clone, Copy)]
 enum Access {
@@ -111,7 +112,7 @@ fn local(ix: &Index, file: u32, offset: usize, name: &str) -> Option<Spot> {
 
 fn template_parameter(ix: &Index, file: u32, offset: usize, name: &str) -> Option<Spot> {
     let f = &ix.files[file as usize];
-    let src = &ix.src(f)[..];
+    let src = ix.src(f);
     let named = |&i: &usize| {
         let before = src[..i].trim_ascii_end();
         let before = before.strip_suffix(b"...").unwrap_or(before).trim_ascii_end();

@@ -101,11 +101,11 @@ fn callers_of(ix: &Index, id: u32) -> usize {
     let instances: FxHashSet<(&str, usize)> = own.iter().flat_map(|&(p, a)| ix.links.pointing_at(p, a)).collect();
     instances.len()
         + ix.exact
-        .uses_of(id)
-        .take(MAX_COUNT)
-        .filter(|u| !own.contains(u))
-        .filter(|&(path, at)| file_of(ix, path).is_some_and(|f| is_call(ix.src(&ix.files[f as usize]), at, word_at(ix.src(&ix.files[f as usize]), at).len())))
-        .count()
+            .uses_of(id)
+            .take(MAX_COUNT)
+            .filter(|u| !own.contains(u))
+            .filter(|&(path, at)| file_of(ix, path).is_some_and(|f| is_call(ix.src(&ix.files[f as usize]), at, word_at(ix.src(&ix.files[f as usize]), at).len())))
+            .count()
 }
 
 fn fun<'a>(ix: &'a Index, s: &'a Sym, id: Option<u32>) -> Fun<'a> {
@@ -116,7 +116,7 @@ fn tidy(scope: &str) -> String {
     scope.split("::").map(|part| if part.starts_with("__anon") { "(anonymous)" } else { part }).collect::<Vec<_>>().join("::")
 }
 
-fn defined<'a>(ix: &'a Index, id: u32) -> Option<&'a Sym> {
+fn defined(ix: &Index, id: u32) -> Option<&Sym> {
     let places = ix.exact.places_of(id);
     let sym_at = |&(path, at): &(&str, usize)| {
         let file = file_of(ix, path)?;
@@ -207,7 +207,8 @@ fn callees<'a>(ix: &'a Index, root: &'a Sym, id: u32) -> (Vec<Edge<'a>>, usize) 
     let Some(at) = named(ix, root) else { return (vec![], 0) };
     let Some((_, from, to)) = body(ix, path, at) else { return (vec![], 0) };
     let src = ix.src(&ix.files[root.file as usize]);
-    let mut found: Vec<(usize, u32, How)> = ix.exact.refs_between(path, from, to).filter(|&(o, t)| o != at && t != id && is_call(src, o, word_at(src, o).len())).map(|(o, t)| (o, t, How::Direct)).collect();
+    let mut found: Vec<(usize, u32, How)> =
+        ix.exact.refs_between(path, from, to).filter(|&(o, t)| o != at && t != id && is_call(src, o, word_at(src, o).len())).map(|(o, t)| (o, t, How::Direct)).collect();
     for (o, to_path, to_at) in ix.links.between(path, from, to) {
         if let Some(t) = ix.exact.symbol_at(to_path, to_at) {
             found.push((o, t, How::Template));

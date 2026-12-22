@@ -1,7 +1,7 @@
-use rayon::prelude::*;
 use crate::clang::{Clang, Cursor, Place};
 use crate::index::{Index, Res};
 use crate::torque::{self, Script};
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::{c_int, c_void};
 use std::fs;
@@ -281,10 +281,12 @@ impl Exact {
             Some(a)
         };
         let word = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
-        let pairs = |b: &[u8]| b.chunks_exact(8).map(|p| (word(&p[..4]), word(&p[4..]))).collect::<Vec<_>>();
-        let counts: Vec<usize> = take(12)?.chunks_exact(4).map(|b| word(b) as usize).collect();
+        let pairs = |b: &[u8]| b.as_chunks::<8>().0.iter().map(|p| (word(&p[..4]), word(&p[4..]))).collect::<Vec<_>>();
+        let counts: Vec<usize> = take(12)?.as_chunks::<4>().0.iter().map(|b| word(b) as usize).collect();
         let symbols = take(counts[1] * 28)?
-            .chunks_exact(28)
+            .as_chunks::<28>()
+            .0
+            .iter()
             .map(|b| {
                 let n = |i: usize| word(&b[i * 4..i * 4 + 4]);
                 Symbol { def: (n(0), n(1)), decl: (n(2), n(3)), twin: n(4), key: n(5) as u64 | (n(6) as u64) << 32 }
@@ -687,13 +689,7 @@ fn instances_of(repo: &Path, builds: &[PathBuf], wanted: &str) -> Res<()> {
 }
 
 fn build_dirs(repo: &Path) -> Res<Vec<PathBuf>> {
-    let mut found: Vec<PathBuf> = fs::read_dir(repo.join("out"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.join("build.ninja").is_file() && p.join("gen").is_dir())
-        .collect();
+    let mut found: Vec<PathBuf> = fs::read_dir(repo.join("out")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.join("build.ninja").is_file() && p.join("gen").is_dir()).collect();
     found.sort_by_key(|p| {
         let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         (!name.ends_with(".index"), !name.starts_with("x64"), !name.contains("debug"), name.len(), name)
@@ -736,11 +732,7 @@ fn units(repo: &Path, out: &Path, wanted: &str) -> Res<Vec<Unit>> {
         return Err(format!("ninja -t compdb em {}: {}", out.display(), String::from_utf8_lossy(&dump.stderr).trim()));
     }
     let list: Vec<Compile> = serde_json::from_slice(&dump.stdout).map_err(|e| format!("ninja -t compdb: {e}"))?;
-    let resources = fs::read_dir(repo.join("third_party/llvm-build/Release+Asserts/lib/clang"))
-        .ok()
-        .and_then(|mut d| d.next()?.ok())
-        .ok_or("o Clang do V8 não está em third_party/llvm-build")?
-        .path();
+    let resources = fs::read_dir(repo.join("third_party/llvm-build/Release+Asserts/lib/clang")).ok().and_then(|mut d| d.next()?.ok()).ok_or("o Clang do V8 não está em third_party/llvm-build")?.path();
     let mut seen = FxHashSet::default();
     let mut units = vec![];
     for c in list {

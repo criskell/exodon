@@ -57,10 +57,7 @@ pub struct Sym {
 
 impl Sym {
     pub fn is_type(&self) -> bool {
-        matches!(
-            self.kind,
-            "class" | "struct" | "union" | "enum" | "typedef" | "torque class" | "torque shape" | "torque struct" | "torque type" | "torque enum"
-        )
+        matches!(self.kind, "class" | "struct" | "union" | "enum" | "typedef" | "torque class" | "torque shape" | "torque struct" | "torque type" | "torque enum")
     }
 }
 
@@ -126,13 +123,7 @@ impl Index {
         ix.set_symbols(syms?);
         ix.exact = Exact::load(&ix, stored);
         ix.links = Links::load(repo, |p, h| Exact::is_current(&ix, p, h));
-        eprintln!(
-            "{} arquivos, {} símbolos, {} referências em {:?}",
-            ix.files.len(),
-            ix.syms.len(),
-            ix.posts.len(),
-            t.elapsed()
-        );
+        eprintln!("{} arquivos, {} símbolos, {} referências em {:?}", ix.files.len(), ix.syms.len(), ix.posts.len(), t.elapsed());
         Ok(ix)
     }
 
@@ -210,8 +201,7 @@ impl Index {
         let mut names: Vec<&[u8]> = parts.iter().flat_map(|p| p.names.iter().copied()).collect();
         names.par_sort_unstable();
         names.dedup();
-        let maps: Vec<Vec<u32>> =
-            parts.par_iter().map(|p| p.names.iter().map(|n| names.binary_search(n).unwrap() as u32).collect()).collect();
+        let maps: Vec<Vec<u32>> = parts.par_iter().map(|p| p.names.iter().map(|n| names.binary_search(n).unwrap() as u32).collect()).collect();
         let mut off = vec![0u32; names.len() + 1];
         for (p, map) in parts.iter().zip(&maps) {
             for &(id, _) in &p.occs {
@@ -240,12 +230,7 @@ impl Index {
         cpp.sort_by_key(|f| std::cmp::Reverse(f.len));
         let batches = rayon::current_num_threads() * 4;
         let (tags, special) = rayon::join(
-            || {
-                (0..batches)
-                    .into_par_iter()
-                    .map(|b| self.ctags(repo, cpp.iter().skip(b).step_by(batches).map(|f| f.path.as_str())))
-                    .collect::<Res<Vec<_>>>()
-            },
+            || (0..batches).into_par_iter().map(|b| self.ctags(repo, cpp.iter().skip(b).step_by(batches).map(|f| f.path.as_str()))).collect::<Res<Vec<_>>>(),
             || {
                 self.files
                     .par_iter()
@@ -396,17 +381,7 @@ fn load(repo: &Path, headers: &[String]) -> Res<(Vec<u8>, Vec<File>)> {
             }
             let end = slot.len() - 1;
             let lines = std::iter::once(0).chain(memchr::memchr_iter(b'\n', &slot[..end]).map(|i| i as u32 + 1)).collect();
-            Some(File {
-                path: p.to_string(),
-                start,
-                len: slot.len() as u32,
-                lines,
-                lang: lang_of(p),
-                indexed: v8::is_indexed(p),
-                arch: v8::arch_of(p),
-                test: v8::is_test(p),
-                layer: v8::layer_of(p),
-            })
+            Some(File { path: p.to_string(), start, len: slot.len() as u32, lines, lang: lang_of(p), indexed: v8::is_indexed(p), arch: v8::arch_of(p), test: v8::is_test(p), layer: v8::layer_of(p) })
         })
         .collect();
     Ok((blob, files))
@@ -427,17 +402,16 @@ pub fn base_names(bases: &str) -> Vec<&str> {
         }
     }
     parts.push(&bases[start..]);
-    parts.into_iter().filter_map(|part| {
-        let part = part.trim().trim_start_matches("virtual ").trim_start_matches("public ").trim_start_matches("protected ").trim_start_matches("private ").trim();
-        let (head, args) = part.split_once('<').unwrap_or((part, ""));
-        let head = head.trim();
-        let name = if head.rsplit("::").next().is_some_and(|h| h.starts_with("TorqueGenerated")) {
-            base_names(args.strip_suffix('>').unwrap_or(args)).pop()?
-        } else {
-            head.rsplit("::").next()?
-        };
-        (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')).then_some(name)
-    }).collect()
+    parts
+        .into_iter()
+        .filter_map(|part| {
+            let part = part.trim().trim_start_matches("virtual ").trim_start_matches("public ").trim_start_matches("protected ").trim_start_matches("private ").trim();
+            let (head, args) = part.split_once('<').unwrap_or((part, ""));
+            let head = head.trim();
+            let name = if head.rsplit("::").next().is_some_and(|h| h.starts_with("TorqueGenerated")) { base_names(args.strip_suffix('>').unwrap_or(args)).pop()? } else { head.rsplit("::").next()? };
+            (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')).then_some(name)
+        })
+        .collect()
 }
 
 pub fn is_macro_name(s: &[u8]) -> bool {

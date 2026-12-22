@@ -1,13 +1,13 @@
+mod calls;
 mod clang;
 mod exact;
-mod index;
 mod history;
-mod calls;
+mod index;
 mod infer;
-mod run;
 mod instances;
 mod lexer;
 mod macros;
+mod run;
 mod search;
 mod torque;
 mod v8;

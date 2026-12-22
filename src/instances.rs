@@ -86,8 +86,8 @@ impl Links {
             Some(a)
         };
         let word = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
-        let counts: Vec<usize> = take(12)?.chunks_exact(4).map(|b| word(b) as usize).collect();
-        let links = take(counts[2] * 20)?.chunks_exact(20).map(|b| {
+        let counts: Vec<usize> = take(12)?.as_chunks::<4>().0.iter().map(|b| word(b) as usize).collect();
+        let links = take(counts[2] * 20)?.as_chunks::<20>().0.iter().map(|b| {
             let n = |i: usize| word(&b[i * 4..i * 4 + 4]);
             ((n(0), n(1)), (n(2), n(3)), n(4))
         });
@@ -176,7 +176,8 @@ impl Reading {
                 continue;
             }
             let starts = i == 0 || matches!(s[i - 1], b'<' | b' ' | b'=');
-            if starts && (b == b'.' || b == b'/' || b == b'<' && s[i..].starts_with(b"<scratch") || s[i..].starts_with(b"line:") || s[i..].starts_with(b"col:"))
+            if starts
+                && (b == b'.' || b == b'/' || b == b'<' && s[i..].starts_with(b"<scratch") || s[i..].starts_with(b"line:") || s[i..].starts_with(b"col:"))
                 && let Some((loc, used)) = self.place(&s[i..])
             {
                 if depth > 0 {
@@ -294,9 +295,13 @@ fn in_define(text: &[u8], mut start: usize) -> bool {
     }
 }
 
+type Text = (Vec<u8>, Vec<u32>);
+type Found = (String, u32, String, u32, u32);
+type State = (Links, FxHashMap<String, u32>, FxHashMap<(Spot, Spot), u32>, usize);
+
 struct Texts {
     repo: PathBuf,
-    starts: FxHashMap<String, Option<(Vec<u8>, Vec<u32>)>>,
+    starts: FxHashMap<String, Option<Text>>,
 }
 
 impl Texts {
@@ -312,7 +317,7 @@ impl Texts {
     }
 }
 
-fn read_unit(unit: &Unit, repo: &Path, out: &Path) -> Res<Vec<(String, u32, String, u32, u32)>> {
+fn read_unit(unit: &Unit, repo: &Path, out: &Path) -> Res<Vec<Found>> {
     let mut child = Command::new(&unit.compiler)
         .args(&unit.args)
         .args(["-fsyntax-only", "-fno-color-diagnostics", "-Xclang", "-ast-dump"])
@@ -347,9 +352,7 @@ fn read_unit(unit: &Unit, repo: &Path, out: &Path) -> Res<Vec<(String, u32, Stri
         }
         let line_start = text[..at as usize].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
         let window = &text[line_start..(at as usize + name.len()).min(text.len())];
-        let Some(column) = memchr::memmem::rfind_iter(window, name.as_bytes()).find(|&i| {
-            (i == 0 || !is_word(window[i - 1])) && window.get(i + name.len()).is_none_or(|&b| !is_word(b))
-        }) else {
+        let Some(column) = memchr::memmem::rfind_iter(window, name.as_bytes()).find(|&i| (i == 0 || !is_word(window[i - 1])) && window.get(i + name.len()).is_none_or(|&b| !is_word(b))) else {
             continue;
         };
         if !instance && !in_define(text, line_start) && !in_macro_call(&text[line_start..line_start + column]) {
@@ -381,7 +384,7 @@ pub fn build(repo: &Path, out: &Path, units: Vec<Unit>) -> Res<()> {
     let merged: FxHashMap<(Spot, Spot), u32> = known.links.iter().map(|l| ((l.0, l.1), l.2)).collect();
     file_ids.shrink_to_fit();
     let state = Mutex::new((known, file_ids, merged, 0usize));
-    let save = |state: &mut (Links, FxHashMap<String, u32>, FxHashMap<(Spot, Spot), u32>, usize)| -> Res<()> {
+    let save = |state: &mut State| -> Res<()> {
         let (known, _, merged, _) = state;
         known.links = merged.iter().map(|(k, n)| (k.0, k.1, *n)).collect();
         known.links.sort_unstable();
@@ -475,7 +478,13 @@ mod tests {
 
     #[test]
     fn links_survive_the_disk() {
-        let links = Links { files: vec![("src/a.h".into(), 1), ("src/b.h".into(), 2)], units: vec![("src/a.cc".into(), 3)], links: vec![((0, 5), (1, 9), 4)], by_path: FxHashMap::default(), by_target: vec![] };
+        let links = Links {
+            files: vec![("src/a.h".into(), 1), ("src/b.h".into(), 2)],
+            units: vec![("src/a.cc".into(), 3)],
+            links: vec![((0, 5), (1, 9), 4)],
+            by_path: FxHashMap::default(),
+            by_target: vec![],
+        };
         let back = Links::decode(&links.encode()).unwrap();
         assert_eq!((back.files, back.units, back.links), (links.files, links.units, links.links));
     }

@@ -152,7 +152,9 @@ pub fn native<'a>(ix: &'a Index, path: &str, offset: usize, name: &str) -> Optio
         return None;
     }
     let owner = head.trim_end().strip_suffix("::").and_then(|h| h.rsplit(|c: char| !c.is_alphanumeric() && c != '_').next()).unwrap_or("CodeStubAssembler");
-    let find = |name: &str, fits: &dyn Fn(&Sym) -> bool| ix.defs_of(name).filter(|s| fits(s) && !ix.files[s.file as usize].test && !ix.path(s).ends_with(".tq")).min_by_key(|s| (s.decl, ix.files[s.file as usize].foreign()));
+    let find = |name: &str, fits: &dyn Fn(&Sym) -> bool| {
+        ix.defs_of(name).filter(|s| fits(s) && !ix.files[s.file as usize].test && !ix.path(s).ends_with(".tq")).min_by_key(|s| (s.decl, ix.files[s.file as usize].foreign()))
+    };
     match () {
         _ if words.contains(&"runtime") => find(&format!("Runtime_{name}"), &|_| true),
         _ if words.contains(&"builtin") => find(name, &|s| s.kind == "builtin").or_else(|| find(&format!("Generate_{name}"), &|_| true)),

@@ -5,8 +5,8 @@ use crate::macros;
 use crate::torque;
 use crate::v8;
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
 use regex::bytes::RegexBuilder;
+use rustc_hash::FxHashSet;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 
@@ -33,9 +33,7 @@ pub enum Click<'a> {
 }
 
 pub fn spots(line: &[u8], w: &Where) -> Vec<usize> {
-    let mut places: Vec<usize> = memchr::memmem::find_iter(line, &w.name)
-        .filter(|&i| word_at(line, i).len() == w.name.len() && (i == 0 || !is_word(line[i - 1])))
-        .collect();
+    let mut places: Vec<usize> = memchr::memmem::find_iter(line, &w.name).filter(|&i| word_at(line, i).len() == w.name.len() && (i == 0 || !is_word(line[i - 1]))).collect();
     if let Some(col) = w.col {
         places.sort_by_key(|i| i.abs_diff(col));
         places.truncate(1);
@@ -391,7 +389,7 @@ fn around(ix: &Index, s: &Sym, term: &str) -> Option<i32> {
 
 fn by_words<'a>(ix: &'a Index, words: &[&str]) -> Vec<(i32, &'a Sym)> {
     let joined = words.concat();
-    let by_name = |(i, low): (usize, &Box<str>)| {
+    let by_name = |(i, low): (usize, &str)| {
         let name = &ix.sym_names[i];
         let found: Vec<_> = words.iter().map(|w| term_in(w.as_bytes(), name.as_bytes(), low.as_bytes())).collect();
         if found.iter().all(Option::is_none) {
@@ -410,7 +408,7 @@ fn by_words<'a>(ix: &'a Index, words: &[&str]) -> Vec<(i32, &'a Sym)> {
         }
         Some((n + popularity(ix, name), i, found))
     };
-    let names: Vec<_> = ix.sym_lower.par_iter().enumerate().with_min_len(4096).filter_map(by_name).collect();
+    let names: Vec<_> = ix.sym_lower.par_iter().enumerate().with_min_len(4096).map(|(i, l)| (i, &**l)).filter_map(by_name).collect();
     names
         .par_iter()
         .flat_map_iter(|(n, i, found)| {
@@ -445,14 +443,14 @@ fn by_typo<'a>(ix: &'a Index, q: &str) -> Vec<(i32, &'a Sym)> {
         4..8 => 1,
         _ => 2,
     };
-    let near = |(i, low): (usize, &Box<str>)| {
+    let near = |(i, low): (usize, &str)| {
         let far = typo_distance(q.as_bytes(), low.as_bytes());
         (low.len() + allowed >= q.len() && far <= allowed).then(|| {
             let s = ix.defs_of(&ix.sym_names[i]).max_by_key(|s| weight(ix, s))?;
             Some((1000 - 200 * far as i32 - low.len().abs_diff(q.len()) as i32 * 8 + popularity(ix, &s.name) + weight(ix, s), s))
         })?
     };
-    ix.sym_lower.par_iter().enumerate().with_min_len(4096).filter_map(near).collect()
+    ix.sym_lower.par_iter().enumerate().with_min_len(4096).map(|(i, l)| (i, &**l)).filter_map(near).collect()
 }
 
 pub fn symbols<'a>(ix: &'a Index, q: &str, limit: usize) -> Vec<&'a Sym> {
@@ -485,12 +483,12 @@ pub fn symbols<'a>(ix: &'a Index, q: &str, limit: usize) -> Vec<&'a Sym> {
 }
 
 fn by_name<'a>(ix: &'a Index, q: &str, limit: usize) -> Vec<(i32, &'a Sym)> {
-    let score = |(i, low): (usize, &Box<str>)| {
+    let score = |(i, low): (usize, &str)| {
         let name = &ix.sym_names[i];
         let n = if is_initials(q, name) { Some(1450 - name.len() as i32) } else { fuzzy(q, name, low) };
         Some((n? + popularity(ix, name), i))
     };
-    let mut names: Vec<(i32, usize)> = ix.sym_lower.par_iter().enumerate().with_min_len(4096).filter_map(score).collect();
+    let mut names: Vec<(i32, usize)> = ix.sym_lower.par_iter().enumerate().with_min_len(4096).map(|(i, l)| (i, &**l)).filter_map(score).collect();
     let by = |a: &(i32, usize)| (Reverse(a.0), a.1);
     let keep = limit * 8;
     if names.len() > keep {
@@ -731,12 +729,7 @@ pub fn text<'a>(ix: &'a Index, q: &Query) -> Result<Hits<'a>, String> {
             && (t.exts.is_empty() || t.exts.iter().any(|e| path.ends_with(e)))
     };
     let pattern = if q.re { t.words.clone() } else { regex::escape(&t.words) };
-    let re = RegexBuilder::new(&pattern)
-        .case_insensitive(!t.case.unwrap_or(q.case))
-        .multi_line(true)
-        .unicode(false)
-        .build()
-        .map_err(|e| e.to_string())?;
+    let re = RegexBuilder::new(&pattern).case_insensitive(!t.case.unwrap_or(q.case)).multi_line(true).unicode(false).build().map_err(|e| e.to_string())?;
     let found = ix
         .files
         .par_iter()

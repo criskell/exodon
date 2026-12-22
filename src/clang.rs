@@ -129,11 +129,7 @@ impl Clang {
             let mut unit = std::ptr::null_mut();
             let options = KEEP_GOING | PREPROCESSING_RECORD;
             let code = (self.clang_parseTranslationUnit2)(index, name.as_ptr(), argv.as_ptr(), argv.len() as c_int, std::ptr::null(), 0, options, &mut unit);
-            let out = if unit.is_null() {
-                Err(format!("{file}: o Clang falhou com o código {code}"))
-            } else {
-                Ok(work((self.clang_getTranslationUnitCursor)(unit), self.errors(unit)))
-            };
+            let out = if unit.is_null() { Err(format!("{file}: o Clang falhou com o código {code}")) } else { Ok(work((self.clang_getTranslationUnitCursor)(unit), self.errors(unit))) };
             if !unit.is_null() {
                 (self.clang_disposeTranslationUnit)(unit);
             }

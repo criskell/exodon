@@ -83,11 +83,7 @@ pub fn arch_siblings(ix: &Index, f: &File) -> Vec<(&'static str, String)> {
     if f.arch.is_empty() {
         return vec![];
     }
-    let out: Vec<_> = ARCHES
-        .iter()
-        .map(|&b| (b, f.path.replace(f.arch, b)))
-        .filter(|(_, q)| ix.by_path.contains_key(q))
-        .collect();
+    let out: Vec<_> = ARCHES.iter().map(|&b| (b, f.path.replace(f.arch, b))).filter(|(_, q)| ix.by_path.contains_key(q)).collect();
     if out.len() < 2 { vec![] } else { out }
 }
 
@@ -97,11 +93,7 @@ pub fn stem(p: &str) -> &str {
 }
 
 pub fn companions(ix: &Index, p: &str) -> Vec<(&'static str, String)> {
-    let out: Vec<_> = [".h", "-inl.h", ".cc", ".tq"]
-        .into_iter()
-        .map(|suffix| (suffix, format!("{}{suffix}", stem(p))))
-        .filter(|(_, q)| ix.by_path.contains_key(q))
-        .collect();
+    let out: Vec<_> = [".h", "-inl.h", ".cc", ".tq"].into_iter().map(|suffix| (suffix, format!("{}{suffix}", stem(p)))).filter(|(_, q)| ix.by_path.contains_key(q)).collect();
     if out.len() < 2 { vec![] } else { out }
 }
 
@@ -120,9 +112,15 @@ macro_rules! re {
     };
 }
 re!(MACRO_DEF, r"(?m)^(TF_BUILTIN|TS_BUILTIN|BUILTIN_NO_RCS|BUILTIN|RUNTIME_FUNCTION_RETURN_PAIR|RUNTIME_FUNCTION|IGNITION_HANDLER_TS|IGNITION_HANDLER)\(\s*(\w+)");
-re!(FLAG_DEF, r"(?m)^\s*DEFINE_(?:BOOL|BOOL_READONLY|DEBUG_BOOL|MAYBE_BOOL|INT|UINT|UINT64|SIZE_T|FLOAT|STRING|DEVELOPER_FLAG|EXPERIMENTAL_FEATURE|UNSAFE_FLAG|VERIFICATION_FLAG|SLOW_TRACING_BOOL|PERF_PROF_BOOL)\(\s*(\w+)");
+re!(
+    FLAG_DEF,
+    r"(?m)^\s*DEFINE_(?:BOOL|BOOL_READONLY|DEBUG_BOOL|MAYBE_BOOL|INT|UINT|UINT64|SIZE_T|FLOAT|STRING|DEVELOPER_FLAG|EXPERIMENTAL_FEATURE|UNSAFE_FLAG|VERIFICATION_FLAG|SLOW_TRACING_BOOL|PERF_PROF_BOOL)\(\s*(\w+)"
+);
 re!(BYTECODE_DEF, r"(?m)^\s+V(?:_TSA)?\((\w+),[\s\\]*ImplicitRegisterUse::");
-re!(TORQUE_DEF, r"(?m)^[ \t]*((?:(?:extern|transitioning|javascript|export|@\w+(?:\([^)\n]*\))?)\s+)*)(builtin|macro|runtime|intrinsic|class|shape|struct|bitfield struct|type|enum|const|namespace)\s+(?:(\w+)::)?([%\w]+)");
+re!(
+    TORQUE_DEF,
+    r"(?m)^[ \t]*((?:(?:extern|transitioning|javascript|export|@\w+(?:\([^)\n]*\))?)\s+)*)(builtin|macro|runtime|intrinsic|class|shape|struct|bitfield struct|type|enum|const|namespace)\s+(?:(\w+)::)?([%\w]+)"
+);
 
 fn text(b: &[u8]) -> Box<str> {
     String::from_utf8_lossy(b).into()
@@ -204,15 +202,7 @@ fn torque_symbols(f: &File, original: &[u8]) -> Vec<Sym> {
         if kind == "namespace" {
             open.push((name.clone(), end));
         }
-        out.push(Sym {
-            name,
-            kind,
-            scope,
-            line,
-            end,
-            decl: may_extern && memmem::find(&c[1], b"extern").is_some(),
-            ..Sym::default()
-        });
+        out.push(Sym { name, kind, scope, line, end, decl: may_extern && memmem::find(&c[1], b"extern").is_some(), ..Sym::default() });
     }
     out
 }
@@ -355,28 +345,18 @@ fn maglev_trail(ix: &Index, x: &str) -> Option<Trail> {
 }
 
 fn turboshaft_trail(ix: &Index, x: &str) -> Option<Trail> {
-    let op = ix
-        .defs_of(&format!("{x}Op"))
-        .find(|s| s.kind == "struct" && ix.path(s).starts_with("src/compiler/turboshaft/"))?;
+    let op = ix.defs_of(&format!("{x}Op")).find(|s| s.kind == "struct" && ix.path(s).starts_with("src/compiler/turboshaft/"))?;
     let mut steps = vec![step(ix, "Operação", "struct na IR", op)];
     for (pre, label) in [("Reduce", "Reducer"), ("ReduceInputGraph", "Grafo de entrada")] {
         steps.extend(ix.defs_of(&format!("{pre}{x}")).filter(|s| !s.decl).map(|s| step(ix, label, last_scope(&s.scope), s)));
     }
-    steps.extend(
-        methods(ix, &format!("Visit{x}"), "InstructionSelector")
-            .filter(|s| !file(ix, s).foreign())
-            .map(|s| step(ix, "Seleção", file(ix, s).arch, s)),
-    );
+    steps.extend(methods(ix, &format!("Visit{x}"), "InstructionSelector").filter(|s| !file(ix, s).foreign()).map(|s| step(ix, "Seleção", file(ix, s).arch, s)));
     Some(Trail { title: format!("Operação Turboshaft {x}"), steps })
 }
 
 fn builtin_trail(ix: &Index, x: &str) -> Option<Trail> {
     let generate = format!("Generate_{x}");
-    let bodies: Vec<_> = ix
-        .defs_of(x)
-        .filter(|s| s.kind.starts_with("builtin") && !s.decl)
-        .chain(ix.defs_of(&generate).filter(|s| !s.decl && !file(ix, s).foreign()))
-        .collect();
+    let bodies: Vec<_> = ix.defs_of(x).filter(|s| s.kind.starts_with("builtin") && !s.decl).chain(ix.defs_of(&generate).filter(|s| !s.decl && !file(ix, s).foreign())).collect();
     if bodies.is_empty() {
         return None;
     }

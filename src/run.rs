@@ -7,16 +7,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const D8: &str = "out/d8.release/d8";
-const FLAGS: &[&str] = &[
-    "--print-bytecode",
-    "--print-maglev-graph",
-    "--print-maglev-code",
-    "--print-opt-code",
-    "--trace-opt",
-    "--trace-deopt",
-    "--no-concurrent-recompilation",
-    "--max-old-space-size=256",
-];
+const FLAGS: &[&str] =
+    &["--print-bytecode", "--print-maglev-graph", "--print-maglev-code", "--print-opt-code", "--trace-opt", "--trace-deopt", "--no-concurrent-recompilation", "--max-old-space-size=256"];
 const DEADLINE: Duration = Duration::from_secs(10);
 const MAX_OUTPUT: usize = 4 << 20;
 const MAX_CODE: usize = 200 << 10;
@@ -196,7 +188,8 @@ pub fn sections(text: &str) -> Vec<Section> {
             continue;
         }
         let last = lines.last_mut().unwrap();
-        if last.0 == Kind::Turbofan && last.1.is_empty()
+        if last.0 == Kind::Turbofan
+            && last.1.is_empty()
             && let Some(name) = line.strip_prefix("name = ")
         {
             last.1 = name.trim().to_string();

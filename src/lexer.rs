@@ -176,11 +176,7 @@ pub fn lex(src: &[u8], lang: Lang, mut emit: impl FnMut(usize, usize, u32)) {
                 i = j;
             }
             b'"' | b'\'' | b'`' if c == b'"' || c == b'\'' && lang != Lang::Asm || c == b'`' && lang == Lang::Js => {
-                let j = if hash && at(i + 1) == c && at(i + 2) == c {
-                    memmem::find(&src[i + 3..], &[c, c, c]).map_or(n, |k| i + k + 6)
-                } else {
-                    string_end(src, i, c == b'`')
-                };
+                let j = if hash && at(i + 1) == c && at(i + 2) == c { memmem::find(&src[i + 3..], &[c, c, c]).map_or(n, |k| i + k + 6) } else { string_end(src, i, c == b'`') };
                 emit(i, j, STRING);
                 i = j;
             }
