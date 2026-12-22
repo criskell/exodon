@@ -11,6 +11,7 @@ interface Run {
   sections: { kind: string; title: string; text: string }[];
   names: Record<string, Spot>;
   reasons: Record<string, Spot>;
+  roles: Record<string, (Spot & { role: string })[]>;
   timeout: boolean;
 }
 
@@ -47,6 +48,18 @@ test('what a script prints is kept apart from its bytecode', async t => {
   assert.deepEqual(result.sections.map(s => s.kind), ['bytecode', 'output']);
   assert.equal(result.sections[1]?.text.trim(), 'hr/');
   assert.ok(!result.sections[0]?.text.trimEnd().endsWith('\nhr/'));
+});
+
+test('each bytecode leads to the code that runs it in every tier, and each node to its codegen', async t => {
+  const result = await run(t, HOT);
+  if (!result) return;
+  const roles = (name: string) => Object.fromEntries((result.roles[name] ?? []).map(r => [r.role, r.path]));
+  assert.deepEqual(roles('Add'), {
+    ignition: 'src/interpreter/interpreter-generator.cc',
+    maglev: 'src/maglev/maglev-graph-builder.cc',
+    turbofan: 'src/compiler/bytecode-graph-builder.cc',
+  });
+  assert.deepEqual(roles('Int32AddWithOverflow'), { codegen: 'src/maglev/x64/maglev-ir-x64.cc' });
 });
 
 test('a script that never ends is stopped', async t => {
