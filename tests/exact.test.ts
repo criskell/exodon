@@ -85,6 +85,14 @@ const CLICKS = [
     to: 'src/base/template-meta-programming/list.h',
     line: /template <typename\.\.\. Ts, template <typename> typename P>/,
   },
+  {
+    title: 'a flag the build defines opens the line in BUILD.gn that sets it',
+    from: '#if V8_ENABLE_WEBASSEMBLY',
+    file: 'src/heap/factory.h',
+    word: 'V8_ENABLE_WEBASSEMBLY',
+    to: 'BUILD.gn',
+    line: /defines \+= \[ "V8_ENABLE_WEBASSEMBLY" \]/,
+  },
 ];
 
 for (const { title, from, file, word, to, line } of CLICKS) {
@@ -126,4 +134,12 @@ test('a call inside a template opens what each instance really calls', async t =
   await reader.clickWord(number, 'PreProcessBasicBlock');
   await reader.waitForFile(targets[0].path);
   assert.match(await reader.currentLine(), /PreProcessBasicBlock/);
+});
+
+test('a name born in a macro list is defined by its own entry', async t => {
+  const file = 'src/common/message-template.h';
+  const reader = await openReader(t, '/' + file);
+  const number = await reader.lineOf('T(UnterminatedRegExp,');
+  const targets = await reader.definitionOf(file, number, 'UnterminatedRegExp');
+  assert.deepEqual(targets.map(d => [d.path, d.line, d.exact]), [[file, number, true]]);
 });
