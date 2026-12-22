@@ -36,7 +36,7 @@ test('hovering a name shows a card that stays while the pointer is on it', async
 
   await page.mouse.move(x, y);
   await page.waitForSelector('#card:not([hidden])');
-  assert.match(await page.textContent('#card') ?? '', /ToObject_Inline/);
+  assert.match((await page.textContent('#card')) ?? '', /ToObject_Inline/);
 
   const card = (await page.locator('#card').boundingBox())!;
   await page.mouse.move(x, card.y + 20, { steps: 4 });
@@ -76,7 +76,7 @@ test('companion files are listed and O cycles through them', async t => {
 
 test('architecture variants are listed', async t => {
   const { page } = await openReader(t, '/src/compiler/backend/x64/code-generator-x64.cc');
-  assert.ok(await page.locator('#arch option').count() >= 8);
+  assert.ok((await page.locator('#arch option').count()) >= 8);
 });
 
 test('GitHub paths open the same file', async t => {

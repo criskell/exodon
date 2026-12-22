@@ -6,24 +6,24 @@ test('a folder lists its files, with or without the trailing slash', async t => 
   for (const url of ['/src/maglev/', '/src/maglev']) {
     const { page } = await openReader(t, url);
     assert.equal(await page.textContent('#page h1'), 'maglev');
-    assert.ok(await page.locator('.names li').count() > 20);
+    assert.ok((await page.locator('.names li').count()) > 20);
   }
 });
 
 test('the bytecode page lists every bytecode', async t => {
   const { page } = await openReader(t, '/bytecodes');
-  assert.ok(await page.locator('.names a').count() > 150);
+  assert.ok((await page.locator('.names a').count()) > 150);
 });
 
 test('a plain symbol shows its definitions and uses', async t => {
   const { page } = await openReader(t, '/symbol/Scavenge');
-  assert.ok(await page.locator('#page figure').count() > 0);
-  assert.ok(await page.locator('.hit').count() > 0);
+  assert.ok((await page.locator('#page figure').count()) > 0);
+  assert.ok((await page.locator('.hit').count()) > 0);
 });
 
 test('a missing file says so', async t => {
   const { page } = await openReader(t, '/src/nope.cc');
-  assert.match(await page.textContent('#page h1') ?? '', /não encontrado/);
+  assert.match((await page.textContent('#page h1')) ?? '', /não encontrado/);
 });
 
 test('a folder opens with its essential files and can be sorted by name', async t => {
@@ -36,7 +36,10 @@ test('a folder opens with its essential files and can be sorted by name', async 
 
   await page.click('#tools [data-order="name"]');
   const names = (await inTree()).filter(name => name.startsWith('maglev-'));
-  assert.deepEqual(names.map(name => name.replace(/\..*/, '')), names.map(name => name.replace(/\..*/, '')).toSorted());
+  assert.deepEqual(
+    names.map(name => name.replace(/\..*/, '')),
+    names.map(name => name.replace(/\..*/, '')).toSorted(),
+  );
   assert.notEqual((await files())[1], 'maglev-graph-builder');
 
   await page.reload();
@@ -46,16 +49,23 @@ test('a folder opens with its essential files and can be sorted by name', async 
 test('a slow server never holds the folder back, and the order settles later', async t => {
   const { page } = await openReader(t, '/bytecodes');
   const { promise: gate, resolve: release } = Promise.withResolvers<void>();
-  await page.route(url => url.pathname === '/api/search', async route => {
-    await gate;
-    await route.continue();
-  });
+  await page.route(
+    url => url.pathname === '/api/search',
+    async route => {
+      await gate;
+      await route.continue();
+    },
+  );
   await page.evaluate(() => visit('/src/maglev/'));
   await page.waitForSelector('#listing li');
-  const after = (place: 'tree' | 'list') => page.evaluate(place => {
-    const names = place === 'tree' ? tree.items.filter(x => !x.dir && x.path.startsWith('src/maglev/')).map(x => x.label) : [...document.querySelectorAll('#listing li > a:not(.dir) span')].slice(1).map(x => x.textContent);
-    return names.indexOf('maglev-assembler') < names.indexOf('hamt.h');
-  }, place);
+  const after = (place: 'tree' | 'list') =>
+    page.evaluate(place => {
+      const names =
+        place === 'tree'
+          ? tree.items.filter(x => !x.dir && x.path.startsWith('src/maglev/')).map(x => x.label)
+          : [...document.querySelectorAll('#listing li > a:not(.dir) span')].slice(1).map(x => x.textContent);
+      return names.indexOf('maglev-assembler') < names.indexOf('hamt.h');
+    }, place);
   assert.equal(await after('tree'), false);
   release();
   await page.waitForFunction(() => weights.has('src/maglev/maglev-ir.h'));

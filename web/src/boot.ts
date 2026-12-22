@@ -6,7 +6,7 @@ import { drawHeader } from './reader/Header.tsx';
 import { followOutline } from './reader/outline.ts';
 import { route } from './router.tsx';
 import { drawTree, revealInTree } from './sidebar/tree.ts';
-import { view, head, repo, at } from './state.ts';
+import { at, head, repo, view } from './state.ts';
 import type { Boot } from './types.ts';
 
 export async function boot() {
@@ -27,7 +27,9 @@ export let booted: Promise<void>;
 
 export function launch() {
   addEventListener('focus', async () => {
-    const now = await fetch('/api/head').then(r => r.text()).catch(() => head.peek());
+    const now = await fetch('/api/head')
+      .then(r => r.text())
+      .catch(() => head.peek());
     if (!head.peek() || now === head.peek()) return;
     cache.clear();
     await boot();
@@ -39,6 +41,11 @@ export function launch() {
   document.fonts.load('14px "Geist Mono"').then(() => {
     const old = view.char;
     measure();
-    if (view.file && Math.abs(old - view.char) > .001) { const { range } = view; show(view.file, scrollY); view.range = range; repaintMarks(); }
+    if (view.file && Math.abs(old - view.char) > 0.001) {
+      const { range } = view;
+      show(view.file, scrollY);
+      view.range = range;
+      repaintMarks();
+    }
   });
 }

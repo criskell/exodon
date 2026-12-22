@@ -97,6 +97,8 @@ export function batch(fn: () => void) {
 
 export function computed<T>(fn: () => T): Signal<T> {
   const s = new Signal<T>(undefined as T);
-  effect(() => { s.value = fn(); });
+  effect(() => {
+    s.value = fn();
+  });
   return s;
 }

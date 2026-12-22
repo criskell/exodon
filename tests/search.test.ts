@@ -65,7 +65,7 @@ test('results can be narrowed to one layer', async t => {
   assert.equal(await reader.page.locator('#lines h3').count(), 1);
 });
 
-const chosenLink = async (page: Page) => await page.getAttribute('.chosen', 'href') ?? '';
+const chosenLink = async (page: Page) => (await page.getAttribute('.chosen', 'href')) ?? '';
 
 test('a file and line open together, with a preview first', async t => {
   const reader = await openReader(t, '/src/ic/ic.cc');
@@ -99,7 +99,7 @@ test('colon and Ctrl G jump to a line of the open file, never past its end', asy
   await page.waitForSelector('#peek .aim');
   await page.keyboard.press('Enter');
   await reader.waitForFile('src/ic/ic.cc');
-  assert.equal(await reader.location(), '/src/ic/ic.cc#L' + await page.evaluate(() => view.file!.lines.length));
+  assert.equal(await reader.location(), `/src/ic/ic.cc#L${await page.evaluate(() => view.file!.lines.length)}`);
 });
 
 test('at sign finds a function inside a file', async t => {
@@ -140,8 +140,8 @@ test('brackets step between functions', async t => {
   const next = await line();
   assert.ok(next > 300);
   await page.keyboard.press('[');
-  await page.waitForFunction(next => location.hash !== '#L' + next, next);
-  assert.ok(await line() < next);
+  await page.waitForFunction(next => location.hash !== `#L${next}`, next);
+  assert.ok((await line()) < next);
 });
 
 test('ordinary results preview the chosen one and skip loose matches', async t => {

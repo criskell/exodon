@@ -1,4 +1,4 @@
-import { type Lesson, LESSONS } from '../data/cpp.ts';
+import { LESSONS, type Lesson } from '../data/cpp.ts';
 import type { SourceFile } from '../types.ts';
 import { firstToken, isWord, lineStart } from './code.ts';
 
@@ -8,22 +8,27 @@ export interface Taught {
   len: number;
 }
 
-const KEYWORD = 1, STRING = 2, COMMENT = 3, PREPROC = 5;
+const KEYWORD = 1,
+  STRING = 2,
+  COMMENT = 3,
+  PREPROC = 5;
 const CPP_FILE = /\.(cc|cpp|cxx|c|h|hh|hpp|inc)$/;
 
 export const teaches = (path: string) => CPP_FILE.test(path) || path.startsWith('third_party/libc++/');
 
 function tokenAt(file: SourceFile, offset: number) {
-  const t = firstToken(file, offset) * 2, start = file.tokens[t];
+  const t = firstToken(file, offset) * 2,
+    start = file.tokens[t];
   if (t >= file.tokens.length || start > offset) return null;
   const end = start + (file.tokens[t + 1] >>> 4);
   return offset < end ? { start, end, cls: file.tokens[t + 1] & 15 } : null;
 }
 
-const taught = (key: string, col: number, len: number): Taught | null => LESSONS[key] ? { lesson: LESSONS[key], col, len } : null;
+const taught = (key: string, col: number, len: number): Taught | null => (LESSONS[key] ? { lesson: LESSONS[key], col, len } : null);
 
 function lambdaAt(s: string, i: number): Taught | null {
-  const open = s.lastIndexOf('[', s[i] === '[' ? i : i - 1), close = s.indexOf(']', open);
+  const open = s.lastIndexOf('[', s[i] === '[' ? i : i - 1),
+    close = s.indexOf(']', open);
   if (open < 0 || close < i) return null;
   if (!/^[\s\w&=,*.]*$/.test(s.slice(open + 1, close))) return null;
   if (/[\w)\]>]\s*$/.test(s.slice(0, open))) return null;
@@ -33,14 +38,16 @@ function lambdaAt(s: string, i: number): Taught | null {
 
 export function lessonAt(file: SourceFile, line: number, s: string, i: number): Taught | null {
   if (!teaches(file.path) || i >= s.length) return null;
-  const base = lineStart(file, line), token = tokenAt(file, base + i);
+  const base = lineStart(file, line),
+    token = tokenAt(file, base + i);
   if (token?.cls === STRING || token?.cls === COMMENT) return null;
   if (token?.cls === PREPROC) {
     const text = file.text.slice(token.start, token.end).replace(/\s+/g, '');
     return taught(text, token.start - base, token.end - token.start);
   }
   if (isWord(s[i])) {
-    let a = i, b = i;
+    let a = i,
+      b = i;
     while (isWord(s[a - 1])) a--;
     while (isWord(s[b])) b++;
     const word = s.slice(a, b);
@@ -49,7 +56,7 @@ export function lessonAt(file: SourceFile, line: number, s: string, i: number): 
       if ((word === 'class' || word === 'struct') && /\benum\s+$/.test(s.slice(0, a))) return taught('enum class', a, b - a);
       return taught(word, a, b - a);
     }
-    if ((word === 'move' || word === 'forward') && /(^|[^\w:])std::$/.test(s.slice(0, a))) return taught('std::' + word, a - 5, b - a + 5);
+    if ((word === 'move' || word === 'forward') && /(^|[^\w:])std::$/.test(s.slice(0, a))) return taught(`std::${word}`, a - 5, b - a + 5);
     return null;
   }
   for (const op of ['::', '->', '&&']) {
@@ -63,8 +70,15 @@ export function lessonAt(file: SourceFile, line: number, s: string, i: number): 
 
 export const LessonCard = ({ lesson }: { lesson: Lesson }) => (
   <div class="lesson">
-    <p class="lesson-head"><span>C++</span><code>{lesson.title}</code></p>
+    <p class="lesson-head">
+      <span>C++</span>
+      <code>{lesson.title}</code>
+    </p>
     <p class="lesson-text">{lesson.text}</p>
-    <p><a href={lesson.ref} target="_blank" rel="noreferrer">cppreference</a></p>
+    <p>
+      <a href={lesson.ref} target="_blank" rel="noreferrer">
+        cppreference
+      </a>
+    </p>
   </div>
 );

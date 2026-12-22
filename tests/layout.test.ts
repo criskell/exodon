@@ -12,7 +12,7 @@ test('nothing overflows on a phone', async t => {
 
 test('the sidebar opens as a drawer on a phone', async t => {
   const { page } = await openReader(t, '/', PHONE);
-  assert.ok(!await page.isVisible('#side'));
+  assert.ok(!(await page.isVisible('#side')));
   await page.click('#toggle');
   assert.ok(await page.isVisible('#side'));
 });

@@ -17,7 +17,7 @@ test('history mode names the commit of each line and links its review', async t 
   await page.mouse.move(box.x + 20, box.y + box.height / 2);
   await page.mouse.move(box.x + 24, box.y + box.height / 2, { steps: 2 });
   await page.waitForSelector('#card.committed:not([hidden]) .commit-sum');
-  assert.match(await page.textContent('#card .commit-links code') ?? '', /^[0-9a-f]{11}$/);
+  assert.match((await page.textContent('#card .commit-links code')) ?? '', /^[0-9a-f]{11}$/);
   const links = await page.locator('#card .commit-links a').evaluateAll(as => as.map(a => (a as HTMLAnchorElement).href));
   assert.ok(links.some(href => href.includes('/v8/v8/commit/')));
 

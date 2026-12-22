@@ -6,7 +6,7 @@ const MAP = 'src/objects/map-inl.h';
 const READY = '#calls:not([hidden]):not([aria-busy="true"])';
 
 async function openCalls(t: Parameters<typeof openReader>[0], path: string, text: string, name: string) {
-  const reader = await openReader(t, '/' + path);
+  const reader = await openReader(t, `/${path}`);
   const line = await reader.lineOf(text);
   await reader.goto(`/${path}#L${line}`);
   const { x, y } = await reader.positionOf(line, name);
@@ -20,19 +20,19 @@ test('c over a function opens who calls it, and the keyboard walks the tree to a
   const reader = await openCalls(t, MAP, 'Map::GetBackPointer(', 'GetBackPointer');
   const { page } = reader;
   if (await page.isVisible('#calls .refs-none')) return t.skip('this clone has no exact index');
-  assert.match(await page.textContent('#calls .refs-head code') ?? '', /GetBackPointer/);
+  assert.match((await page.textContent('#calls .refs-head code')) ?? '', /GetBackPointer/);
   assert.equal(await page.getAttribute('.calls-tabs button[data-dir="up"]', 'aria-selected'), 'true');
   const rows = page.locator('.calls-row[aria-level="1"]');
-  assert.ok(await rows.count() > 10);
+  assert.ok((await rows.count()) > 10);
 
   await page.focus('.calls-list');
   const verify = rows.filter({ hasText: 'MapVerify' });
   await verify.click();
   assert.equal(await verify.getAttribute('aria-selected'), 'true');
-  assert.ok(await page.locator('.calls-sites .calls-site').count() > 1);
+  assert.ok((await page.locator('.calls-sites .calls-site').count()) > 1);
 
   const site = page.locator('.calls-site').first();
-  const path = await site.getAttribute('data-path') ?? '';
+  const path = (await site.getAttribute('data-path')) ?? '';
   const target = await site.getAttribute('data-line');
   await page.keyboard.press('Enter');
   await reader.waitForFile(path);
@@ -49,7 +49,7 @@ test('expanding a caller loads its own callers one level deeper', async t => {
   await page.keyboard.press('ArrowRight');
   await page.waitForSelector('.calls-row[aria-level="2"]');
   assert.equal(await parent.getAttribute('aria-expanded'), 'true');
-  assert.equal(await page.locator('.calls-trail button[data-depth]').count() >= 1, true);
+  assert.equal((await page.locator('.calls-trail button[data-depth]').count()) >= 1, true);
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('ArrowLeft');
   await page.waitForSelector('.calls-row[aria-level="2"]', { state: 'detached' });

@@ -1,7 +1,7 @@
 import { chromium } from 'playwright-core';
 import { DESKTOP, LAUNCH, SERVER } from './support/config.ts';
 
-const START = SERVER + '/src/objects/map.h';
+const START = `${SERVER}/src/objects/map.h`;
 
 const browser = await chromium.launch(LAUNCH);
 const page = await browser.newPage({ viewport: DESKTOP });
@@ -26,10 +26,12 @@ const timings = await page.evaluate(async () => {
 
   const frames = [];
   for (let frame = 0; frame < FRAMES; frame++) {
-    frames.push(await time(() => {
-      scrollTo(0, frame * 3000);
-      draw();
-    }));
+    frames.push(
+      await time(() => {
+        scrollTo(0, frame * 3000);
+        draw();
+      }),
+    );
     await new Promise(requestAnimationFrame);
   }
   frames.sort((a, b) => a - b);
@@ -46,9 +48,7 @@ const timings = await page.evaluate(async () => {
 });
 
 await page.goto(START);
-const firstPaint = await page.waitForFunction(
-  () => performance.getEntriesByName('first-contentful-paint')[0]?.startTime,
-).then(handle => handle.jsonValue());
+const firstPaint = await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint')[0]?.startTime).then(handle => handle.jsonValue());
 
 for (const [name, milliseconds] of Object.entries({ ...timings, firstPaint })) {
   console.log(name.padEnd(14), milliseconds.toFixed(1).padStart(6), 'ms');

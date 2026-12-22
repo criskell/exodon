@@ -1,9 +1,9 @@
-import { drawSide } from './Rail.tsx';
-import { tree } from './tree.ts';
 import { sideOpen } from '../state.ts';
 import { $ } from '../ui/dom.ts';
 import { calm } from '../ui/page.ts';
 import { watch } from '../ui/signal.ts';
+import { drawSide } from './Rail.tsx';
+import { tree } from './tree.ts';
 
 export const EASE = 'cubic-bezier(.2, .8, .2, 1)';
 

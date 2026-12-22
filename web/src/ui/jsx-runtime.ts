@@ -1,4 +1,4 @@
-import { Signal, effect } from './signal.ts';
+import { effect, Signal } from './signal.ts';
 
 type Static = Node | string | number | boolean | null | undefined;
 export type Child = Static | Signal<Child> | (() => Child) | Child[];
@@ -27,7 +27,7 @@ const SVG = 'http://www.w3.org/2000/svg';
 const DRAWN = new Set(['svg', 'path', 'circle', 'rect', 'line', 'polyline', 'g']);
 
 const live = (fn: unknown): fn is Signal<unknown> | (() => unknown) => fn instanceof Signal || typeof fn === 'function';
-const read = (v: Signal<unknown> | (() => unknown)) => v instanceof Signal ? v.value : v();
+const read = (v: Signal<unknown> | (() => unknown)) => (v instanceof Signal ? v.value : v());
 
 function bind(node: Node, fn: () => void) {
   let seen = false;
@@ -50,8 +50,10 @@ function nodesOf(child: Child, out: Node[] = []): Node[] {
   if (child === null || child === undefined || child === false || child === true) return out;
   if (Array.isArray(child)) for (const c of child) nodesOf(c, out);
   else if (live(child)) {
-    const start = document.createComment(''), end = document.createComment('');
-    let first: Node[] = [], initial = true;
+    const start = document.createComment(''),
+      end = document.createComment('');
+    let first: Node[] = [],
+      initial = true;
     bind(start, () => {
       const nodes = nodesOf(read(child) as Child);
       if (initial) {
@@ -65,8 +67,7 @@ function nodesOf(child: Child, out: Node[] = []): Node[] {
       for (const n of nodes) parent.insertBefore(n, end);
     });
     out.push(start, ...first, end);
-  }
-  else out.push(child instanceof Node ? child : document.createTextNode(String(child)));
+  } else out.push(child instanceof Node ? child : document.createTextNode(String(child)));
   return out;
 }
 

@@ -87,7 +87,7 @@ export const closest = <T extends Element = HTMLElement>(e: Event | Element | nu
   return node instanceof Element ? node.closest<T>(selector) : null;
 };
 
-export const escapeHTML = (s: string) => s.replace(/[&<>"]/g, c => c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;');
+export const escapeHTML = (s: string) => s.replace(/[&<>"]/g, c => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;'));
 export const baseName = (p: string) => p.slice(p.lastIndexOf('/') + 1);
 export const dirName = (p: string) => p.slice(0, p.lastIndexOf('/') + 1);
-export const urlOf = (path: string, line?: number) => '/' + path.split('/').map(encodeURIComponent).join('/') + (line ? '#L' + line : '');
+export const urlOf = (path: string, line?: number) => `/${path.split('/').map(encodeURIComponent).join('/')}${line ? `#L${line}` : ''}`;

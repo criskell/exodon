@@ -148,16 +148,12 @@ export const ESSENTIALS: Record<string, [name: string, what: string][]> = {
     ['api.cc', 'A implementação da API pública'],
     ['api-natives.cc', 'Cria objetos a partir de templates'],
   ],
-  'src/d8': [
-    ['d8.cc', 'O shell de linha de comando'],
-  ],
+  'src/d8': [['d8.cc', 'O shell de linha de comando']],
   'src/debug': [
     ['debug.cc', 'Breakpoints e execução passo a passo'],
     ['debug-interface.cc', 'A API usada pelo DevTools'],
   ],
-  'src/flags': [
-    ['flag-definitions.h', 'A lista de todas as flags'],
-  ],
+  'src/flags': [['flag-definitions.h', 'A lista de todas as flags']],
   'src/sandbox': [
     ['sandbox.cc', 'Reserva a região isolada de memória'],
     ['external-pointer-table.h', 'Ponteiros para fora da sandbox'],
@@ -184,7 +180,7 @@ export const ESSENTIALS: Record<string, [name: string, what: string][]> = {
     ['v8-runtime-agent-impl.cc', 'Avalia expressões pelo DevTools'],
     ['v8-inspector-impl.cc', 'Ponto de entrada do inspector'],
   ],
-  'include': [
+  include: [
     ['v8-isolate.h', 'A instância do V8 vista por quem a usa'],
     ['v8-local-handle.h', 'As referências Local'],
     ['v8-object.h', 'Objetos JavaScript em C++'],

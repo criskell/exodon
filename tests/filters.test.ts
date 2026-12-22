@@ -21,7 +21,10 @@ test('file and -file pick paths the way Code Search does', async () => {
 
 test('file reaches build files outside src', async () => {
   const hits = await search({ q: 'V8_ENABLE_WEBASSEMBLY file:^BUILD.gn$' });
-  assert.deepEqual(hits.files.map(f => f.path), ['BUILD.gn']);
+  assert.deepEqual(
+    hits.files.map(f => f.path),
+    ['BUILD.gn'],
+  );
 });
 
 test('lang and case narrow the matches', async () => {
@@ -47,7 +50,10 @@ test('only calls leaves out the declaration and the definition', async () => {
 
 test('only definitions finds the body', async () => {
   const defs = await search({ q: NAME, only: 'defs' });
-  assert.deepEqual(defs.files.map(f => f.path), ['src/maglev/maglev-graph-builder.cc']);
+  assert.deepEqual(
+    defs.files.map(f => f.path),
+    ['src/maglev/maglev-graph-builder.cc'],
+  );
   assert.match(lines(defs)[0], /MaglevGraphBuilder::TryBuildPolymorphicPropertyAccess/);
 });
 

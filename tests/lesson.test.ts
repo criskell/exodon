@@ -10,13 +10,13 @@ const LESSONS = [
 
 for (const { title, file, from, word, lesson } of LESSONS) {
   test(title, async t => {
-    const reader = await openReader(t, '/' + file);
+    const reader = await openReader(t, `/${file}`);
     const line = await reader.lineOf(from);
     await reader.goto(`/${file}#L${line}`);
     const { x, y } = await reader.positionOf(line, word);
     await reader.page.mouse.move(x, y);
     await reader.page.waitForSelector('#card.teaching:not([hidden]) .lesson-head code');
-    assert.match(await reader.page.textContent('.lesson-head code') ?? '', new RegExp(lesson.replace(/[[\]&]/g, '\\$&')));
+    assert.match((await reader.page.textContent('.lesson-head code')) ?? '', new RegExp(lesson.replace(/[[\]&]/g, '\\$&')));
   });
 }
 
@@ -26,5 +26,5 @@ test('a comment teaches nothing', async t => {
   const { x, y } = await reader.positionOf(line, '//');
   await reader.page.mouse.move(x + 30, y);
   await reader.page.waitForTimeout(600);
-  assert.ok(!await reader.page.isVisible('#card.teaching'));
+  assert.ok(!(await reader.page.isVisible('#card.teaching')));
 });

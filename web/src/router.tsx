@@ -1,22 +1,22 @@
-import { growMap } from './reader/map.ts';
 import { booted } from './boot.ts';
 import { load } from './model/source.ts';
 import { bytecodes } from './pages/bytecodes.tsx';
-import { lab } from './pages/run.tsx';
 import { directory } from './pages/folder.tsx';
 import { home } from './pages/home.tsx';
+import { lab } from './pages/run.tsx';
 import { symbol } from './pages/symbol.tsx';
 import { hideCard } from './reader/card.tsx';
 import { code, repaintMarks, reveal, show } from './reader/code.ts';
 import { drawHeader } from './reader/Header.tsx';
+import { growMap } from './reader/map.ts';
 import { drawOutline, followOutline } from './reader/outline.ts';
 import { openSearch, results } from './search/search.tsx';
 import { drawSide } from './sidebar/Rail.tsx';
 import { revealInTree } from './sidebar/tree.ts';
-import { dirs, reading, view, begin, stale, sideOpen } from './state.ts';
+import { begin, dirs, reading, sideOpen, stale, view } from './state.ts';
 import type { SourceFile } from './types.ts';
 import { $, baseName, closest, urlOf } from './ui/dom.ts';
-import { drawProgress, page, swap, motion } from './ui/page.ts';
+import { drawProgress, motion, page, swap } from './ui/page.ts';
 
 declare global {
   interface Window {
@@ -51,12 +51,18 @@ export async function go(path: string, line = 0, { replace = false, top, end, re
     await booted;
     if (stale(visit)) return;
     if (dirs().has(path)) return directory(path, top);
-    return page(<><h1>Arquivo não encontrado</h1><p>{path} não existe nesta revisão. Procure pelo nome no topo da página.</p></>, 'Não encontrado');
+    return page(
+      <>
+        <h1>Arquivo não encontrado</h1>
+        <p>{path} não existe nesta revisão. Procure pelo nome no topo da página.</p>
+      </>,
+      'Não encontrado',
+    );
   }
   if (stale(visit)) return;
   if (line) line = Math.min(line, file.lines.length);
   if (end) end = Math.min(end, file.lines.length);
-  const url = urlOf(path, line) + (end && end !== line ? '-L' + end : '');
+  const url = urlOf(path, line) + (end && end !== line ? `-L${end}` : '');
   if (replace) history.replaceState(history.state, '', url);
   else history.pushState(null, '', url);
   const change = () => {
@@ -99,7 +105,8 @@ export function route(state?: Visited | null): unknown {
   if (innerWidth <= 900 && !document.activeElement?.matches('#q')) sideOpen.value = false;
   const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/)?(blob\/[^/]+\/)?/, '');
   const range = /^#L?(\d+)(?:-L?(\d+))?/.exec(location.hash);
-  const top = state?.top, params = Object.fromEntries(new URLSearchParams(location.search));
+  const top = state?.top,
+    params = Object.fromEntries(new URLSearchParams(location.search));
   if (path !== 'search') {
     results.searching = false;
     $('q').value = '';
@@ -124,13 +131,17 @@ export function listenToNavigation() {
     route(e.state);
   });
   history.scrollRestoration = 'manual';
-  addEventListener('scroll', () => {
-    clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(remember, 200);
-    hideCard();
-    followOutline();
-    drawProgress();
-  }, { passive: true });
+  addEventListener(
+    'scroll',
+    () => {
+      clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(remember, 200);
+      hideCard();
+      followOutline();
+      drawProgress();
+    },
+    { passive: true },
+  );
   document.addEventListener('click', e => {
     const a = closest<HTMLAnchorElement>(e, 'a');
     if (!a || a.target || e.ctrlKey || e.metaKey || e.shiftKey || a.origin !== location.origin) return;

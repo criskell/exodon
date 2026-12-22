@@ -8,16 +8,22 @@ test('the lab runs the example and shows every tier of each function', async t =
   const { page } = await openReader(t, '/run');
   await page.waitForSelector(DONE);
   if (await page.isVisible('.lab-status.fail')) return t.skip('this clone has no d8 build');
-  assert.match(await page.textContent('.lab-status') ?? '', /^Rodou em \d+ ms\.$/);
+  assert.match((await page.textContent('.lab-status')) ?? '', /^Rodou em \d+ ms\.$/);
   assert.equal((await page.textContent('.lab-print pre'))?.trim(), 'a1');
 
   const add = page.locator('.lab-fn').filter({ has: page.locator('header h3 code', { hasText: /^add$/ }) });
   assert.equal(await add.locator('.lab-track li.on').count(), 3);
-  assert.match(await add.locator('.lab-track li.back').textContent() ?? '', /^1 desotimiza/);
+  assert.match((await add.locator('.lab-track li.back').textContent()) ?? '', /^1 desotimiza/);
   assert.equal(await add.locator('details.lab-code.k-bytecode').getAttribute('open'), '');
-  assert.match(await add.locator('li.deopt a.reason').getAttribute('href') ?? '', /deoptimize-reason\.h#L\d+$/);
-  assert.equal(await add.locator('details.k-bytecode pre a', { hasText: /^Ldar$/ }).first().getAttribute('href'), '/symbol/Ldar');
-  assert.match(await page.locator('.lab-fn').last().locator('header h3').textContent() ?? '', /Código de topo/);
+  assert.match((await add.locator('li.deopt a.reason').getAttribute('href')) ?? '', /deoptimize-reason\.h#L\d+$/);
+  assert.equal(
+    await add
+      .locator('details.k-bytecode pre a', { hasText: /^Ldar$/ })
+      .first()
+      .getAttribute('href'),
+    '/symbol/Ldar',
+  );
+  assert.match((await page.locator('.lab-fn').last().locator('header h3').textContent()) ?? '', /Código de topo/);
 });
 
 test('typing in the editor stays there and control enter runs it', async t => {

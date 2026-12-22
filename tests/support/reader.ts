@@ -56,10 +56,7 @@ class Reader {
   }
 
   waitForFile(path: string) {
-    return this.page.waitForFunction(
-      path => decodeURIComponent(location.pathname) === '/' + path && view.file?.path === path,
-      path,
-    );
+    return this.page.waitForFunction(path => decodeURIComponent(location.pathname) === `/${path}` && view.file?.path === path, path);
   }
 
   waitForPath(prefix: string) {
@@ -67,10 +64,7 @@ class Reader {
   }
 
   waitForText(selector: string, text: string) {
-    return this.page.waitForFunction(
-      ([selector, text]) => document.querySelector(selector)?.textContent?.toLowerCase().includes(text.toLowerCase()),
-      [selector, text],
-    );
+    return this.page.waitForFunction(([selector, text]) => document.querySelector(selector)?.textContent?.toLowerCase().includes(text.toLowerCase()), [selector, text]);
   }
 
   lineOf(text: string) {
@@ -78,14 +72,17 @@ class Reader {
   }
 
   positionOf(line: number, word: string) {
-    return this.page.evaluate(({ line, word }) => {
-      const box = code.getBoundingClientRect();
-      const column = lineText(view.file!, line).indexOf(word) + 1.5;
-      return {
-        x: box.left + view.gutter + column * view.char - code.scrollLeft,
-        y: box.top + (line - 0.5) * LINE,
-      };
-    }, { line, word });
+    return this.page.evaluate(
+      ({ line, word }) => {
+        const box = code.getBoundingClientRect();
+        const column = lineText(view.file!, line).indexOf(word) + 1.5;
+        return {
+          x: box.left + view.gutter + column * view.char - code.scrollLeft,
+          y: box.top + (line - 0.5) * LINE,
+        };
+      },
+      { line, word },
+    );
   }
 
   definitionOf(path: string, line: number, name: string) {

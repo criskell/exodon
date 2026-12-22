@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test, type TestContext } from 'node:test';
+import { type TestContext, test } from 'node:test';
 import { SERVER } from './support/config.ts';
 import { lineIn } from './support/reader.ts';
 
@@ -40,7 +40,10 @@ test('callers are grouped by the function that calls, with each call site', asyn
   assert.equal(result.root.name, 'GetBackPointer');
   const verify = result.callers.find(e => e.fun.name === 'MapVerify');
   assert.ok(verify && verify.count > 1 && verify.sites.every(s => s.text.includes('GetBackPointer')));
-  assert.equal(result.root.callers, result.callers.filter(e => e.how !== 'value').reduce((n, e) => n + e.count, 0));
+  assert.equal(
+    result.root.callers,
+    result.callers.filter(e => e.how !== 'value').reduce((n, e) => n + e.count, 0),
+  );
   assert.ok(result.callers.every(e => !e.fun.scope.includes('__anon')));
 });
 

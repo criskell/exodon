@@ -41,7 +41,7 @@ export class List<T> {
   set(items: T[], active = -1, keepScroll = false) {
     this.items = items;
     this.active = active;
-    this.inner.style.height = items.length * this.height + 'px';
+    this.inner.style.height = `${items.length * this.height}px`;
     if (!keepScroll) this.host.scrollTop = 0;
     this.render(true);
   }
@@ -67,7 +67,10 @@ export class List<T> {
   }
   activate(i: number, center = false) {
     this.active = i;
-    const top = i * this.height, h = this.host.clientHeight, at = this.host.scrollTop, pad = this.pad?.(i) || 0;
+    const top = i * this.height,
+      h = this.host.clientHeight,
+      at = this.host.scrollTop,
+      pad = this.pad?.(i) || 0;
     if (top < at + pad || top + this.height > at + h) {
       this.host.scrollTop = center ? top - h / 2 : top < at + pad ? top - pad : top + this.height - h;
     }

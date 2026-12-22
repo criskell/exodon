@@ -4,7 +4,9 @@
   "scripts": {
     "test": "node --test",
     "check": "../web/node_modules/.bin/tsrs",
-    "perf": "node performance.ts"
+    "perf": "node performance.ts",
+    "lint": "../web/node_modules/.bin/biome check ..",
+    "format": "../web/node_modules/.bin/biome check --write .."
   },
   "dependencies": {
     "playwright-core": "^1.66.1"

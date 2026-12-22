@@ -1,13 +1,13 @@
+import { listing } from '../pages/folder.tsx';
+import { entitle, markPlace } from '../reader/Header.tsx';
 import { drawMap } from '../reader/map.ts';
 import { drawSide } from '../sidebar/Rail.tsx';
 import { markTiers } from '../sidebar/tree.ts';
 import { head, progress, repo, view } from '../state.ts';
-import { listing } from '../pages/folder.tsx';
-import { entitle, markPlace } from '../reader/Header.tsx';
-import { raw } from './jsx-runtime.ts';
 import { $, baseName } from './dom.ts';
 import { count } from './format.ts';
 import { icon, placeIcon } from './icons.tsx';
+import { raw } from './jsx-runtime.ts';
 
 export const calm = matchMedia('(prefers-reduced-motion: reduce)');
 export let moving: ViewTransition | undefined;
@@ -19,17 +19,37 @@ export function swap(change: () => unknown, kind = motion.next || 'go'): Promise
     return Promise.resolve(change());
   }
   root.dataset.motion = kind;
-  const mine = moving = document.startViewTransition(async () => { await change(); });
+  const mine = (moving = document.startViewTransition(async () => {
+    await change();
+  }));
   mine.ready.catch(() => {});
-  mine.finished.catch(() => {}).then(() => { if (moving === mine) delete root.dataset.motion; });
+  mine.finished
+    .catch(() => {})
+    .then(() => {
+      if (moving === mine) delete root.dataset.motion;
+    });
   return mine.updateCallbackDone;
 }
 
 export const motion = { next: '', shown: false };
 
-const pageIcon = (title: string) => /^\/search/.test(location.pathname) ? icon('lens') : location.pathname === '/bytecodes' ? icon('bytes') : location.pathname === '/run' ? icon('play') : /^\/symbol/.test(location.pathname) ? icon('cube') : placeIcon(title);
+const pageIcon = (title: string) =>
+  /^\/search/.test(location.pathname)
+    ? icon('lens')
+    : location.pathname === '/bytecodes'
+      ? icon('bytes')
+      : location.pathname === '/run'
+        ? icon('play')
+        : /^\/symbol/.test(location.pathname)
+          ? icon('cube')
+          : placeIcon(title);
 
-export function page(body: Node, name?: string, top?: number, trail: string = name ? '<a href="/">v8</a>' : `${count(repo.files.length, 'arquivo', 'arquivos')} na revisão ${head.peek().slice(0, 12)}`) {
+export function page(
+  body: Node,
+  name?: string,
+  top?: number,
+  trail: string = name ? '<a href="/">v8</a>' : `${count(repo.files.length, 'arquivo', 'arquivos')} na revisão ${head.peek().slice(0, 12)}`,
+) {
   $('file').hidden = $('find').hidden = true;
   view.file = null;
   listing.value = '';
@@ -46,7 +66,8 @@ export function page(body: Node, name?: string, top?: number, trail: string = na
 }
 
 export function drawProgress() {
-  const room = document.documentElement.scrollHeight - innerHeight, at = room > 0 ? Math.min(1, scrollY / room) : 0;
+  const room = document.documentElement.scrollHeight - innerHeight,
+    at = room > 0 ? Math.min(1, scrollY / room) : 0;
   $('read').style.transform = `scaleX(${at})`;
   progress.value = room > 0 && view.file ? `${Math.round(at * 100)}% de ${count(view.file.lines.length, 'linha', 'linhas')}` : '';
   drawMap();

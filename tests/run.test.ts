@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test, type TestContext } from 'node:test';
+import { type TestContext, test } from 'node:test';
 import { SERVER } from './support/config.ts';
 
 interface Spot {
@@ -45,7 +45,10 @@ test('bytecodes, Maglev nodes and deopt reasons point into V8', async t => {
 test('what a script prints is kept apart from its bytecode', async t => {
   const result = await run(t, 'print("hr/")');
   if (!result) return;
-  assert.deepEqual(result.sections.map(s => s.kind), ['bytecode', 'output']);
+  assert.deepEqual(
+    result.sections.map(s => s.kind),
+    ['bytecode', 'output'],
+  );
   assert.equal(result.sections[1]?.text.trim(), 'hr/');
   assert.ok(!result.sections[0]?.text.trimEnd().endsWith('\nhr/'));
 });

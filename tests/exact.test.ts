@@ -105,7 +105,7 @@ const CLICKS = [
 
 for (const { title, from, file, word, to, line } of CLICKS) {
   test(title, async t => {
-    const reader = await openReader(t, '/' + file);
+    const reader = await openReader(t, `/${file}`);
     const number = await reader.lineOf(from);
     assert.match(await reader.textOf(number), new RegExp(word));
     const [target] = await reader.definitionOf(file, number, word);
@@ -120,7 +120,7 @@ for (const { title, from, file, word, to, line } of CLICKS) {
 }
 
 test('a local variable opens its own declaration', async t => {
-  const reader = await openReader(t, '/' + BUILDER);
+  const reader = await openReader(t, `/${BUILDER}`);
   const start = await reader.lineOf('MaglevGraphBuilder::BuildContinuationForPolymorphicPropertyLoad(');
   const [target] = await reader.definitionOf(BUILDER, start + 3, 'continuation');
   if (!target?.exact) return t.skip('this clone has no exact index');
@@ -132,7 +132,7 @@ test('a local variable opens its own declaration', async t => {
 
 test('a call inside a template opens what each instance really calls', async t => {
   const file = 'src/maglev/maglev-graph-processor.h';
-  const reader = await openReader(t, '/' + file);
+  const reader = await openReader(t, `/${file}`);
   const number = await reader.lineOf('node_processor_.PreProcessBasicBlock(');
   const targets = await reader.definitionOf(file, number, 'PreProcessBasicBlock');
   if (!targets.some(d => d.path === 'src/maglev/maglev-graph-printer.cc')) return t.skip('this clone has no template instances');
@@ -146,8 +146,11 @@ test('a call inside a template opens what each instance really calls', async t =
 
 test('a name born in a macro list is defined by its own entry', async t => {
   const file = 'src/common/message-template.h';
-  const reader = await openReader(t, '/' + file);
+  const reader = await openReader(t, `/${file}`);
   const number = await reader.lineOf('T(UnterminatedRegExp,');
   const targets = await reader.definitionOf(file, number, 'UnterminatedRegExp');
-  assert.deepEqual(targets.map(d => [d.path, d.line, d.exact]), [[file, number, true]]);
+  assert.deepEqual(
+    targets.map(d => [d.path, d.line, d.exact]),
+    [[file, number, true]],
+  );
 });

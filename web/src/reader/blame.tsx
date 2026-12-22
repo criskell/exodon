@@ -1,12 +1,13 @@
 import { getJSON } from '../model/api.ts';
 import { view } from '../state.ts';
 import type { Blame, Commit, SourceFile } from '../types.ts';
-import { signal } from '../ui/signal.ts';
 import { escapeHTML } from '../ui/dom.ts';
+import { signal } from '../ui/signal.ts';
 import { BLOCK, blocks, regutter } from './code.ts';
 
 export const BLAME = 232;
-const CHUNK = 200, YEARS = 8 * 365 * 86400;
+const CHUNK = 200,
+  YEARS = 8 * 365 * 86400;
 
 interface Known {
   lines: Map<number, Commit>;
@@ -19,27 +20,32 @@ view.blame = blaming.peek();
 
 const MONTH = new Intl.DateTimeFormat('pt-BR', { month: 'short', year: 'numeric' });
 const DAY = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' });
-export const monthOf = (c: Commit) => MONTH.format(c.time * 1000).replace(' de ', ' ').replace('.', '');
+export const monthOf = (c: Commit) =>
+  MONTH.format(c.time * 1000)
+    .replace(' de ', ' ')
+    .replace('.', '');
 export const dayOf = (c: Commit) => DAY.format(c.time * 1000);
 
 const knownOf = (path: string) => {
   let k = known.get(path);
-  if (!k) known.set(path, k = { lines: new Map(), asked: new Set() });
+  if (!k) known.set(path, (k = { lines: new Map(), asked: new Set() }));
   return k;
 };
 
 export const commitAt = (path: string, line: number) => known.get(path)?.lines.get(line);
 
 export function blameHTML(file: SourceFile, first: number, last: number) {
-  const lines = known.get(file.path)?.lines, now = Date.now() / 1000;
+  const lines = known.get(file.path)?.lines,
+    now = Date.now() / 1000;
   let html = '';
   for (let n = first; n <= last; n++) {
     const c = lines?.get(n);
-    if (!c) { html += '<i class="wait"></i>'; continue; }
+    if (!c) {
+      html += '<i class="wait"></i>';
+      continue;
+    }
     const age = Math.min(1, Math.max(0, (now - c.time) / YEARS)).toFixed(2);
-    html += lines!.get(n - 1) === c
-      ? `<i data-l="${n}" class="same" style="--age:${age}"></i>`
-      : `<i data-l="${n}" style="--age:${age}"><b>${escapeHTML(c.author)}</b><time>${monthOf(c)}</time></i>`;
+    html += lines!.get(n - 1) === c ? `<i data-l="${n}" class="same" style="--age:${age}"></i>` : `<i data-l="${n}" style="--age:${age}"><b>${escapeHTML(c.author)}</b><time>${monthOf(c)}</time></i>`;
   }
   return html;
 }
@@ -48,7 +54,8 @@ function repaint(path: string, from: number, to: number) {
   const file = view.file;
   if (!file || file.path !== path || !view.blame) return;
   for (const [b, el] of blocks) {
-    const first = b * BLOCK + 1, last = Math.min(file.lines.length, first + BLOCK - 1);
+    const first = b * BLOCK + 1,
+      last = Math.min(file.lines.length, first + BLOCK - 1);
     if (last < from || first > to + 1) continue;
     const column = el.querySelector('.blame');
     if (column) column.innerHTML = blameHTML(file, first, last);
@@ -56,17 +63,22 @@ function repaint(path: string, from: number, to: number) {
 }
 
 async function ask(file: SourceFile, chunk: number) {
-  const from = chunk * CHUNK + 1, to = Math.min(file.lines.length, from + CHUNK - 1), k = knownOf(file.path);
+  const from = chunk * CHUNK + 1,
+    to = Math.min(file.lines.length, from + CHUNK - 1),
+    k = knownOf(file.path);
   k.asked.add(chunk);
   const got = await getJSON<Blame>('blame', { path: file.path, from, to }).catch(() => null);
-  if (!got) { k.asked.delete(chunk); return; }
+  if (!got) {
+    k.asked.delete(chunk);
+    return;
+  }
   for (const [line, i] of got.lines) k.lines.set(line, got.commits[i]);
   repaint(file.path, from, to);
 }
 
 export function wantBlame(file: SourceFile, fromBlock: number, toBlock: number) {
   const k = knownOf(file.path);
-  const first = Math.max(0, Math.floor(fromBlock * BLOCK / CHUNK) - 1);
+  const first = Math.max(0, Math.floor((fromBlock * BLOCK) / CHUNK) - 1);
   const last = Math.min(Math.floor((file.lines.length - 1) / CHUNK), Math.floor(((toBlock + 1) * BLOCK) / CHUNK) + 1);
   for (let c = first; c <= last; c++) if (!k.asked.has(c)) ask(file, c);
 }
@@ -81,11 +93,20 @@ export function toggleBlame() {
 export const CommitCard = ({ commit }: { commit: Commit }) => (
   <div class="commit">
     <p class="commit-sum">{commit.summary}</p>
-    <p class="commit-meta"><span>{commit.author}</span><time>{dayOf(commit)}</time></p>
+    <p class="commit-meta">
+      <span>{commit.author}</span>
+      <time>{dayOf(commit)}</time>
+    </p>
     <p class="commit-links">
       <code>{commit.hash.slice(0, 11)}</code>
-      {commit.review && <a href={commit.review} target="_blank" rel="noreferrer">Gerrit</a>}
-      <a href={`https://github.com/v8/v8/commit/${commit.hash}`} target="_blank" rel="noreferrer">GitHub</a>
+      {commit.review && (
+        <a href={commit.review} target="_blank" rel="noreferrer">
+          Gerrit
+        </a>
+      )}
+      <a href={`https://github.com/v8/v8/commit/${commit.hash}`} target="_blank" rel="noreferrer">
+        GitHub
+      </a>
     </p>
   </div>
 );

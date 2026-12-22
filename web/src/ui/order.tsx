@@ -5,7 +5,17 @@ import { type Order, order } from '../state.ts';
 import { watch } from './signal.ts';
 
 const Choice = ({ value, label, hint }: { value: Order; label: string; hint?: string }) => (
-  <button data-order={value} aria-pressed={() => order.value === value} title={hint} onClick={() => { order.value = value; }}>{label}</button>
+  <button
+    type="button"
+    data-order={value}
+    aria-pressed={() => order.value === value}
+    title={hint}
+    onClick={() => {
+      order.value = value;
+    }}
+  >
+    {label}
+  </button>
 );
 
 export const OrderSwitch = () => (

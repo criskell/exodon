@@ -14,12 +14,15 @@ test('a link to a line opens with that line on screen', async t => {
 
 test('rendered text matches the source', async t => {
   const { page } = await openReader(t, VISIT_URL);
-  const mismatches = await page.evaluate(() => [...blocks].filter(([block, element]) => {
-    const file = view.file!;
-    const start = lineStart(file, block * 64 + 1);
-    const end = lineStart(file, block * 64 + 65);
-    return element.querySelector('.body pre')!.textContent !== file.text.slice(start, end);
-  }).length);
+  const mismatches = await page.evaluate(
+    () =>
+      [...blocks].filter(([block, element]) => {
+        const file = view.file!;
+        const start = lineStart(file, block * 64 + 1);
+        const end = lineStart(file, block * 64 + 65);
+        return element.querySelector('.body pre')!.textContent !== file.text.slice(start, end);
+      }).length,
+  );
   assert.ok(await page.evaluate(() => blocks.size > 0));
   assert.equal(mismatches, 0);
 });
@@ -65,9 +68,9 @@ test('dragging while scrolling copies across blocks', async t => {
 });
 
 test('the enclosing class stays pinned and the outline follows', async t => {
-  const { page } = await openReader(t, `/src/maglev/maglev-ir.h#L${await lineIn('src/maglev/maglev-ir.h', 'class CheckMaps :') + 25}`);
+  const { page } = await openReader(t, `/src/maglev/maglev-ir.h#L${(await lineIn('src/maglev/maglev-ir.h', 'class CheckMaps :')) + 25}`);
   await page.waitForSelector('#sticky:not([hidden])');
-  assert.match(await page.textContent('#sticky') ?? '', /CheckMaps/);
+  assert.match((await page.textContent('#sticky')) ?? '', /CheckMaps/);
   assert.equal(await page.locator('#outline .on').count(), 1);
 });
 
@@ -82,7 +85,7 @@ test('find in file counts the matches', async t => {
   const { page } = await openReader(t, '/src/objects/map.h#L254');
   await page.keyboard.press('Control+f');
   await page.keyboard.type('instance_size');
-  assert.match(await page.textContent('#find-count') ?? '', /^\d+ de \d+$/);
+  assert.match((await page.textContent('#find-count')) ?? '', /^\d+ de \d+$/);
 });
 
 test('the place being read can be copied, and GitHub opens the same lines', async t => {
@@ -91,11 +94,11 @@ test('the place being read can be copied, and GitHub opens the same lines', asyn
   await page.click('#copy');
   await page.waitForFunction(() => $('copy')?.textContent === 'Copiado');
   assert.equal(await clipboard(), 'src/objects/map.h:254-260');
-  assert.match(await page.getAttribute('#tools .out', 'href') ?? '', /src\/objects\/map\.h#L254-L260$/);
+  assert.match((await page.getAttribute('#tools .out', 'href')) ?? '', /src\/objects\/map\.h#L254-L260$/);
 
   await page.keyboard.press('Escape');
   await page.keyboard.press('y');
-  await page.waitForFunction(async () => await navigator.clipboard.readText() === 'src/objects/map.h');
+  await page.waitForFunction(async () => (await navigator.clipboard.readText()) === 'src/objects/map.h');
 });
 
 test('question mark lists the shortcuts and Escape closes them', async t => {

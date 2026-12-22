@@ -1,18 +1,18 @@
 import { getJSON } from '../model/api.ts';
-import { hideCard } from './card.tsx';
-import { code, locate, repaintMarks } from './code.ts';
 import { go, remember, route } from '../router.tsx';
-import { reading, view, repo } from '../state.ts';
+import { reading, repo, view } from '../state.ts';
 import type { Def, Named, Spot } from '../types.ts';
 import { closest, dirName, urlOf } from '../ui/dom.ts';
 import { symbolURL } from '../ui/format.ts';
+import { hideCard } from './card.tsx';
+import { code, locate, repaintMarks } from './code.ts';
 import { openRefs } from './refs.tsx';
 
-export const columnOf = (at: Spot) => at.col === undefined ? {} : { col: at.col };
+export const columnOf = (at: Spot) => (at.col === undefined ? {} : { col: at.col });
 export async function follow(at: Named, from: string, apart: boolean) {
   let target: string;
   if (at.include) {
-    const path = [at.name, 'include/' + at.name, dirName(from) + at.name, 'src/' + at.name, 'third_party/libc++/src/include/' + at.name].find(p => repo.set.has(p));
+    const path = [at.name, `include/${at.name}`, dirName(from) + at.name, `src/${at.name}`, `third_party/libc++/src/include/${at.name}`].find(p => repo.set.has(p));
     if (!path) return;
     target = urlOf(path);
   } else {
@@ -20,7 +20,7 @@ export async function follow(at: Named, from: string, apart: boolean) {
     const defs = await getJSON<Def[]>('def', { name: at.name, ...where, ...columnOf(at) }).catch((): Def[] => []);
     const here = defs.find(d => d.path === from && d.line === at.line);
     const there = defs.find(d => d !== here);
-    target = there && (!here || here.decl && !there.decl) ? urlOf(there.path, there.line) : symbolURL(at.name, where);
+    target = there && (!here || (here.decl && !there.decl)) ? urlOf(there.path, there.line) : symbolURL(at.name, where);
   }
   if (apart) {
     open(target, '_blank');
@@ -44,7 +44,9 @@ export function listenForLinks() {
     view.selecting = true;
     hideCard();
   });
-  code.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
+  code.addEventListener('mousedown', e => {
+    if (e.button === 1) e.preventDefault();
+  });
   code.addEventListener('auxclick', e => {
     if (e.button !== 1) return;
     const at = locate(e);

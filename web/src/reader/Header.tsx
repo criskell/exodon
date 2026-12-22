@@ -1,14 +1,14 @@
-import { toggleLog } from './log.tsx';
-import { blaming, toggleBlame } from './blame.tsx';
-import { ask } from '../search/ask.ts';
 import { visit } from '../router.tsx';
-import { head, progress, reading, view, enclosing } from '../state.ts';
+import { ask } from '../search/ask.ts';
+import { enclosing, head, progress, reading, view } from '../state.ts';
 import type { SourceFile } from '../types.ts';
 import { $, baseName, urlOf } from '../ui/dom.ts';
 import { crumbs } from '../ui/format.ts';
 import { placeIcon } from '../ui/icons.tsx';
 import { type Child, mount, raw } from '../ui/jsx-runtime.ts';
 import { batch, signal } from '../ui/signal.ts';
+import { blaming, toggleBlame } from './blame.tsx';
+import { toggleLog } from './log.tsx';
 
 type Range = [number, number] | null;
 
@@ -31,7 +31,7 @@ export function entitle(heading: { icon: string; name: string; trail: Child; var
   });
 }
 
-const rangeText = (range: Range, first: string, last: string) => range ? first + range[0] + (range[1] > range[0] ? last + range[1] : '') : '';
+const rangeText = (range: Range, first: string, last: string) => (range ? first + range[0] + (range[1] > range[0] ? last + range[1] : '') : '');
 
 const COPY = '<svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></svg>';
 const DONE = '<svg viewBox="0 0 16 16"><path d="m3 8.5 3.3 3.3L13 4.8"/></svg>';
@@ -41,53 +41,102 @@ export async function copyPlace() {
   await navigator.clipboard.writeText(reading().path + rangeText(view.range, ':', '-'));
   copied.value = true;
   clearTimeout(copiedTimer);
-  copiedTimer = window.setTimeout(() => { copied.value = false; }, 1400);
+  copiedTimer = window.setTimeout(() => {
+    copied.value = false;
+  }, 1400);
 }
 
 export function markPlace() {
-  const now = spot.peek(), path = view.file?.path ?? '', range = view.range;
+  const now = spot.peek(),
+    path = view.file?.path ?? '',
+    range = view.range;
   if (now && now.path === path && now.range?.[0] === range?.[0] && now.range?.[1] === range?.[1]) return;
   spot.value = path ? { path, range: range && [range[0], range[1]] } : null;
 }
 
 const Copy = () => (
-  <button id="copy" title="Copiar a referência (Y)" onClick={copyPlace}
-    html={() => copied.value ? DONE + 'Copiado' : COPY + (spot.value?.range ? `Copiar ${rangeText(spot.value.range, ':', '-')}` : 'Copiar caminho')} />
+  <button
+    type="button"
+    id="copy"
+    title="Copiar a referência (Y)"
+    onClick={copyPlace}
+    html={() => (copied.value ? `${DONE}Copiado` : COPY + (spot.value?.range ? `Copiar ${rangeText(spot.value.range, ':', '-')}` : 'Copiar caminho'))}
+  />
 );
 
 const History = () => (
-  <button id="history" title="Histórico de cada linha (H)" aria-pressed={() => String(blaming.value)} onClick={toggleBlame}
-    html={'<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>Histórico'} />
+  <button
+    type="button"
+    id="history"
+    title="Histórico de cada linha (H)"
+    aria-pressed={() => String(blaming.value)}
+    onClick={toggleBlame}
+    html={'<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>Histórico'}
+  />
 );
 
 const Log = () => (
-  <button id="log-open" title="Commits deste arquivo (L)" onClick={toggleLog}
-    html={'<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v4.3M8 10.2v4.3"/></svg>Commits'} />
+  <button
+    type="button"
+    id="log-open"
+    title="Commits deste arquivo (L)"
+    onClick={toggleLog}
+    html={'<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v4.3M8 10.2v4.3"/></svg>Commits'}
+  />
 );
 
 const GitHub = () => (
   <a class="out" target="_blank" rel="noreferrer" href={() => spot.value && `https://github.com/v8/v8/blob/${head.value}/${spot.value.path}${rangeText(spot.value.range, '#L', '-L')}`}>
-    GitHub<svg viewBox="0 0 16 16"><path d="M5 11 11.5 4.5M6 4h6v6" /></svg>
+    GitHub
+    <svg aria-hidden="true" viewBox="0 0 16 16">
+      <path d="M5 11 11.5 4.5M6 4h6v6" />
+    </svg>
   </a>
 );
 
 const Within = ({ file }: { file: SourceFile }) => (
   <a id="within" href={() => enclosing.value && urlOf(file.path, enclosing.value.line)}>
     {() => {
-      const s = enclosing.value, owner = s?.scope.split('::').pop() ?? '';
-      return s && <>{/^[A-Z]/.test(owner) && owner + '::'}<b>{s.name}</b></>;
+      const s = enclosing.value,
+        owner = s?.scope.split('::').pop() ?? '';
+      return (
+        s && (
+          <>
+            {/^[A-Z]/.test(owner) && `${owner}::`}
+            <b>{s.name}</b>
+          </>
+        )
+      );
     }}
   </a>
 );
 
-const Variants = ({ file }: { file: SourceFile }) => <>
-  {file.companions.length > 0 && <div class="seg">
-    {file.companions.map(([name, path]) => path === file.path ? <b>{name}</b> : <a href={urlOf(path)} title="Trocar (O)">{name}</a>)}
-  </div>}
-  {file.arches.length > 0 && <select id="arch" aria-label="Arquitetura" onChange={e => visit(urlOf((e.currentTarget as unknown as HTMLSelectElement).value))}>
-    {file.arches.map(([name, path]) => <option value={path} selected={path === file.path}>{name}</option>)}
-  </select>}
-</>;
+const Variants = ({ file }: { file: SourceFile }) => (
+  <>
+    {file.companions.length > 0 && (
+      <div class="seg">
+        {file.companions.map(([name, path]) =>
+          path === file.path ? (
+            <b>{name}</b>
+          ) : (
+            <a href={urlOf(path)} title="Trocar (O)">
+              {name}
+            </a>
+          ),
+        )}
+      </div>
+    )}
+    {file.arches.length > 0 && (
+      <select id="arch" aria-label="Arquitetura" onChange={e => visit(urlOf((e.currentTarget as unknown as HTMLSelectElement).value))}>
+        {file.arches.map(([name, path]) => (
+          <option value={path} selected={path === file.path}>
+            {name}
+          </option>
+        ))}
+      </select>
+    )}
+  </>
+);
 
 export function drawHeader(file: SourceFile) {
   const ext = file.companions.find(c => c[1] === file.path)?.[0] || '';
@@ -95,22 +144,43 @@ export function drawHeader(file: SourceFile) {
   entitle({
     icon: placeIcon(file.path),
     name: baseName(file.path).slice(0, ext ? -ext.length : undefined),
-    trail: <>{raw(crumbs(file.path))}<Within file={file} /></>,
+    trail: (
+      <>
+        {raw(crumbs(file.path))}
+        <Within file={file} />
+      </>
+    ),
     variants: <Variants file={file} />,
-    tools: <><History /><Log /><Copy />{() => head.value && <GitHub />}</>,
+    tools: (
+      <>
+        <History />
+        <Log />
+        <Copy />
+        {() => head.value && <GitHub />}
+      </>
+    ),
   });
   markPlace();
 }
 
-export const Header = () => <>
-  <span id="place">{() => raw(place.value)}</span>
-  <div id="who">
-    <div id="title"><strong id="name">{title}</strong><div id="variants">{variants}</div></div>
-    <nav id="crumbs" aria-label="Caminho">{trail}</nav>
-  </div>
-  <button id="percent" title="Ir para uma linha (:)" onClick={() => ask(':')}>{progress}</button>
-  <div id="tools">{tools}</div>
-</>;
+export const Header = () => (
+  <>
+    <span id="place">{() => raw(place.value)}</span>
+    <div id="who">
+      <div id="title">
+        <strong id="name">{title}</strong>
+        <div id="variants">{variants}</div>
+      </div>
+      <nav id="crumbs" aria-label="Caminho">
+        {trail}
+      </nav>
+    </div>
+    <button type="button" id="percent" title="Ir para uma linha (:)" onClick={() => ask(':')}>
+      {progress}
+    </button>
+    <div id="tools">{tools}</div>
+  </>
+);
 
 export function mountHeader() {
   mount($('row'), <Header />);

@@ -40,12 +40,15 @@ export function load(path: string, response?: Promise<Response>): SourceFile | P
     cache.set(path, hit);
     return hit.file ?? hit.promise;
   }
-  const promise = (response || fetch('/api/file?path=' + encodeURIComponent(path)))
+  const promise = (response || fetch(`/api/file?path=${encodeURIComponent(path)}`))
     .then(async r => {
       if (!r.ok) throw new Error('missing');
-      return entry.file = decode(path, await r.arrayBuffer());
+      return (entry.file = decode(path, await r.arrayBuffer()));
     })
-    .catch(e => { cache.delete(path); throw e; });
+    .catch(e => {
+      cache.delete(path);
+      throw e;
+    });
   const entry: Entry = { promise };
   cache.set(path, entry);
   if (cache.size > 48) cache.delete(cache.keys().next().value!);

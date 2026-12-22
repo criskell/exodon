@@ -1,7 +1,9 @@
 "use strict";
 (() => {
   // src/model/api.ts
-  var query = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v !== "" && v !== void 0 && v !== false).map(([k, v]) => [k, String(v)]));
+  var query = (params) => new URLSearchParams(
+    Object.entries(params).filter(([, v]) => v !== "" && v !== void 0 && v !== false).map(([k, v]) => [k, String(v)])
+  );
   async function getJSON(route2, params, signal2) {
     const r = await fetch(`/api/${route2}?${query(params)}`, { signal: signal2 });
     if (!r.ok) throw new Error(await r.text());
@@ -132,11 +134,11 @@
   var escapeHTML = (s) => s.replace(/[&<>"]/g, (c) => c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&quot;");
   var baseName = (p) => p.slice(p.lastIndexOf("/") + 1);
   var dirName = (p) => p.slice(0, p.lastIndexOf("/") + 1);
-  var urlOf = (path, line) => "/" + path.split("/").map(encodeURIComponent).join("/") + (line ? "#L" + line : "");
+  var urlOf = (path, line) => `/${path.split("/").map(encodeURIComponent).join("/")}${line ? `#L${line}` : ""}`;
 
   // src/model/files.ts
   var LIFTED = "src/compiler/turboshaft";
-  var inside = (path, dir) => path === dir || path.startsWith(dir + "/");
+  var inside = (path, dir) => path === dir || path.startsWith(`${dir}/`);
   var within = (path, dir) => inside(path, dir) && (dir !== dirName(LIFTED).slice(0, -1) || !inside(path, LIFTED));
   var HOUSEKEEPING = /^(OWNERS|DEPS|DIR_METADATA|COMMON_OWNERS)$/;
   var FAMILY = /^(.+?)(-inl\.h|\.(?:cc|h|tq|c|cpp))$/;
@@ -199,7 +201,7 @@
       cache.set(path, hit);
       return hit.file ?? hit.promise;
     }
-    const promise = (response || fetch("/api/file?path=" + encodeURIComponent(path))).then(async (r) => {
+    const promise = (response || fetch(`/api/file?path=${encodeURIComponent(path)}`)).then(async (r) => {
       if (!r.ok) throw new Error("missing");
       return entry.file = decode(path, await r.arrayBuffer());
     }).catch((e) => {
@@ -215,167 +217,50 @@
   }
   var loaded = (path) => Promise.resolve(load(path));
 
-  // src/ui/jsx-runtime.ts
-  var SVG = "http://www.w3.org/2000/svg";
-  var DRAWN = /* @__PURE__ */ new Set(["svg", "path", "circle", "rect", "line", "polyline", "g"]);
-  var live = (fn) => fn instanceof Signal || typeof fn === "function";
-  var read = (v) => v instanceof Signal ? v.value : v();
-  function bind(node, fn) {
-    let seen = false;
-    effect((stop) => {
-      if (node.isConnected) seen = true;
-      else if (seen) return stop();
-      fn();
-    });
-  }
-  function setAttribute(el, key, value) {
-    if (key === "html") el.innerHTML = String(value ?? "");
-    else if (key === "hidden" && el instanceof HTMLElement) el.hidden = !!value;
-    else if (key.startsWith("aria-") && value !== null && value !== void 0) el.setAttribute(key, String(value));
-    else if (value === null || value === void 0 || value === false) el.removeAttribute(key);
-    else el.setAttribute(key, value === true ? "" : String(value));
-  }
-  function nodesOf(child, out = []) {
-    if (child === null || child === void 0 || child === false || child === true) return out;
-    if (Array.isArray(child)) for (const c of child) nodesOf(c, out);
-    else if (live(child)) {
-      const start = document.createComment(""), end = document.createComment("");
-      let first = [], initial = true;
-      bind(start, () => {
-        const nodes = nodesOf(read(child));
-        if (initial) {
-          initial = false;
-          first = nodes;
-          return;
-        }
-        const parent = end.parentNode;
-        if (!parent) return;
-        while (start.nextSibling && start.nextSibling !== end) start.nextSibling.remove();
-        for (const n of nodes) parent.insertBefore(n, end);
-      });
-      out.push(start, ...first, end);
-    } else out.push(child instanceof Node ? child : document.createTextNode(String(child)));
-    return out;
-  }
-  function append(parent, child) {
-    for (const n of nodesOf(child)) parent.appendChild(n);
-  }
-  function jsx(type, props) {
-    if (typeof type === "function") return type(props);
-    const el = DRAWN.has(type) ? document.createElementNS(SVG, type) : document.createElement(type);
-    for (const key in props) {
-      const value = props[key];
-      if (key === "children") continue;
-      if (key === "ref") value(el);
-      else if (key[0] === "o" && key[1] === "n" && typeof value === "function") el.addEventListener(key.slice(2).toLowerCase(), value);
-      else if (live(value)) bind(el, () => setAttribute(el, key, read(value)));
-      else setAttribute(el, key, value);
-    }
-    if (props.html === void 0) append(el, props.children);
-    return el;
-  }
-  var jsxs = jsx;
-  function Fragment({ children }) {
-    const fragment = document.createDocumentFragment();
-    append(fragment, children);
-    return fragment;
-  }
-  function raw(html) {
-    const t = document.createElement("template");
-    t.innerHTML = html;
-    return t.content;
-  }
-  function mount(host, node) {
-    host.replaceChildren(node);
-  }
-
-  // src/reader/blame.tsx
-  var BLAME = 232;
-  var CHUNK = 200;
-  var YEARS = 8 * 365 * 86400;
-  var known = /* @__PURE__ */ new Map();
-  var blaming = signal(localStorage.blame === "1");
-  view.blame = blaming.peek();
-  var MONTH = new Intl.DateTimeFormat("pt-BR", { month: "short", year: "numeric" });
-  var DAY = new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "long", year: "numeric" });
-  var monthOf = (c) => MONTH.format(c.time * 1e3).replace(" de ", " ").replace(".", "");
-  var dayOf = (c) => DAY.format(c.time * 1e3);
-  var knownOf = (path) => {
-    let k = known.get(path);
-    if (!k) known.set(path, k = { lines: /* @__PURE__ */ new Map(), asked: /* @__PURE__ */ new Set() });
-    return k;
-  };
-  var commitAt = (path, line) => known.get(path)?.lines.get(line);
-  function blameHTML(file, first, last2) {
-    const lines = known.get(file.path)?.lines, now = Date.now() / 1e3;
-    let html = "";
-    for (let n = first; n <= last2; n++) {
-      const c = lines?.get(n);
-      if (!c) {
-        html += '<i class="wait"></i>';
-        continue;
-      }
-      const age = Math.min(1, Math.max(0, (now - c.time) / YEARS)).toFixed(2);
-      html += lines.get(n - 1) === c ? `<i data-l="${n}" class="same" style="--age:${age}"></i>` : `<i data-l="${n}" style="--age:${age}"><b>${escapeHTML(c.author)}</b><time>${monthOf(c)}</time></i>`;
-    }
-    return html;
-  }
-  function repaint(path, from, to) {
-    const file = view.file;
-    if (!file || file.path !== path || !view.blame) return;
-    for (const [b, el] of blocks) {
-      const first = b * BLOCK + 1, last2 = Math.min(file.lines.length, first + BLOCK - 1);
-      if (last2 < from || first > to + 1) continue;
-      const column = el.querySelector(".blame");
-      if (column) column.innerHTML = blameHTML(file, first, last2);
-    }
-  }
-  async function ask(file, chunk) {
-    const from = chunk * CHUNK + 1, to = Math.min(file.lines.length, from + CHUNK - 1), k = knownOf(file.path);
-    k.asked.add(chunk);
-    const got = await getJSON("blame", { path: file.path, from, to }).catch(() => null);
-    if (!got) {
-      k.asked.delete(chunk);
-      return;
-    }
-    for (const [line, i] of got.lines) k.lines.set(line, got.commits[i]);
-    repaint(file.path, from, to);
-  }
-  function wantBlame(file, fromBlock, toBlock) {
-    const k = knownOf(file.path);
-    const first = Math.max(0, Math.floor(fromBlock * BLOCK / CHUNK) - 1);
-    const last2 = Math.min(Math.floor((file.lines.length - 1) / CHUNK), Math.floor((toBlock + 1) * BLOCK / CHUNK) + 1);
-    for (let c = first; c <= last2; c++) if (!k.asked.has(c)) ask(file, c);
-  }
-  function toggleBlame() {
-    blaming.value = !blaming.peek();
-    view.blame = blaming.peek();
-    localStorage.blame = view.blame ? "1" : "0";
-    regutter();
-  }
-  var CommitCard = ({ commit }) => /* @__PURE__ */ jsxs("div", { class: "commit", children: [
-    /* @__PURE__ */ jsx("p", { class: "commit-sum", children: commit.summary }),
-    /* @__PURE__ */ jsxs("p", { class: "commit-meta", children: [
-      /* @__PURE__ */ jsx("span", { children: commit.author }),
-      /* @__PURE__ */ jsx("time", { children: dayOf(commit) })
-    ] }),
-    /* @__PURE__ */ jsxs("p", { class: "commit-links", children: [
-      /* @__PURE__ */ jsx("code", { children: commit.hash.slice(0, 11) }),
-      commit.review && /* @__PURE__ */ jsx("a", { href: commit.review, target: "_blank", rel: "noreferrer", children: "Gerrit" }),
-      /* @__PURE__ */ jsx("a", { href: `https://github.com/v8/v8/commit/${commit.hash}`, target: "_blank", rel: "noreferrer", children: "GitHub" })
-    ] })
-  ] });
-
   // src/data/stages.ts
   var STAGES = [
     ["Parsing", "Do texto à AST e aos escopos", ["src/parsing/scanner.h", "src/parsing/preparser.h", "src/parsing/parser-base.h", "src/parsing/parser.cc", "src/ast/ast.h", "src/ast/scopes.cc"]],
-    ["Ignition", "Gera e interpreta bytecode", ["src/interpreter/bytecodes.h", "src/interpreter/bytecode-generator.cc", "src/interpreter/bytecode-array-builder.cc", "src/interpreter/interpreter-generator.cc"]],
-    ["Sparkplug", "Código nativo direto do bytecode", ["src/baseline/baseline-compiler.cc", "src/baseline/baseline-batch-compiler.cc", "src/baseline/baseline.cc", "src/baseline/bytecode-offset-iterator.cc"]],
-    ["Maglev", "SSA rápido, guiado por feedback", ["src/maglev/maglev-graph-builder.cc", "src/maglev/maglev-ir.h", "src/maglev/maglev-ir.cc", "src/maglev/maglev-compiler.cc", "src/maglev/maglev-regalloc.cc", "src/maglev/maglev-code-generator.cc"]],
-    ["TurboFan", "Otimização pesada, com Turboshaft", ["src/compiler/pipeline.cc", "src/compiler/js-call-reducer.cc", "src/compiler/js-native-context-specialization.cc", "src/compiler/turboshaft/operations.h", "src/compiler/turboshaft/assembler.h", "src/compiler/turboshaft/turbolev-graph-builder.cc"]],
+    [
+      "Ignition",
+      "Gera e interpreta bytecode",
+      ["src/interpreter/bytecodes.h", "src/interpreter/bytecode-generator.cc", "src/interpreter/bytecode-array-builder.cc", "src/interpreter/interpreter-generator.cc"]
+    ],
+    [
+      "Sparkplug",
+      "Código nativo direto do bytecode",
+      ["src/baseline/baseline-compiler.cc", "src/baseline/baseline-batch-compiler.cc", "src/baseline/baseline.cc", "src/baseline/bytecode-offset-iterator.cc"]
+    ],
+    [
+      "Maglev",
+      "SSA rápido, guiado por feedback",
+      [
+        "src/maglev/maglev-graph-builder.cc",
+        "src/maglev/maglev-ir.h",
+        "src/maglev/maglev-ir.cc",
+        "src/maglev/maglev-compiler.cc",
+        "src/maglev/maglev-regalloc.cc",
+        "src/maglev/maglev-code-generator.cc"
+      ]
+    ],
+    [
+      "TurboFan",
+      "Otimização pesada, com Turboshaft",
+      [
+        "src/compiler/pipeline.cc",
+        "src/compiler/js-call-reducer.cc",
+        "src/compiler/js-native-context-specialization.cc",
+        "src/compiler/turboshaft/operations.h",
+        "src/compiler/turboshaft/assembler.h",
+        "src/compiler/turboshaft/turbolev-graph-builder.cc"
+      ]
+    ],
     ["Objetos", "Maps, propriedades e elementos", ["src/objects/map.h", "src/objects/js-objects.h", "src/objects/js-function.h", "src/objects/shared-function-info.h", "src/objects/elements.cc"]],
     ["Feedback e ICs", "O que o código aprende rodando", ["src/objects/feedback-vector.h", "src/ic/ic.cc", "src/ic/accessor-assembler.cc", "src/execution/tiering-manager.cc"]],
-    ["Builtins", "Torque, CSA e runtime em C++", ["src/builtins/base.tq", "src/builtins/builtins-definitions.h", "src/builtins/array-map.tq", "src/codegen/code-stub-assembler.cc", "src/runtime/runtime.h"]],
+    [
+      "Builtins",
+      "Torque, CSA e runtime em C++",
+      ["src/builtins/base.tq", "src/builtins/builtins-definitions.h", "src/builtins/array-map.tq", "src/codegen/code-stub-assembler.cc", "src/runtime/runtime.h"]
+    ],
     ["Heap", "Alocação e coleta de lixo", ["src/heap/heap.cc", "src/heap/scavenger.cc", "src/heap/mark-compact.cc", "src/heap/concurrent-marking.cc"]],
     ["Deoptimizer", "A volta para o bytecode", ["src/deoptimizer/deoptimizer.cc", "src/deoptimizer/translated-state.cc", "src/deoptimizer/deoptimize-reason.h"]]
   ];
@@ -389,7 +274,14 @@
     ["Aritmética e bits", /^(Add|Sub|Mul|Div|Mod|Exp|Bitwise|Shift|Inc|Dec|Negate)/],
     ["Outros", /./]
   ];
-  var KNOWN_AS = { "src/interpreter": "Ignition", "src/baseline": "Sparkplug", "src/compiler": "TurboFan", "src/ic": "inline caches", "src/heap": "coleta de lixo", out: "arquivos gerados no build" };
+  var KNOWN_AS = {
+    "src/interpreter": "Ignition",
+    "src/baseline": "Sparkplug",
+    "src/compiler": "TurboFan",
+    "src/ic": "inline caches",
+    "src/heap": "coleta de lixo",
+    out: "arquivos gerados no build"
+  };
   var JOURNEYS = [
     ["pessoa.nome", "GetNamedProperty"],
     ["lista[i]", "GetKeyedProperty"],
@@ -399,8 +291,8 @@
     ["{ x: 1 }", "CreateObjectLiteral"]
   ];
   var TIERS = {
-    "Declaração": "O bytecode e os operandos que ele recebe.",
-    "Emissão": "Onde a árvore de sintaxe vira este bytecode.",
+    Declaração: "O bytecode e os operandos que ele recebe.",
+    Emissão: "Onde a árvore de sintaxe vira este bytecode.",
     Ignition: "O interpretador, a primeira vez que o código roda.",
     Sparkplug: "Traduz o bytecode direto para código de máquina, sem otimizar.",
     Maglev: "Otimiza rápido, usando os tipos já observados.",
@@ -411,7 +303,28 @@
     ["Execução e memória", ["execution", "objects", "ic", "builtins", "runtime", "heap", "handles", "roots", "snapshot"]],
     ["Recursos da linguagem", ["regexp", "strings", "numbers", "bigint", "date", "json", "wasm", "torque"]]
   ];
-  var RAIL = [["scan", "Parsing", "src/parsing"], ["flame", "Ignition", "src/interpreter"], ["plug", "Sparkplug", "src/baseline"], ["train", "Maglev", "src/maglev"], ["fan", "TurboFan", "src/compiler"], ["shaft", "Turboshaft", "src/compiler/turboshaft"], ["back", "Deoptimizer", "src/deoptimizer"], ["cube", "Objetos", "src/objects"], ["slots", "Inline caches", "src/ic"], ["nut", "Builtins", "src/builtins"], ["heap", "Heap", "src/heap"]];
+  var RAIL = [
+    ["scan", "Parsing", "src/parsing"],
+    ["flame", "Ignition", "src/interpreter"],
+    ["plug", "Sparkplug", "src/baseline"],
+    ["train", "Maglev", "src/maglev"],
+    ["fan", "TurboFan", "src/compiler"],
+    ["shaft", "Turboshaft", "src/compiler/turboshaft"],
+    ["back", "Deoptimizer", "src/deoptimizer"],
+    ["cube", "Objetos", "src/objects"],
+    ["slots", "Inline caches", "src/ic"],
+    ["nut", "Builtins", "src/builtins"],
+    ["heap", "Heap", "src/heap"]
+  ];
+
+  // src/ui/format.ts
+  var FOREIGN = /^(arm|arm64|ia32|riscv|loong64|mips64|ppc|s390)$/;
+  var symbolURL = (name, at2) => `/symbol/${encodeURIComponent(name)}${at2 ? `?${query(at2)}` : ""}`;
+  var count = (n, one, many) => `${n.toLocaleString("pt-BR")} ${n === 1 ? one : many}`;
+  var crumbs = (path) => {
+    const parts = path.split("/").filter(Boolean);
+    return ["v8", ...parts.slice(0, -1)].map((p, i) => `<a href="/${i ? `${escapeHTML(parts.slice(0, i).join("/"))}/` : ""}">${escapeHTML(p)}</a>`).join("<s>/</s>");
+  };
 
   // src/data/essentials.ts
   var ESSENTIALS = {
@@ -564,16 +477,12 @@
       ["api.cc", "A implementação da API pública"],
       ["api-natives.cc", "Cria objetos a partir de templates"]
     ],
-    "src/d8": [
-      ["d8.cc", "O shell de linha de comando"]
-    ],
+    "src/d8": [["d8.cc", "O shell de linha de comando"]],
     "src/debug": [
       ["debug.cc", "Breakpoints e execução passo a passo"],
       ["debug-interface.cc", "A API usada pelo DevTools"]
     ],
-    "src/flags": [
-      ["flag-definitions.h", "A lista de todas as flags"]
-    ],
+    "src/flags": [["flag-definitions.h", "A lista de todas as flags"]],
     "src/sandbox": [
       ["sandbox.cc", "Reserva a região isolada de memória"],
       ["external-pointer-table.h", "Ponteiros para fora da sandbox"],
@@ -600,7 +509,7 @@
       ["v8-runtime-agent-impl.cc", "Avalia expressões pelo DevTools"],
       ["v8-inspector-impl.cc", "Ponto de entrada do inspector"]
     ],
-    "include": [
+    include: [
       ["v8-isolate.h", "A instância do V8 vista por quem a usa"],
       ["v8-local-handle.h", "As referências Local"],
       ["v8-object.h", "Objetos JavaScript em C++"],
@@ -609,14 +518,79 @@
     ]
   };
 
-  // src/ui/format.ts
-  var FOREIGN = /^(arm|arm64|ia32|riscv|loong64|mips64|ppc|s390)$/;
-  var symbolURL = (name, at2) => "/symbol/" + encodeURIComponent(name) + (at2 ? "?" + query(at2) : "");
-  var count = (n, one, many) => `${n.toLocaleString("pt-BR")} ${n === 1 ? one : many}`;
-  var crumbs = (path) => {
-    const parts = path.split("/").filter(Boolean);
-    return ["v8", ...parts.slice(0, -1)].map((p, i) => `<a href="/${i ? escapeHTML(parts.slice(0, i).join("/")) + "/" : ""}">${escapeHTML(p)}</a>`).join("<s>/</s>");
-  };
+  // src/ui/jsx-runtime.ts
+  var SVG = "http://www.w3.org/2000/svg";
+  var DRAWN = /* @__PURE__ */ new Set(["svg", "path", "circle", "rect", "line", "polyline", "g"]);
+  var live = (fn) => fn instanceof Signal || typeof fn === "function";
+  var read = (v) => v instanceof Signal ? v.value : v();
+  function bind(node, fn) {
+    let seen = false;
+    effect((stop) => {
+      if (node.isConnected) seen = true;
+      else if (seen) return stop();
+      fn();
+    });
+  }
+  function setAttribute(el, key, value) {
+    if (key === "html") el.innerHTML = String(value ?? "");
+    else if (key === "hidden" && el instanceof HTMLElement) el.hidden = !!value;
+    else if (key.startsWith("aria-") && value !== null && value !== void 0) el.setAttribute(key, String(value));
+    else if (value === null || value === void 0 || value === false) el.removeAttribute(key);
+    else el.setAttribute(key, value === true ? "" : String(value));
+  }
+  function nodesOf(child, out = []) {
+    if (child === null || child === void 0 || child === false || child === true) return out;
+    if (Array.isArray(child)) for (const c of child) nodesOf(c, out);
+    else if (live(child)) {
+      const start = document.createComment(""), end = document.createComment("");
+      let first = [], initial = true;
+      bind(start, () => {
+        const nodes = nodesOf(read(child));
+        if (initial) {
+          initial = false;
+          first = nodes;
+          return;
+        }
+        const parent = end.parentNode;
+        if (!parent) return;
+        while (start.nextSibling && start.nextSibling !== end) start.nextSibling.remove();
+        for (const n of nodes) parent.insertBefore(n, end);
+      });
+      out.push(start, ...first, end);
+    } else out.push(child instanceof Node ? child : document.createTextNode(String(child)));
+    return out;
+  }
+  function append(parent, child) {
+    for (const n of nodesOf(child)) parent.appendChild(n);
+  }
+  function jsx(type, props) {
+    if (typeof type === "function") return type(props);
+    const el = DRAWN.has(type) ? document.createElementNS(SVG, type) : document.createElement(type);
+    for (const key in props) {
+      const value = props[key];
+      if (key === "children") continue;
+      if (key === "ref") value(el);
+      else if (key[0] === "o" && key[1] === "n" && typeof value === "function") el.addEventListener(key.slice(2).toLowerCase(), value);
+      else if (live(value)) bind(el, () => setAttribute(el, key, read(value)));
+      else setAttribute(el, key, value);
+    }
+    if (props.html === void 0) append(el, props.children);
+    return el;
+  }
+  var jsxs = jsx;
+  function Fragment({ children }) {
+    const fragment = document.createDocumentFragment();
+    append(fragment, children);
+    return fragment;
+  }
+  function raw(html) {
+    const t = document.createElement("template");
+    t.innerHTML = html;
+    return t.content;
+  }
+  function mount(host, node) {
+    host.replaceChildren(node);
+  }
 
   // src/ui/icons.tsx
   var ICONS = {
@@ -668,7 +642,55 @@
     rows: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>',
     text: '<path d="M2.5 4h11M2.5 8h7M2.5 12h9"/>'
   };
-  var FOLDER_ICONS = { "src/parsing": "scan", "src/ast": "tree", "src/interpreter": "flame", "src/baseline": "plug", "src/maglev": "train", "src/compiler": "fan", "src/compiler/turboshaft": "shaft", "src/objects": "cube", "src/ic": "slots", "src/builtins": "nut", "src/heap": "heap", "src/deoptimizer": "back", "src/torque": "tq", "src/wasm": "wasm", "src/regexp": "star", test: "flask", testing: "flask", "src/execution": "play", "src/runtime": "gear", "src/codegen": "code", "src/compiler-dispatcher": "split", "src/tasks": "split", "src/handles": "chain", "src/strings": "quote", "src/numbers": "hash", "src/bigint": "hash", "src/date": "date", "src/json": "json", "src/snapshot": "photo", "src/sandbox": "shield", "src/trap-handler": "shield", "src/debug": "bug", "src/inspector": "lens", "src/tracing": "pulse", "src/diagnostics": "pulse", "src/profiler": "chart", "src/libsampler": "chart", "src/logging": "text", "src/flags": "flag", "src/zone": "zone", "src/api": "door", include: "door", "src/d8": "sh", "src/roots": "anchor", "src/init": "play", tools: "gear", docs: "md" };
+  var FOLDER_ICONS = {
+    "src/parsing": "scan",
+    "src/ast": "tree",
+    "src/interpreter": "flame",
+    "src/baseline": "plug",
+    "src/maglev": "train",
+    "src/compiler": "fan",
+    "src/compiler/turboshaft": "shaft",
+    "src/objects": "cube",
+    "src/ic": "slots",
+    "src/builtins": "nut",
+    "src/heap": "heap",
+    "src/deoptimizer": "back",
+    "src/torque": "tq",
+    "src/wasm": "wasm",
+    "src/regexp": "star",
+    test: "flask",
+    testing: "flask",
+    "src/execution": "play",
+    "src/runtime": "gear",
+    "src/codegen": "code",
+    "src/compiler-dispatcher": "split",
+    "src/tasks": "split",
+    "src/handles": "chain",
+    "src/strings": "quote",
+    "src/numbers": "hash",
+    "src/bigint": "hash",
+    "src/date": "date",
+    "src/json": "json",
+    "src/snapshot": "photo",
+    "src/sandbox": "shield",
+    "src/trap-handler": "shield",
+    "src/debug": "bug",
+    "src/inspector": "lens",
+    "src/tracing": "pulse",
+    "src/diagnostics": "pulse",
+    "src/profiler": "chart",
+    "src/libsampler": "chart",
+    "src/logging": "text",
+    "src/flags": "flag",
+    "src/zone": "zone",
+    "src/api": "door",
+    include: "door",
+    "src/d8": "sh",
+    "src/roots": "anchor",
+    "src/init": "play",
+    tools: "gear",
+    docs: "md"
+  };
   var FILE_ICONS = { md: "md", json: "json", yaml: "json", yml: "json", sh: "sh", gn: "gear", gni: "gear", bazel: "gear", wasm: "wasm" };
   var icon = (name) => `<svg class="icon i-${name}" viewBox="0 0 16 16">${ICONS[name]}</svg>`;
   var fileIcon = (path) => icon(FILE_ICONS[/\.(\w+)$/.exec(path)?.[1].toLowerCase() ?? ""] || "page");
@@ -677,69 +699,6 @@
   var placeIcon = (path) => {
     for (let p = path; p; p = p.slice(0, Math.max(0, p.lastIndexOf("/")))) if (FOLDER_ICONS[p]) return icon(FOLDER_ICONS[p]);
     return icon("folder");
-  };
-
-  // src/ui/names.tsx
-  var TINTS = { cc: "cc", cpp: "cc", c: "cc", h: "h", tq: "tq" };
-  var tintOf = (name) => TINTS[name.slice(name.lastIndexOf(".") + 1)] || "other";
-  var extLinks = (files, but = "") => files.filter((f) => f[1] !== but).map(([ext, p]) => `<a class="ext-${tintOf(p)}" href="${urlOf(p)}">${ext}</a>`).join("");
-  var tinted = (name) => {
-    const dot = name.lastIndexOf(".");
-    return dot > 0 ? `${escapeHTML(name.slice(0, dot))}<i class="ext-${tintOf(name)}">${escapeHTML(name.slice(dot))}</i>` : escapeHTML(name);
-  };
-  var prefixed = (label, path) => {
-    const prefix = baseName(dirName(path).slice(0, -1)) + "-";
-    return label.startsWith(prefix) ? `<em>${escapeHTML(prefix)}</em>${tinted(label.slice(prefix.length))}` : tinted(label);
-  };
-  var Tinted = ({ name }) => {
-    const dot = name.lastIndexOf(".");
-    return dot > 0 ? /* @__PURE__ */ jsxs(Fragment, { children: [
-      name.slice(0, dot),
-      /* @__PURE__ */ jsx("i", { class: `ext-${tintOf(name)}`, children: name.slice(dot) })
-    ] }) : /* @__PURE__ */ jsx(Fragment, { children: name });
-  };
-  var ExtLinks = ({ files, but = "" }) => /* @__PURE__ */ jsx(Fragment, { children: files.filter((f) => f[1] !== but).map(([ext, p]) => /* @__PURE__ */ jsx("a", { class: `ext-${tintOf(p)}`, href: urlOf(p), children: ext })) });
-
-  // src/model/match.ts
-  function scoreFile(q, i) {
-    const path = repo.files[i], low = repo.lower[i];
-    if (q.length > low.length) return -1;
-    const at2 = low.lastIndexOf(q), base = low.lastIndexOf("/") + 1;
-    let n = -path.length / 4 + (low.startsWith("src/") || low.startsWith("include/") ? 60 : 0) - (low.startsWith("test/") ? 60 : 0);
-    if (/(^|[/_.-])(arm|arm64|ia32|riscv|riscv32|riscv64|loong64|mips64|ppc|s390)([/_.-]|$)/.test(low)) n -= 30;
-    if (at2 >= 0) return n + 400 + (at2 === base ? 200 : at2 > base ? 100 : 0);
-    let j = q.length - 1, last2 = -2;
-    for (let k = low.length - 1; k >= 0 && j >= 0; k--) {
-      if (low[k] !== q[j]) continue;
-      n += k === base || /[/_.-]/.test(low[k - 1]) ? 14 : last2 === k + 1 ? 8 : -4;
-      last2 = k;
-      j--;
-    }
-    return j >= 0 || n < 40 ? -1 : n + 100;
-  }
-  function rankFiles(q) {
-    const hits = [], loose = [];
-    q = q.toLowerCase().replace(/\s+/g, "");
-    for (let i = 0; i < repo.files.length; i++) {
-      const n = scoreFile(q, i);
-      if (n >= 0) (repo.lower[i].includes(q) ? hits : loose).push([n, repo.files[i]]);
-    }
-    return [q, (hits.length ? hits : loose).sort((a, b) => b[0] - a[0])];
-  }
-  async function matchFiles(name) {
-    const [q, hits] = rankFiles(name), asked4 = $("q").value.trim();
-    const work = Promise.all([...new Set(hits.slice(0, 300).map(([, path]) => dirName(path).slice(0, -1)))].slice(0, 8).map(weigh));
-    if (!await soon(work, 150)) work.then(() => {
-      if (location.pathname === "/search" && $("q").value.trim() === asked4) runSearch(results.chosen);
-    });
-    const full = ([n, path]) => n + (stemOf(path).toLowerCase() === q || baseName(path).toLowerCase() === q ? 400 : 0) + (essentials.has(path) ? 160 : Math.max(-2, weights.get(path) ?? 0) * 8);
-    return hits.map((x) => [full(x), x[1]]).sort((a, b) => b[0] - a[0]).map(([, path]) => path);
-  }
-  var subsystem = (q) => {
-    const low = q.toLowerCase().replace(/^src\/|\/$/g, "");
-    if (low.length < 3) return "";
-    const names = (dir) => [baseName(dir), KNOWN_AS[dir] || ""].map((x) => x.toLowerCase());
-    return Object.keys(ESSENTIALS).find((dir) => names(dir).includes(low)) || Object.keys(ESSENTIALS).find((dir) => names(dir).some((x) => x.startsWith(low) && low.length > x.length * 0.6)) || "";
   };
 
   // src/ui/list.ts
@@ -784,7 +743,7 @@
     set(items, active = -1, keepScroll = false) {
       this.items = items;
       this.active = active;
-      this.inner.style.height = items.length * this.height + "px";
+      this.inner.style.height = `${items.length * this.height}px`;
       if (!keepScroll) this.host.scrollTop = 0;
       this.render(true);
     }
@@ -818,106 +777,414 @@
     }
   };
 
-  // src/reader/outline.ts
-  var outline = new List($("outline"), 28, (s) => [
-    s.decl ? "decl" : /^(class|struct|torque (class|struct|shape))$/.test(s.kind) ? "type" : "",
-    `<span style="padding-left:${s.depth * 12}px">${escapeHTML(s.name)}</span>` + (s.end > s.line ? `<em style="width:${Math.min(56, Math.round(Math.sqrt(s.end - s.line) * 4))}px"></em>` : ""),
-    `${s.scope ? s.scope + "::" : ""}${s.name}, linha ${s.line}${s.end > s.line ? `, ${s.end - s.line + 1} linhas` : ""}`
-  ], (s) => goLine(s.line));
-  function entriesOf(file) {
-    if (file.entries) return file.entries;
-    const open2 = [];
-    return file.entries = file.outline.filter((s) => s.kind !== "namespace").map((s) => {
-      while (open2.length && open2[open2.length - 1].end < s.line) open2.pop();
-      const last2 = s.scope.split("::").pop() ?? "";
-      const entry = { ...s, depth: Math.min(open2.length, 4), owner: !open2.length && /^[A-Z]/.test(last2) ? last2 : "" };
-      if (s.end > s.line) open2.push(s);
-      return entry;
+  // src/ui/names.tsx
+  var TINTS = { cc: "cc", cpp: "cc", c: "cc", h: "h", tq: "tq" };
+  var tintOf = (name) => TINTS[name.slice(name.lastIndexOf(".") + 1)] || "other";
+  var extLinks = (files, but = "") => files.filter((f) => f[1] !== but).map(([ext, p]) => `<a class="ext-${tintOf(p)}" href="${urlOf(p)}">${ext}</a>`).join("");
+  var tinted = (name) => {
+    const dot = name.lastIndexOf(".");
+    return dot > 0 ? `${escapeHTML(name.slice(0, dot))}<i class="ext-${tintOf(name)}">${escapeHTML(name.slice(dot))}</i>` : escapeHTML(name);
+  };
+  var prefixed = (label, path) => {
+    const prefix = `${baseName(dirName(path).slice(0, -1))}-`;
+    return label.startsWith(prefix) ? `<em>${escapeHTML(prefix)}</em>${tinted(label.slice(prefix.length))}` : tinted(label);
+  };
+  var Tinted = ({ name }) => {
+    const dot = name.lastIndexOf(".");
+    return dot > 0 ? /* @__PURE__ */ jsxs(Fragment, { children: [
+      name.slice(0, dot),
+      /* @__PURE__ */ jsx("i", { class: `ext-${tintOf(name)}`, children: name.slice(dot) })
+    ] }) : /* @__PURE__ */ jsx(Fragment, { children: name });
+  };
+  var ExtLinks = ({ files, but = "" }) => /* @__PURE__ */ jsx(Fragment, { children: files.filter((f) => f[1] !== but).map(([ext, p]) => /* @__PURE__ */ jsx("a", { class: `ext-${tintOf(p)}`, href: urlOf(p), children: ext })) });
+
+  // src/sidebar/Rail.tsx
+  var rail = { path: "", dir: "", on: null, box: null };
+  var cutOf = ([top, bottom]) => `inset(${top}px 0 ${$("spot").offsetHeight - bottom}px 0 round 10px)`;
+  function pickStage(dir) {
+    rail.dir = dir;
+    drawSide();
+  }
+  function drawSide() {
+    const path = decodeURIComponent(location.pathname).slice(1).replace(/\/$/, "").replace(/^src\/ast\b/, "src/parsing");
+    if (rail.path !== path) {
+      rail.path = path;
+      rail.dir = "";
+    }
+    const stages = [...$("stages").children], all = $("all-bytecodes");
+    const on = stages.find((b) => rail.dir ? b.dataset.dir === rail.dir : within(path, b.dataset.dir)) || (path === "bytecodes" ? all : null);
+    for (const b of [...stages, all]) {
+      b.classList.toggle("here", b === on);
+      if (b === on) b.setAttribute("aria-current", "true");
+      else b.removeAttribute("aria-current");
+    }
+    const spot2 = $("spot"), was = rail.on, from = rail.box, to = on && [on.offsetTop, on.offsetTop + on.offsetHeight];
+    rail.on = on;
+    rail.box = to;
+    spot2.style.opacity = on ? "1" : "0";
+    if (!on || !to) return;
+    const moving2 = spot2.getAnimations().length ? getComputedStyle(spot2).clipPath : "";
+    spot2.style.clipPath = cutOf(to);
+    if (was === on || calm.matches || !document.documentElement.classList.contains("lively")) return;
+    for (const a of spot2.getAnimations()) a.cancel();
+    if (from) {
+      const down = to[0] > from[0], far = Math.min(1, Math.abs(to[0] - from[0]) / 400), duration = 380 + 160 * far;
+      const reach = down ? [from[0] + (to[0] - from[0]) * 0.18, to[1] + 5] : [to[0] - 5, from[1] + (to[1] - from[1]) * 0.18];
+      const settle = down ? [to[0] + 4, to[1] - 1] : [to[0] + 1, to[1] - 4];
+      spot2.animate(
+        [
+          { clipPath: moving2 || cutOf(from), easing: "cubic-bezier(.5, 0, .2, 1)" },
+          { clipPath: cutOf(reach), offset: 0.42, easing: "cubic-bezier(.4, 0, .1, 1)" },
+          { clipPath: cutOf(settle), offset: 0.78, easing: "ease-out" },
+          { clipPath: cutOf(to) }
+        ],
+        { duration }
+      );
+      const a = was ? stages.indexOf(was) : -1, b = stages.indexOf(on), step = Math.sign(b - a);
+      if (a >= 0 && b >= 0)
+        for (let k = a + step, n = 1; k !== b; k += step, n++) {
+          stages[k].firstElementChild?.animate(
+            { color: ["var(--soft)", "#fff", "var(--soft)"], transform: ["none", `translateY(${step * 3}px)`, "none"] },
+            { duration: 260, delay: duration * 0.34 * n / Math.abs(b - a), easing: "ease-out" }
+          );
+        }
+    } else spot2.animate({ clipPath: [cutOf([(to[0] + to[1]) / 2, (to[0] + to[1]) / 2]), cutOf(to)] }, { duration: 260, easing: EASE });
+    drawIcon(on.firstElementChild, from ? 150 : 40);
+  }
+  function drawIcon(svg, delay) {
+    svg.animate({ transform: ["scale(.8)", "scale(1.1)", "none"] }, { duration: 420, delay, easing: "ease-out", fill: "backwards" });
+    [...svg.querySelectorAll("path, circle, rect")].filter((x) => !x.matches(".solid, .dot")).forEach((x, i) => {
+      const size2 = Math.ceil(x.getTotalLength()) + 1;
+      x.animate(
+        { strokeDasharray: [`${size2} ${size2}`, `${size2} ${size2}`], strokeDashoffset: [size2, 0] },
+        { duration: 460, delay: delay + i * 45, easing: "cubic-bezier(.5, 0, .2, 1)", fill: "backwards" }
+      );
     });
   }
-  function drawOutline() {
-    const { file } = view;
-    if (!file) return;
-    const q = $("outline-filter").value.toLowerCase();
-    const entries = entriesOf(file);
-    outline.set(q ? entries.filter((s) => `${s.owner}::${s.name}`.toLowerCase().includes(q)).map((s) => ({ ...s, depth: 0 })) : entries);
-    followOutline();
-  }
-  function followOutline() {
-    if (!view.file || $("outline-filter").value) return;
-    const top = (scrolled() + (innerHeight - HEAD) * 0.3) / LINE + 2, items = outline.items;
-    let lo = 0, hi = items.length;
-    while (lo < hi) {
-      const mid = lo + hi >> 1;
-      if (items[mid].line <= top) lo = mid + 1;
-      else hi = mid;
+  function openStage(dir) {
+    if (!repo.dirs) return;
+    if (!sideOpen.value) toggleSide();
+    opened.add("src").add(dir);
+    drawTree();
+    const i = tree.items.findIndex((x) => x.path === dir);
+    tree.host.scrollTop = (i - tree.items[i].depth) * ROW;
+    tree.render(true);
+    pickStage(dir);
+    if (calm.matches) return;
+    for (const row of tree.inner.children) {
+      const n = +row.dataset.i - i;
+      if (n >= 0 && n < 30) row.animate({ opacity: [0, 1], transform: ["translateX(-14px)", "none"] }, { duration: 260, delay: n * 14, easing: EASE, fill: "backwards" });
     }
-    if (lo - 1 !== outline.active && lo) outline.activate(lo - 1, true);
-    const s = items[lo - 1];
-    enclosing.value = s;
-    markTiers(s && /^Visit[A-Z]/.test(s.name) ? s.name.slice(5) : s?.kind === "handler" ? s.name : "");
   }
-  function listenToOutline() {
-    $("outline-filter").addEventListener("input", drawOutline);
+  async function flipTheme(button) {
+    const root = document.documentElement, r = button.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    await swap(() => {
+      theme.value = theme.peek() === "dark" ? "light" : "dark";
+    }, "theme");
+    if (root.dataset.motion === "theme" && moving)
+      moving.ready.then(
+        () => root.animate(
+          { clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${Math.hypot(innerWidth, innerHeight)}px at ${x}px ${y}px)`] },
+          { duration: 520, easing: "cubic-bezier(.4, 0, .2, 1)", pseudoElement: "::view-transition-new(root)" }
+        )
+      ).catch(() => {
+      });
+  }
+  var Rail = () => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx("i", { id: "spot" }),
+    /* @__PURE__ */ jsx("a", { id: "home", href: "/", "data-name": "Início", children: /* @__PURE__ */ jsxs("svg", { role: "img", "aria-label": "Início", viewBox: "0 0 16 16", children: [
+      /* @__PURE__ */ jsx("path", { d: "M0 1h4v5H0zM12 1h4v5h-4zM2 6h4v4H2zM10 6h4v4h-4z" }),
+      /* @__PURE__ */ jsx("path", { class: "tip", d: "M5 10h6v5H5z" })
+    ] }) }),
+    /* @__PURE__ */ jsx("button", { type: "button", id: "toggle", "data-name": "Arquivos (Ctrl B)", "aria-label": "Árvore de arquivos", "aria-pressed": sideOpen, onClick: toggleSide, children: /* @__PURE__ */ jsx(Icon, { name: "files" }) }),
+    /* @__PURE__ */ jsx("div", { id: "stages", children: RAIL.map(([name, label, dir]) => /* @__PURE__ */ jsx("button", { type: "button", "data-dir": dir, "data-name": label, "aria-label": label, onClick: () => openStage(dir), children: /* @__PURE__ */ jsx(Icon, { name }) })) }),
+    /* @__PURE__ */ jsx("a", { id: "all-bytecodes", href: "/bytecodes", "data-name": "Bytecodes", "aria-label": "Bytecodes", children: /* @__PURE__ */ jsx(Icon, { name: "bytes" }) }),
+    /* @__PURE__ */ jsx("a", { id: "lab", href: "/run", "data-name": "Laboratório", "aria-label": "Laboratório", children: /* @__PURE__ */ jsx(Icon, { name: "play" }) }),
+    /* @__PURE__ */ jsx(
+      "button",
+      {
+        type: "button",
+        id: "theme",
+        "aria-label": () => theme.value === "dark" ? "Tema claro" : "Tema escuro",
+        title: () => theme.value === "dark" ? "Tema claro" : "Tema escuro",
+        onClick: (e) => flipTheme(e.currentTarget),
+        children: /* @__PURE__ */ jsxs("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: [
+          /* @__PURE__ */ jsx("path", { d: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12z" }),
+          /* @__PURE__ */ jsx("path", { d: "M8 2a6 6 0 0 1 0 12z", fill: "currentColor" })
+        ] })
+      }
+    )
+  ] });
+  function mountRail() {
+    mount($("rail"), /* @__PURE__ */ jsx(Rail, {}));
+    effect(() => {
+      document.documentElement.dataset.theme = theme.value;
+      localStorage.look = theme.value;
+    });
+    addEventListener("resize", drawSide);
   }
 
-  // src/search/locator.ts
-  var CITED = /([\w./+-]+\.(?:cc|cpp|c|h|tq|js|mjs|py|gn|gni|md))(?::|#L|\(|\s+(?:linha\s+|line\s+|L)?)(\d+)(?:-L?(\d+))?/;
-  function locator(q) {
-    const inner = /^([^\s@]*)@([\w~:$]*)$/.exec(q);
-    if (inner) return { name: inner[1], inner: inner[2] };
-    let m = /^([^\s:#@()]*)(?::|#L?)(\d*)(?:-L?(\d*)|:\d*)?:?$/.exec(q);
-    if (m && !m[2] && m[1] && !m[1].includes(".")) m = null;
-    m ||= CITED.exec(q);
-    return m && { name: m[1], line: +m[2] || 0, end: +m[3] || 0 };
+  // src/sidebar/toggle.ts
+  var EASE = "cubic-bezier(.2, .8, .2, 1)";
+  function toggleSide() {
+    const from = $("main").getBoundingClientRect().left;
+    sideOpen.value = !sideOpen.peek();
+    const shown = sideOpen.peek();
+    if (innerWidth > 900) localStorage.side = shown ? "1" : "0";
+    if (shown && tree.active >= 0) tree.activate(tree.active, true);
+    drawSide();
+    if (calm.matches) return;
+    const by = from - $("main").getBoundingClientRect().left;
+    if (by) $("main").animate({ transform: [`translateX(${by}px)`, "none"] }, { duration: 280, easing: EASE });
+    if (shown) $("side").animate({ transform: ["translateX(-28px)", "none"], opacity: [0, 1] }, { duration: 280, easing: EASE });
   }
-  var lastFile = () => recent().find((p) => repo.set.has(p));
-  async function filesNamed(name) {
-    if (!name) {
-      const last2 = lastFile();
-      return last2 ? [last2] : [];
-    }
-    const parts = name.split("/").filter((x) => x && x !== "." && x !== "..");
-    if (parts.length > 1) for (let i = 0; i < parts.length; i++) {
-      const path = parts.slice(i).join("/");
-      if (repo.set.has(path)) return [path];
-    }
-    return (await matchFiles(parts.join("/"))).slice(0, 10);
-  }
-  function foldersNamed(name, limit) {
-    const q = name.toLowerCase().replace(/^\/|\/$/g, "");
-    return q.length < 2 ? [] : [...dirs().keys()].filter((d) => d && (q.includes("/") ? `/${d}`.includes("/" + q) : baseName(d).startsWith(q))).sort((a, b) => +b.startsWith("src") - +a.startsWith("src") || a.length - b.length).slice(0, limit).map((d) => ({ icon: icon(FOLDER_ICONS[d] || "folder"), href: `/${d}/`, name: baseName(d) + "/", note: dirName(d).slice(0, -1) }));
-  }
-  function innerChoices(file, q) {
-    const low = q.toLowerCase(), full = (s) => `${s.scope}::${s.name}`.toLowerCase();
-    const list = entriesOf(file).filter((s) => full(s).includes(low));
-    if (low) list.sort((a, b) => +b.name.toLowerCase().startsWith(low) - +a.name.toLowerCase().startsWith(low));
-    return list.slice(0, 200).map((s) => ({ icon: symbolIcon(s.kind), href: urlOf(file.path, s.line), name: s.name, note: `${s.owner ? s.owner + ", " : ""}linha ${s.line}` }));
+  function followSide() {
+    watch(sideOpen, (shown) => document.documentElement.classList.toggle("side", shown));
+    $("shade").onclick = toggleSide;
   }
 
-  // src/search/peek.ts
-  var peeked = 0;
-  async function peek(a) {
-    const host = $("peek"), turn = ++peeked;
-    if (!host) return;
-    if (!a) return host.replaceChildren();
-    const path = decodeURIComponent(a.pathname).slice(1), range = /^#L(\d+)(?:-L(\d+))?/.exec(a.hash);
-    if (path.endsWith("/")) {
-      const d = dirs().get(path.slice(0, -1));
-      if (!d) return host.replaceChildren();
-      host.innerHTML = `<p><b>${escapeHTML(path.slice(0, -1))}</b><span>${count(sizeOf(path.slice(0, -1)), "arquivo", "arquivos")}</span></p><ul>${d.dirs.map((x) => `<li><a href="/${escapeHTML(x)}/">${icon(FOLDER_ICONS[x] || "folder")}${escapeHTML(baseName(x))}</a></li>`).join("")}${familiesOf(d.files).map((x) => `<li><a href="${urlOf(x.path)}">${x.files.length > 1 ? icon("pair") : fileIcon(x.path)}${escapeHTML(x.label)}</a></li>`).slice(0, 60).join("")}</ul>`;
+  // src/sidebar/tree.ts
+  var opened = new Set(JSON.parse(sessionStorage.opened || '["src"]'));
+  var ROW = 30;
+  var CHEVRON = '<svg class="chevron" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
+  function markOf(x) {
+    const { name, steps } = marked.peek(), mine = steps.filter((m2) => x.dir ? within(m2.path, x.path) : x.files.some((f) => f[1] === m2.path));
+    const m = mine.find((m2) => m2.label !== "Declaração" && m2.label !== "Emissão") || mine[0];
+    return m && (!x.dir || x.path !== "src" && !opened.has(x.path)) ? `<a class="mark" href="${urlOf(m.path, m.line)}" title="${escapeHTML(name)}, ${escapeHTML(m.label)}">${m.line}</a>` : "";
+  }
+  var essentialOf = (x) => x.essential ? x.files.map((f) => essentials.get(f[1])).find(Boolean) : void 0;
+  var tree;
+  var drawRow = (x, i) => {
+    if (x.section) return ["section", `<div>${x.label}</div>`, ""];
+    const near = !!x.depth && tree.active >= 0 && x.parent === tree.items[tree.active].parent;
+    const guides = x.depth ? `<s${near ? ' class="near"' : ""} style="width:${x.depth * 16}px"></s>` : "", mark = markOf(x), pad = `style="padding-left:${6 + x.depth * 16}px"`;
+    if (x.dir) {
+      const open2 = opened.has(x.path);
+      return [
+        open2 ? "dir open" : "dir",
+        `<div ${pad}>${CHEVRON}${icon(FOLDER_ICONS[x.path] || (open2 ? "unfolded" : "folder"))}<span>${escapeHTML(x.label)}</span><small>${x.path === LIFTED ? "em compiler" : KNOWN_AS[x.path] || ""}</small>${mark}</div>${guides}`,
+        x.path
+      ];
+    }
+    const many = x.files.length > 1, on = i === tree.active;
+    return [
+      x.edge ? "edge" : "",
+      `<div ${pad}>${many ? icon("pair") : fileIcon(x.path)}<a href="${urlOf(x.path)}" tabindex="-1">${prefixed(on ? baseName(x.path) : x.label, x.path)}</a>${many ? `<small>${extLinks(x.files, on ? x.path : "")}</small>` : ""}${mark}</div>${guides}`,
+      x.path + (essentialOf(x) ? `
+${essentialOf(x).what}` : "")
+    ];
+  };
+  var pickRow = (x, e) => {
+    if (x.section) return;
+    if (!x.dir) {
+      if (e.type === "keydown") visit(urlOf(x.path));
       return;
     }
-    const file = await loaded(path).catch(() => null);
-    if (!file || turn !== peeked || !host.isConnected) return;
-    const total = file.lines.length, line = Math.min(+(range?.[1] ?? 1) || 1, total), end = Math.min(+(range?.[2] ?? line) || line, total);
-    const start = range ? line - 8 : (entriesOf(file).find((s) => s.kind !== "macro")?.line || 1) - 3;
-    const from = Math.max(1, Math.min(start, total - 26)), to = Math.min(total, from + 26);
-    const at2 = range && entriesOf(file).findLast((s) => s.line <= line && s.end >= line && s.end > s.line);
-    host.innerHTML = `<p><b>${escapeHTML(at2?.name || baseName(path))}</b><span>${!range ? count(total, "linha", "linhas") : `${+range[1] > total ? "o arquivo termina na linha" : "linha"} ${line.toLocaleString("pt-BR")} de ${total.toLocaleString("pt-BR")}`}</span></p><pre>${Array.from({ length: to - from + 1 }, (_, i) => {
-      const n = from + i, start2 = lineStart(file, n);
-      return `<a href="${urlOf(path, n)}"${range && n >= line && n <= end ? ' class="aim"' : ""}><span>${n}</span>${paint(file, start2, start2 + lineText(file, n).length)}</a>`;
-    }).join("")}</pre>`;
+    if (closest(e, "a")) return;
+    const arrow = closest(e, ".row")?.querySelector(".chevron")?.getBoundingClientRect(), at2 = e instanceof MouseEvent ? e.clientX : -1;
+    const url = `/${x.path}/`;
+    if (arrow && at2 > arrow.left - 4 && at2 < arrow.right + 4 || !dirs().has(x.path) || decodeURIComponent(location.pathname) === url) return toggleFolder(x);
+    if (!opened.has(x.path)) toggleFolder(x);
+    visit(url);
+  };
+  var trunkIs = "";
+  var rowsOf = () => [...tree.inner.children];
+  var itemOf = (row) => tree.items[+row.dataset.i];
+  function toggleFolder(x) {
+    const before = new Map(rowsOf().map((row) => [itemOf(row).path || itemOf(row).label, row.offsetTop]));
+    if (!opened.delete(x.path)) opened.add(x.path);
+    drawTree();
+    if (calm.matches) return;
+    for (const row of rowsOf()) {
+      const y = itemOf(row), was = before.get(y.path || y.label);
+      if (was === row.offsetTop) continue;
+      row.animate(was === void 0 ? { opacity: [0, 1], transform: ["translateY(-10px)", "none"] } : { transform: [`translateY(${was - row.offsetTop}px)`, "none"] }, { duration: 220, easing: EASE });
+    }
+  }
+  function drawTree() {
+    if (!repo.dirs) return;
+    sessionStorage.opened = JSON.stringify([...opened]);
+    const all = repo.dirs, items = [];
+    const folder = (path, label, depth2, inner) => {
+      items.push({ path, label, depth: depth2, dir: true, files: [], parent: -1 });
+      if (opened.has(path)) inner();
+    };
+    const walk = (path, depth2) => {
+      const d = all.get(path);
+      if (!d) return;
+      const first = (name) => (a, b) => +(b === name) - +(a === name);
+      const dirs2 = depth2 ? d.dirs : [...d.dirs].sort((a, b) => first("src")(a, b) || first("include")(a, b));
+      const sub = (x, deep) => folder(x, baseName(x), deep, () => walk(x, deep + 1));
+      if (path === "src") {
+        const left = new Set(dirs2);
+        for (const [label, names] of [...SECTIONS, ["Infraestrutura", null]]) {
+          items.push({ section: true, label, depth: depth2, path: "", files: [], parent: -1 });
+          for (const x of names ? names.map((n) => `src/${n}`).filter((x2) => left.has(x2) || x2 === LIFTED && all.has(x2)) : [...left]) {
+            left.delete(x);
+            sub(x, depth2);
+          }
+        }
+      } else for (const x of dirs2) if (x !== LIFTED && !late(x)) sub(x, depth2);
+      const list = inOrder(familiesOf(d.files.filter((f) => f === at.peek() || !HOUSEKEEPING.test(baseName(f)))));
+      if (!byName() && path && !weights.has(d.files[0]) && !weighing.has(path)) weigh(path);
+      list.forEach((x, i) => {
+        const path2 = x.files.some((f) => f[1] === at.peek()) ? at.peek() : x.path;
+        items.push({ ...x, path: path2, depth: depth2, parent: -1, edge: x.essential && list[i + 1] && !list[i + 1].essential });
+      });
+      if (path !== "src") {
+        for (const x of dirs2) if (late(x)) sub(x, depth2);
+      }
+    };
+    walk("", 0);
+    const last2 = [];
+    items.forEach((x, i) => {
+      x.parent = x.depth ? last2[x.depth - 1] : -1;
+      last2[x.depth] = i;
+    });
+    tree.set(items, at.peek() ? items.findIndex((x) => x.path === at.peek()) : -1, true);
+  }
+  function revealInTree(path) {
+    at.value = path;
+    if (!repo.dirs) return;
+    const parts = path.split("/");
+    for (let i = 1; i < parts.length + +repo.dirs.has(path); i++) {
+      const dir = parts.slice(0, i).join("/");
+      if (within(path, dir)) opened.add(dir);
+    }
+    drawTree();
+    if (tree.active >= 0) tree.activate(tree.active, true);
+  }
+  var trails = /* @__PURE__ */ new Map();
+  var tierTimer = 0;
+  var asking = "";
+  function markTiers(name) {
+    if (name === asking) return;
+    asking = name;
+    clearTimeout(tierTimer);
+    tierTimer = window.setTimeout(
+      async () => {
+        const steps = !name ? [] : trails.get(name) || await getJSON("symbol", { name }).then((s) => s.trail?.steps || []).catch(() => []);
+        if (name) trails.set(name, steps);
+        if (asking !== name) return;
+        marked.value = { name, steps };
+      },
+      name ? 120 : 0
+    );
+  }
+  function createTree() {
+    tree = new List($("tree"), ROW, drawRow, pickRow);
+    const paintRows = tree.render.bind(tree);
+    watch(marked, () => tree.render(true));
+    tree.move = (d) => {
+      let i = tree.active + d;
+      if (tree.items[i]?.section) i += d;
+      if (tree.items[i]) tree.activate(i);
+    };
+    tree.pad = (i) => tree.items[i].depth * ROW;
+    $("tree").insertAdjacentHTML("afterbegin", '<div id="trunk"></div><div id="pill"></div>');
+    tree.render = (force = false) => {
+      paintRows(force);
+      $("pill").style.opacity = tree.active < 0 ? "0" : "1";
+      if (tree.active >= 0) $("pill").style.transform = `translateY(${tree.active * ROW + 1}px)`;
+      const top = tree.host.scrollTop, rows = [];
+      for (let k = 0; ; k++) {
+        let i = Math.floor(top / ROW) + k;
+        while (tree.items[i] && tree.items[i].depth > k) i = tree.items[i].parent;
+        const x = tree.items[i];
+        if (!x?.dir || x.depth !== k || !opened.has(x.path) || i * ROW >= top + k * ROW) break;
+        rows.push(i);
+      }
+      if (!force && trunkIs === rows.join()) return;
+      trunkIs = rows.join();
+      $("trunk").innerHTML = rows.map((i, k) => {
+        const [cls, body, title2] = tree.draw(tree.items[i], i);
+        return `<div class="row ${cls}${i === tree.active ? " on" : ""}" data-i="${i}" title="${escapeHTML(title2 ?? "")}" style="top:${k * ROW}px;height:${ROW}px">${body}</div>`;
+      }).join("");
+    };
+    $("tree").addEventListener("keydown", (e) => {
+      const x = tree.items[tree.active];
+      if (!x || e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      e.preventDefault();
+      const open2 = x.dir && opened.has(x.path), path = x.path;
+      if (e.key === "ArrowRight" ? x.dir && !open2 : open2) {
+        toggleFolder(x);
+        tree.activate(tree.items.findIndex((y) => y.path === path));
+      } else if (e.key === "ArrowLeft" && x.parent >= 0) tree.activate(x.parent);
+    });
+  }
+
+  // src/model/relevance.ts
+  var essentials = new Map(
+    Object.entries(ESSENTIALS).flatMap(([dir, list]) => list.map(([name, what], i) => [`${dir}/${name}`, { dir, name, what, i }]))
+  );
+  var essentialsOf = (dir) => (ESSENTIALS[dir] ?? []).map(([name, what]) => ({ path: `${dir}/${name}`, name, what })).filter((x) => repo.set.has(x.path));
+  var ARCH = /^(arm|arm64|ia32|x64|riscv|loong64|mips64|ppc|s390)$/;
+  var late = (path) => !byName() && ARCH.test(baseName(path));
+  var weights = /* @__PURE__ */ new Map();
+  var weighing = /* @__PURE__ */ new Map();
+  async function gather(names, ask3, keep) {
+    const r = await ask3("");
+    if (r.total <= r.shown) return keep(r);
+    const split = async (prefix, list) => {
+      let size2 = prefix.length;
+      while (list[0].length > size2 && list.every((name) => name[size2] === list[0][size2])) size2++;
+      const next = Map.groupBy(list, (name) => name.slice(0, size2 + 1));
+      await Promise.all(
+        [...next].map(async ([start, group]) => {
+          const r2 = await ask3(start);
+          return r2.total <= r2.shown || start.length > 24 || group.every((name) => name === start) ? keep(r2) : split(start, group);
+        })
+      );
+    };
+    await split("", names);
+  }
+  function weigh(dir) {
+    const known3 = weighing.get(dir);
+    if (known3) return known3;
+    const files = repo.dirs?.get(dir)?.files;
+    if (!files || !/^(src|include)(\/|$)/.test(dir)) return Promise.resolve();
+    const names = files.map(baseName), uses = /* @__PURE__ */ new Map(), bodies = /* @__PURE__ */ new Map();
+    const add = (map, path, n) => map.set(stemOf(path), (map.get(stemOf(path)) || 0) + n);
+    const plain = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const work = Promise.all([
+      gather(
+        names,
+        (start) => getJSON("search", { q: `#include "${plain(`${dir}/${start}`)}[^/"]*"`, re: true, case: true }),
+        (r) => {
+          for (const f of r.files) for (const h of f.hits) add(uses, /"([^"]+)"/.exec(h[3])?.[1] || "", 1);
+        }
+      ),
+      gather(
+        names,
+        (start) => getJSON("search", { q: "^\\}", re: true, path: `${dir}/${start}` }),
+        (r) => {
+          for (const f of r.files) if (dirName(f.path) === `${dir}/`) add(bodies, f.path, f.hits.length);
+        }
+      )
+    ]).then(() => {
+      for (const path of files) {
+        const stem = stemOf(path);
+        weights.set(path, HOUSEKEEPING.test(baseName(path)) ? -1 : Math.log2(1 + (uses.get(stem) || 0)) + Math.log2(1 + (bodies.get(stem) || 0)));
+      }
+      if (byName()) return;
+      if (opened.has(dir)) drawTree();
+      if (listing.peek() === dir) drawListing();
+    }).catch(() => {
+      weighing.delete(dir);
+    });
+    weighing.set(dir, work);
+    return work;
+  }
+  var soon = (work, ms) => Promise.race([work.then(() => true), new Promise((done) => setTimeout(done, ms, false))]);
+  var weightOf = (path) => {
+    const e = essentials.get(path);
+    return e ? 100 - e.i : weights.get(path) ?? 0;
+  };
+  function inOrder(families) {
+    if (byName())
+      return families.map((x) => [stemOf(x.path).toLowerCase(), x]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map((x) => x[1]);
+    const top = new Map(families.map((x) => [x, Math.max(...x.files.map((f) => weightOf(f[1])))]));
+    return families.map((x, i) => ({ ...x, essential: top.get(x) > 50, rank: top.get(x), i })).sort((a, b) => a.rank === void 0 || b.rank === void 0 ? 0 : b.rank - a.rank || a.i - b.i);
   }
 
   // src/data/cpp.ts
@@ -1030,16 +1297,8 @@
       "keyword/using",
       "Tem alguns usos. using Alias = Tipo; cria um apelido de tipo, como typedef, só que mais legível. using std::swap; traz um nome para o escopo atual, e using namespace X; traz todos os nomes de X. Dentro de uma classe, using Base::Base; herda os construtores da base."
     ),
-    typedef: lesson(
-      "typedef",
-      "language/typedef",
-      "Cria um apelido para um tipo, como em typedef int Foo;. É a forma antiga de using Foo = int;."
-    ),
-    friend: lesson(
-      "friend",
-      "language/friend",
-      "Dá a outra classe ou função acesso aos membros private e protected desta classe. A amizade não é herdada e não vale nos dois sentidos."
-    ),
+    typedef: lesson("typedef", "language/typedef", "Cria um apelido para um tipo, como em typedef int Foo;. É a forma antiga de using Foo = int;."),
+    friend: lesson("friend", "language/friend", "Dá a outra classe ou função acesso aos membros private e protected desta classe. A amizade não é herdada e não vale nos dois sentidos."),
     operator: lesson(
       "operator",
       "language/operators",
@@ -1066,11 +1325,7 @@
     public: ACCESS,
     protected: ACCESS,
     private: ACCESS,
-    this: lesson(
-      "this",
-      "language/this",
-      "Ponteiro para o objeto em que o método foi chamado. this->x é o mesmo que x, a não ser que um parâmetro ou variável local tenha o mesmo nome."
-    ),
+    this: lesson("this", "language/this", "Ponteiro para o objeto em que o método foi chamado. this->x é o mesmo que x, a não ser que um parâmetro ou variável local tenha o mesmo nome."),
     new: lesson(
       "new",
       "language/new",
@@ -1086,11 +1341,7 @@
       "keyword/default",
       "Num switch, é o caso que roda quando nenhum outro bate. Depois de uma declaração, como em Foo() = default;, pede a versão que o compilador gera sozinho."
     ),
-    sizeof: lesson(
-      "sizeof",
-      "language/sizeof",
-      "Tamanho em bytes de um tipo ou de um objeto, calculado em tempo de compilação."
-    ),
+    sizeof: lesson("sizeof", "language/sizeof", "Tamanho em bytes de um tipo ou de um objeto, calculado em tempo de compilação."),
     static_assert: lesson(
       "static_assert",
       "language/static_assert",
@@ -1099,38 +1350,26 @@
     static_cast: lesson(
       "static_cast",
       "language/static_cast",
-      "Conversão checada em tempo de compilação entre tipos relacionados: números, enum para inteiro, ponteiro da base para a derivada (este último sem verificação em execução). " + CASTS
+      `Conversão checada em tempo de compilação entre tipos relacionados: números, enum para inteiro, ponteiro da base para a derivada (este último sem verificação em execução). ${CASTS}`
     ),
     reinterpret_cast: lesson(
       "reinterpret_cast",
       "language/reinterpret_cast",
-      "Trata os mesmos bits como outro tipo, por exemplo um endereço inteiro como ponteiro. Não converte nada: quem escreve garante que faz sentido. " + CASTS
+      `Trata os mesmos bits como outro tipo, por exemplo um endereço inteiro como ponteiro. Não converte nada: quem escreve garante que faz sentido. ${CASTS}`
     ),
-    const_cast: lesson(
-      "const_cast",
-      "language/const_cast",
-      "Tira ou põe const num ponteiro ou referência. Modificar algo que foi criado como const continua sendo comportamento indefinido. " + CASTS
-    ),
+    const_cast: lesson("const_cast", "language/const_cast", `Tira ou põe const num ponteiro ou referência. Modificar algo que foi criado como const continua sendo comportamento indefinido. ${CASTS}`),
     dynamic_cast: lesson(
       "dynamic_cast",
       "language/dynamic_cast",
       "Converte entre classes com métodos virtuais checando o tipo em execução; com ponteiro, devolve nullptr se o objeto não for daquele tipo. O V8 é compilado sem essa informação de tipo (RTTI), então usa as próprias checagens, como IsMap(x) e Cast<Map>(x)."
     ),
-    union: lesson(
-      "union",
-      "language/union",
-      "Vários campos que dividem a mesma memória; só um deles vale por vez, e o tamanho é o do maior."
-    ),
+    union: lesson("union", "language/union", "Vários campos que dividem a mesma memória; só um deles vale por vez, e o tamanho é o do maior."),
     volatile: lesson(
       "volatile",
       "language/cv",
       "Diz que a variável pode mudar por fora do programa, como um registrador de hardware, então o compilador não pode eliminar leituras e escritas. Não serve para sincronizar threads; para isso existe std::atomic."
     ),
-    thread_local: lesson(
-      "thread_local",
-      "language/storage_duration",
-      "Cada thread tem a sua própria cópia da variável."
-    ),
+    thread_local: lesson("thread_local", "language/storage_duration", "Cada thread tem a sua própria cópia da variável."),
     extern: lesson(
       "extern",
       "language/storage_duration",
@@ -1146,31 +1385,15 @@
       "language/constraints",
       "Lista as condições que os parâmetros de um template precisam cumprir (C++20). Se não cumprirem, aquela versão nem é considerada, e o erro fica mais claro."
     ),
-    alignas: lesson(
-      "alignas",
-      "language/alignas",
-      "Pede que uma variável ou tipo fique em um endereço múltiplo de um certo número de bytes."
-    ),
-    alignof: lesson(
-      "alignof",
-      "language/alignof",
-      "Diz o alinhamento em bytes que um tipo exige."
-    ),
+    alignas: lesson("alignas", "language/alignas", "Pede que uma variável ou tipo fique em um endereço múltiplo de um certo número de bytes."),
+    alignof: lesson("alignof", "language/alignof", "Diz o alinhamento em bytes que um tipo exige."),
     throw: lesson(
       "throw",
       "language/throw",
       "Lança uma exceção de C++. O V8 é compilado sem exceções de C++, então quase não aparece; as exceções do JavaScript são outra coisa, tratadas pelo próprio V8, como em isolate->Throw(...)."
     ),
-    try: lesson(
-      "try",
-      "language/try",
-      "Começa um bloco cujas exceções de C++ podem ser tratadas por um catch. O V8 é compilado sem exceções de C++; os erros do JavaScript passam por outro mecanismo."
-    ),
-    catch: lesson(
-      "catch",
-      "language/try",
-      "Trata uma exceção de C++ lançada dentro do try. O V8 é compilado sem exceções de C++; os erros do JavaScript passam por outro mecanismo."
-    ),
+    try: lesson("try", "language/try", "Começa um bloco cujas exceções de C++ podem ser tratadas por um catch. O V8 é compilado sem exceções de C++; os erros do JavaScript passam por outro mecanismo."),
+    catch: lesson("catch", "language/try", "Trata uma exceção de C++ lançada dentro do try. O V8 é compilado sem exceções de C++; os erros do JavaScript passam por outro mecanismo."),
     "#include": lesson(
       "#include",
       "preprocessor/include",
@@ -1181,16 +1404,8 @@
       "preprocessor/replace",
       "Cria uma macro: o pré-processador troca o texto antes de o compilador ver o código, sem tipos e sem escopo. O V8 usa muito para gerar listas, as chamadas macros X, como BYTECODE_LIST, e para checagens como DCHECK."
     ),
-    "#undef": lesson(
-      "#undef",
-      "preprocessor/replace",
-      "Remove uma macro criada antes com #define. É comum depois de uma macro X: define, usa a lista e desfaz."
-    ),
-    "#pragma": lesson(
-      "#pragma",
-      "preprocessor/impl",
-      "Instrução específica do compilador; o que ele não reconhece é ignorado. #pragma once impede que o mesmo header seja incluído duas vezes."
-    ),
+    "#undef": lesson("#undef", "preprocessor/replace", "Remove uma macro criada antes com #define. É comum depois de uma macro X: define, usa a lista e desfaz."),
+    "#pragma": lesson("#pragma", "preprocessor/impl", "Instrução específica do compilador; o que ele não reconhece é ignorado. #pragma once impede que o mesmo header seja incluído duas vezes."),
     "#if": CONDITIONAL,
     "#ifdef": CONDITIONAL,
     "#ifndef": CONDITIONAL,
@@ -1229,64 +1444,81 @@
     )
   };
 
-  // src/reader/lesson.tsx
-  var KEYWORD = 1;
-  var STRING = 2;
-  var COMMENT = 3;
-  var PREPROC = 5;
-  var CPP_FILE = /\.(cc|cpp|cxx|c|h|hh|hpp|inc)$/;
-  var teaches = (path) => CPP_FILE.test(path) || path.startsWith("third_party/libc++/");
-  function tokenAt(file, offset) {
-    const t = firstToken(file, offset) * 2, start = file.tokens[t];
-    if (t >= file.tokens.length || start > offset) return null;
-    const end = start + (file.tokens[t + 1] >>> 4);
-    return offset < end ? { start, end, cls: file.tokens[t + 1] & 15 } : null;
-  }
-  var taught = (key, col, len) => LESSONS[key] ? { lesson: LESSONS[key], col, len } : null;
-  function lambdaAt(s, i) {
-    const open2 = s.lastIndexOf("[", s[i] === "[" ? i : i - 1), close = s.indexOf("]", open2);
-    if (open2 < 0 || close < i) return null;
-    if (!/^[\s\w&=,*.]*$/.test(s.slice(open2 + 1, close))) return null;
-    if (/[\w)\]>]\s*$/.test(s.slice(0, open2))) return null;
-    if (!/^\s*(\(|\{|mutable\b|->|noexcept\b|constexpr\b)/.test(s.slice(close + 1))) return null;
-    return taught("lambda", open2, close - open2 + 1);
-  }
-  function lessonAt(file, line, s, i) {
-    if (!teaches(file.path) || i >= s.length) return null;
-    const base = lineStart(file, line), token = tokenAt(file, base + i);
-    if (token?.cls === STRING || token?.cls === COMMENT) return null;
-    if (token?.cls === PREPROC) {
-      const text = file.text.slice(token.start, token.end).replace(/\s+/g, "");
-      return taught(text, token.start - base, token.end - token.start);
-    }
-    if (isWord(s[i])) {
-      let a = i, b = i;
-      while (isWord(s[a - 1])) a--;
-      while (isWord(s[b])) b++;
-      const word = s.slice(a, b);
-      if (token?.cls === KEYWORD) {
-        if (word === "enum" && /^\s+(class|struct)\b/.test(s.slice(b))) return taught("enum class", a, b - a);
-        if ((word === "class" || word === "struct") && /\benum\s+$/.test(s.slice(0, a))) return taught("enum class", a, b - a);
-        return taught(word, a, b - a);
+  // src/reader/blame.tsx
+  var BLAME = 232;
+  var CHUNK = 200;
+  var YEARS = 8 * 365 * 86400;
+  var known = /* @__PURE__ */ new Map();
+  var blaming = signal(localStorage.blame === "1");
+  view.blame = blaming.peek();
+  var MONTH = new Intl.DateTimeFormat("pt-BR", { month: "short", year: "numeric" });
+  var DAY = new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "long", year: "numeric" });
+  var monthOf = (c) => MONTH.format(c.time * 1e3).replace(" de ", " ").replace(".", "");
+  var dayOf = (c) => DAY.format(c.time * 1e3);
+  var knownOf = (path) => {
+    let k = known.get(path);
+    if (!k) known.set(path, k = { lines: /* @__PURE__ */ new Map(), asked: /* @__PURE__ */ new Set() });
+    return k;
+  };
+  var commitAt = (path, line) => known.get(path)?.lines.get(line);
+  function blameHTML(file, first, last2) {
+    const lines = known.get(file.path)?.lines, now = Date.now() / 1e3;
+    let html = "";
+    for (let n = first; n <= last2; n++) {
+      const c = lines?.get(n);
+      if (!c) {
+        html += '<i class="wait"></i>';
+        continue;
       }
-      if ((word === "move" || word === "forward") && /(^|[^\w:])std::$/.test(s.slice(0, a))) return taught("std::" + word, a - 5, b - a + 5);
-      return null;
+      const age = Math.min(1, Math.max(0, (now - c.time) / YEARS)).toFixed(2);
+      html += lines.get(n - 1) === c ? `<i data-l="${n}" class="same" style="--age:${age}"></i>` : `<i data-l="${n}" style="--age:${age}"><b>${escapeHTML(c.author)}</b><time>${monthOf(c)}</time></i>`;
     }
-    for (const op of ["::", "->", "&&"]) {
-      for (const at2 of [i, i - 1]) {
-        if (at2 >= 0 && s.startsWith(op, at2) && !(op === "&&" && (s[at2 - 1] === "&" || s[at2 + 2] === "&"))) return taught(op, at2, 2);
-      }
-    }
-    if (s[i] === "[" || s[i] === "]" || s[i] === "&" || s[i] === "=") return lambdaAt(s, i);
-    return null;
+    return html;
   }
-  var LessonCard = ({ lesson: lesson2 }) => /* @__PURE__ */ jsxs("div", { class: "lesson", children: [
-    /* @__PURE__ */ jsxs("p", { class: "lesson-head", children: [
-      /* @__PURE__ */ jsx("span", { children: "C++" }),
-      /* @__PURE__ */ jsx("code", { children: lesson2.title })
+  function repaint(path, from, to) {
+    const file = view.file;
+    if (!file || file.path !== path || !view.blame) return;
+    for (const [b, el] of blocks) {
+      const first = b * BLOCK + 1, last2 = Math.min(file.lines.length, first + BLOCK - 1);
+      if (last2 < from || first > to + 1) continue;
+      const column = el.querySelector(".blame");
+      if (column) column.innerHTML = blameHTML(file, first, last2);
+    }
+  }
+  async function ask(file, chunk) {
+    const from = chunk * CHUNK + 1, to = Math.min(file.lines.length, from + CHUNK - 1), k = knownOf(file.path);
+    k.asked.add(chunk);
+    const got = await getJSON("blame", { path: file.path, from, to }).catch(() => null);
+    if (!got) {
+      k.asked.delete(chunk);
+      return;
+    }
+    for (const [line, i] of got.lines) k.lines.set(line, got.commits[i]);
+    repaint(file.path, from, to);
+  }
+  function wantBlame(file, fromBlock, toBlock) {
+    const k = knownOf(file.path);
+    const first = Math.max(0, Math.floor(fromBlock * BLOCK / CHUNK) - 1);
+    const last2 = Math.min(Math.floor((file.lines.length - 1) / CHUNK), Math.floor((toBlock + 1) * BLOCK / CHUNK) + 1);
+    for (let c = first; c <= last2; c++) if (!k.asked.has(c)) ask(file, c);
+  }
+  function toggleBlame() {
+    blaming.value = !blaming.peek();
+    view.blame = blaming.peek();
+    localStorage.blame = view.blame ? "1" : "0";
+    regutter();
+  }
+  var CommitCard = ({ commit }) => /* @__PURE__ */ jsxs("div", { class: "commit", children: [
+    /* @__PURE__ */ jsx("p", { class: "commit-sum", children: commit.summary }),
+    /* @__PURE__ */ jsxs("p", { class: "commit-meta", children: [
+      /* @__PURE__ */ jsx("span", { children: commit.author }),
+      /* @__PURE__ */ jsx("time", { children: dayOf(commit) })
     ] }),
-    /* @__PURE__ */ jsx("p", { class: "lesson-text", children: lesson2.text }),
-    /* @__PURE__ */ jsx("p", { children: /* @__PURE__ */ jsx("a", { href: lesson2.ref, target: "_blank", rel: "noreferrer", children: "cppreference" }) })
+    /* @__PURE__ */ jsxs("p", { class: "commit-links", children: [
+      /* @__PURE__ */ jsx("code", { children: commit.hash.slice(0, 11) }),
+      commit.review && /* @__PURE__ */ jsx("a", { href: commit.review, target: "_blank", rel: "noreferrer", children: "Gerrit" }),
+      /* @__PURE__ */ jsx("a", { href: `https://github.com/v8/v8/commit/${commit.hash}`, target: "_blank", rel: "noreferrer", children: "GitHub" })
+    ] })
   ] });
 
   // src/ui/lineage.tsx
@@ -1308,7 +1540,8 @@
   }
   var ClassLink = ({ def }) => /* @__PURE__ */ jsx("a", { href: urlOf(def.path, def.line), title: def.path, children: def.name });
   function Branch({ node }) {
-    if (!node.kids.length) return /* @__PURE__ */ jsx("li", { class: "leaf", children: /* @__PURE__ */ jsx(ClassLink, { def: node.def }) });
+    if (!node.kids.length)
+      return /* @__PURE__ */ jsx("li", { class: "leaf", children: /* @__PURE__ */ jsx(ClassLink, { def: node.def }) });
     return /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("details", { children: [
       /* @__PURE__ */ jsxs("summary", { children: [
         /* @__PURE__ */ jsx(ClassLink, { def: node.def }),
@@ -1349,71 +1582,6 @@
     ] });
   }
 
-  // src/reader/follow.ts
-  var columnOf = (at2) => at2.col === void 0 ? {} : { col: at2.col };
-  async function follow(at2, from, apart) {
-    let target3;
-    if (at2.include) {
-      const path = [at2.name, "include/" + at2.name, dirName(from) + at2.name, "src/" + at2.name, "third_party/libc++/src/include/" + at2.name].find((p) => repo.set.has(p));
-      if (!path) return;
-      target3 = urlOf(path);
-    } else {
-      const where = { qual: at2.qual, path: from, line: at2.line };
-      const defs = await getJSON("def", { name: at2.name, ...where, ...columnOf(at2) }).catch(() => []);
-      const here = defs.find((d) => d.path === from && d.line === at2.line);
-      const there = defs.find((d) => d !== here);
-      target3 = there && (!here || here.decl && !there.decl) ? urlOf(there.path, there.line) : symbolURL(at2.name, where);
-    }
-    if (apart) {
-      open(target3, "_blank");
-      return;
-    }
-    remember();
-    history.pushState(null, "", target3);
-    await route();
-    if (!view.file || at2.include) return;
-    view.word = at2.name;
-    repaintMarks();
-  }
-  var press = null;
-  function listenForLinks() {
-    code.addEventListener("pointerdown", (e) => {
-      if (e.button || closest(e, ".blame")) return;
-      view.all = false;
-      press = { x: e.clientX, y: e.clientY };
-      view.selecting = true;
-      hideCard();
-    });
-    code.addEventListener("mousedown", (e) => {
-      if (e.button === 1) e.preventDefault();
-    });
-    code.addEventListener("auxclick", (e) => {
-      if (e.button !== 1) return;
-      const at2 = locate(e);
-      if (!at2?.link || at2.name === void 0) return;
-      e.preventDefault();
-      hideCard();
-      openRefs({ ...at2, name: at2.name }, reading().path);
-    });
-    addEventListener("pointerup", (e) => {
-      view.selecting = false;
-      if (!press) return;
-      const moved = Math.abs(e.clientX - press.x) + Math.abs(e.clientY - press.y) > 4;
-      press = null;
-      if (moved || !(e.target instanceof Node) || !code.contains(e.target) || closest(e, "a") || getSelection()?.isCollapsed === false) return;
-      const at2 = locate(e);
-      if (!at2) return;
-      if (at2.gutter) {
-        const start = e.shiftKey && view.range ? view.range[0] : at2.line;
-        return go(reading().path, Math.min(start, at2.line), { end: Math.max(start, at2.line), top: scrollY });
-      }
-      if (e.shiftKey && at2.link && at2.name !== void 0) return openRefs({ ...at2, name: at2.name }, reading().path);
-      if ((at2.link || at2.include) && at2.name !== void 0) return follow({ ...at2, name: at2.name }, reading().path, e.ctrlKey || e.metaKey);
-      view.word = at2.name || "";
-      repaintMarks();
-    });
-  }
-
   // src/reader/refs.tsx
   var refsOf = (at2, from) => getJSON("refs", { name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) }).catch(() => null);
   var same = (a, b) => !!a && a.path === b.path && a.line === b.line;
@@ -1428,7 +1596,7 @@
   }
   function Group({ path, uses, name, def }) {
     return /* @__PURE__ */ jsxs("div", { class: "refs-file", children: [
-      /* @__PURE__ */ jsxs("a", { class: "refs-path", href: "/" + path, "data-path": path, "data-line": "0", title: path, children: [
+      /* @__PURE__ */ jsxs("a", { class: "refs-path", href: `/${path}`, "data-path": path, "data-line": "0", title: path, children: [
         /* @__PURE__ */ jsx(FileIcon, { path }),
         /* @__PURE__ */ jsx("span", { children: dirName(path).slice(0, -1) }),
         /* @__PURE__ */ jsx("strong", { children: baseName(path) }),
@@ -1463,7 +1631,7 @@
       /* @__PURE__ */ jsx("small", { children: label }),
       /* @__PURE__ */ jsx("code", { children: name })
     ] }),
-    /* @__PURE__ */ jsx("button", { type: "button", class: "refs-close", title: "Fechar (Esc)", "aria-label": "Fechar referências", children: /* @__PURE__ */ jsx("svg", { viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M4 4l8 8M12 4l-8 8" }) }) })
+    /* @__PURE__ */ jsx("button", { type: "button", class: "refs-close", title: "Fechar (Esc)", "aria-label": "Fechar referências", children: /* @__PURE__ */ jsx("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M4 4l8 8M12 4l-8 8" }) }) })
   ] });
   function Panel({ name, refs }) {
     const calls = refs?.uses ?? [];
@@ -1536,6 +1704,71 @@
     });
   }
 
+  // src/reader/follow.ts
+  var columnOf = (at2) => at2.col === void 0 ? {} : { col: at2.col };
+  async function follow(at2, from, apart) {
+    let target3;
+    if (at2.include) {
+      const path = [at2.name, `include/${at2.name}`, dirName(from) + at2.name, `src/${at2.name}`, `third_party/libc++/src/include/${at2.name}`].find((p) => repo.set.has(p));
+      if (!path) return;
+      target3 = urlOf(path);
+    } else {
+      const where = { qual: at2.qual, path: from, line: at2.line };
+      const defs = await getJSON("def", { name: at2.name, ...where, ...columnOf(at2) }).catch(() => []);
+      const here = defs.find((d) => d.path === from && d.line === at2.line);
+      const there = defs.find((d) => d !== here);
+      target3 = there && (!here || here.decl && !there.decl) ? urlOf(there.path, there.line) : symbolURL(at2.name, where);
+    }
+    if (apart) {
+      open(target3, "_blank");
+      return;
+    }
+    remember();
+    history.pushState(null, "", target3);
+    await route();
+    if (!view.file || at2.include) return;
+    view.word = at2.name;
+    repaintMarks();
+  }
+  var press = null;
+  function listenForLinks() {
+    code.addEventListener("pointerdown", (e) => {
+      if (e.button || closest(e, ".blame")) return;
+      view.all = false;
+      press = { x: e.clientX, y: e.clientY };
+      view.selecting = true;
+      hideCard();
+    });
+    code.addEventListener("mousedown", (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
+    code.addEventListener("auxclick", (e) => {
+      if (e.button !== 1) return;
+      const at2 = locate(e);
+      if (!at2?.link || at2.name === void 0) return;
+      e.preventDefault();
+      hideCard();
+      openRefs({ ...at2, name: at2.name }, reading().path);
+    });
+    addEventListener("pointerup", (e) => {
+      view.selecting = false;
+      if (!press) return;
+      const moved = Math.abs(e.clientX - press.x) + Math.abs(e.clientY - press.y) > 4;
+      press = null;
+      if (moved || !(e.target instanceof Node) || !code.contains(e.target) || closest(e, "a") || getSelection()?.isCollapsed === false) return;
+      const at2 = locate(e);
+      if (!at2) return;
+      if (at2.gutter) {
+        const start = e.shiftKey && view.range ? view.range[0] : at2.line;
+        return go(reading().path, Math.min(start, at2.line), { end: Math.max(start, at2.line), top: scrollY });
+      }
+      if (e.shiftKey && at2.link && at2.name !== void 0) return openRefs({ ...at2, name: at2.name }, reading().path);
+      if ((at2.link || at2.include) && at2.name !== void 0) return follow({ ...at2, name: at2.name }, reading().path, e.ctrlKey || e.metaKey);
+      view.word = at2.name || "";
+      repaintMarks();
+    });
+  }
+
   // src/reader/calls.tsx
   var HOW = { direct: "", template: "template", virtual: "virtual", value: "valor" };
   var SITES = 6;
@@ -1556,7 +1789,7 @@
   };
   var funWhere = (f) => ({ path: f.path, line: f.line, name: f.name });
   var shortScope = (scope) => scope.split("::").filter((x) => x && x !== "v8" && x !== "internal" && x !== "compiler" && x !== "maglev" && x !== "turboshaft").pop() ?? "";
-  var rowsOf = (edges, parent) => edges.map((edge, i) => ({ key: `${parent?.key ?? "r"}.${i}`, edge, depth: (parent?.depth ?? -1) + 1, parent, open: false, kids: null, more: 0, loading: false, failed: false }));
+  var rowsOf2 = (edges, parent) => edges.map((edge, i) => ({ key: `${parent?.key ?? "r"}.${i}`, edge, depth: (parent?.depth ?? -1) + 1, parent, open: false, kids: null, more: 0, loading: false, failed: false }));
   function ancestors(row) {
     const ids = /* @__PURE__ */ new Set([state.root.id]);
     for (let r = row.parent; r; r = r.parent) ids.add(r.edge.fun.id);
@@ -1651,15 +1884,25 @@ ${f.path}:${f.line}`, children: [
     for (const r of rows) {
       out.push(/* @__PURE__ */ jsx(RowView, { row: r }));
       if (s.chosen === r && r.edge.sites.length) out.push(/* @__PURE__ */ jsx(Sites, { row: r }));
-      if (r.open && r.loading) out.push(/* @__PURE__ */ jsx("p", { class: "calls-note calls-wait", style: `--depth:${r.depth + 1}`, children: "Carregando…" }));
-      if (r.open && r.failed) out.push(/* @__PURE__ */ jsx("p", { class: "calls-note", style: `--depth:${r.depth + 1}`, children: "Não consegui abrir esta função." }));
-      if (r.open && r.more > 0) out.push(/* @__PURE__ */ jsxs("p", { class: "calls-note", style: `--depth:${r.depth + 1}`, children: [
-        "+",
-        r.more.toLocaleString("pt-BR"),
-        " funções"
-      ] }));
+      if (r.open && r.loading)
+        out.push(
+          /* @__PURE__ */ jsx("p", { class: "calls-note calls-wait", style: `--depth:${r.depth + 1}`, children: "Carregando…" })
+        );
+      if (r.open && r.failed)
+        out.push(
+          /* @__PURE__ */ jsx("p", { class: "calls-note", style: `--depth:${r.depth + 1}`, children: "Não consegui abrir esta função." })
+        );
+      if (r.open && r.more > 0)
+        out.push(
+          /* @__PURE__ */ jsxs("p", { class: "calls-note", style: `--depth:${r.depth + 1}`, children: [
+            "+",
+            r.more.toLocaleString("pt-BR"),
+            " funções"
+          ] })
+        );
     }
-    if (!rows.length) out.push(/* @__PURE__ */ jsx("p", { class: "refs-none", children: s.tops[s.dir].length ? "Nada com esses filtros." : s.dir === "up" ? "Ninguém chama esta função no índice." : "Esta função não chama nada no índice." }));
+    if (!rows.length)
+      out.push(/* @__PURE__ */ jsx("p", { class: "refs-none", children: s.tops[s.dir].length ? "Nada com esses filtros." : s.dir === "up" ? "Ninguém chama esta função no índice." : "Esta função não chama nada no índice." }));
     if (s.more[s.dir] > 0) out.push(/* @__PURE__ */ jsxs("p", { class: "calls-note", children: [
       "+",
       s.more[s.dir].toLocaleString("pt-BR"),
@@ -1698,7 +1941,7 @@ ${f.path}:${f.line}`, children: [
     row.loading = false;
     if (!got) row.failed = true;
     else {
-      row.kids = rowsOf(dir === "up" ? got.callers : got.callees, row);
+      row.kids = rowsOf2(dir === "up" ? got.callers : got.callees, row);
       row.more = got.more;
     }
     draw();
@@ -1741,18 +1984,20 @@ ${f.path}:${f.line}`, children: [
       fn();
     };
     if (e.key === "Tab") return act(() => flip());
-    if (e.key === "ArrowDown") return act(() => {
-      $("calls").querySelector(".calls-list").focus();
-      choose(rows[Math.min(rows.length - 1, i + 1)] ?? null);
-    });
+    if (e.key === "ArrowDown")
+      return act(() => {
+        $("calls").querySelector(".calls-list").focus();
+        choose(rows[Math.min(rows.length - 1, i + 1)] ?? null);
+      });
     if (e.key === "ArrowUp") return act(() => choose(rows[Math.max(0, i - 1)] ?? null));
     if (!row) return;
     if (e.key === "ArrowRight") return act(() => row.open && row.kids?.length ? choose(row.kids.find((k) => !hidden(k)) ?? row) : expand(row));
     if (e.key === "ArrowLeft") return act(() => row.open ? collapse(row) : row.parent && choose(row.parent));
-    if (e.key === "Enter") return act(() => {
-      const a = $("calls").querySelector(".calls-site");
-      if (a) openSite(a);
-    });
+    if (e.key === "Enter")
+      return act(() => {
+        const a = $("calls").querySelector(".calls-site");
+        if (a) openSite(a);
+      });
   }
   function onClick(e) {
     const t = e.target;
@@ -1782,7 +2027,7 @@ ${f.path}:${f.line}`, children: [
   var Panel2 = ({ calls }) => {
     const f = calls.root, scope = shortScope(f.scope);
     return /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx(Head, { label: "Chamadas", name: (scope ? scope + "::" : "") + f.name }),
+      /* @__PURE__ */ jsx(Head, { label: "Chamadas", name: (scope ? `${scope}::` : "") + f.name }),
       /* @__PURE__ */ jsxs("div", { class: "calls-tabs", role: "tablist", children: [
         /* @__PURE__ */ jsxs("button", { type: "button", role: "tab", "data-dir": "up", children: [
           "Quem chama ",
@@ -1811,18 +2056,34 @@ ${f.path}:${f.line}`, children: [
           }
         ),
         /* @__PURE__ */ jsxs("label", { children: [
-          /* @__PURE__ */ jsx("input", { type: "checkbox", class: "calls-tests", onChange: (e) => {
-            state.hideTests = e.currentTarget.checked;
-            draw();
-          } }),
-          " Sem test/"
+          /* @__PURE__ */ jsx(
+            "input",
+            {
+              type: "checkbox",
+              class: "calls-tests",
+              onChange: (e) => {
+                state.hideTests = e.currentTarget.checked;
+                draw();
+              }
+            }
+          ),
+          " ",
+          "Sem test/"
         ] }),
         /* @__PURE__ */ jsxs("label", { children: [
-          /* @__PURE__ */ jsx("input", { type: "checkbox", class: "calls-values", onChange: (e) => {
-            state.hideValue = e.currentTarget.checked;
-            draw();
-          } }),
-          " Sem valor"
+          /* @__PURE__ */ jsx(
+            "input",
+            {
+              type: "checkbox",
+              class: "calls-values",
+              onChange: (e) => {
+                state.hideValue = e.currentTarget.checked;
+                draw();
+              }
+            }
+          ),
+          " ",
+          "Sem valor"
         ] })
       ] }),
       /* @__PURE__ */ jsx("p", { class: "calls-trail" }),
@@ -1838,10 +2099,12 @@ ${f.path}:${f.line}`, children: [
     host.removeAttribute("aria-busy");
     if (!calls) {
       state = null;
-      host.replaceChildren(/* @__PURE__ */ jsxs(Fragment, { children: [
-        /* @__PURE__ */ jsx(Head, { label: "Chamadas", name: at2.name }),
-        /* @__PURE__ */ jsx("div", { class: "refs-list", children: /* @__PURE__ */ jsx("p", { class: "refs-none", children: "Não achei uma função com esse nome no índice exato." }) })
-      ] }));
+      host.replaceChildren(
+        /* @__PURE__ */ jsxs(Fragment, { children: [
+          /* @__PURE__ */ jsx(Head, { label: "Chamadas", name: at2.name }),
+          /* @__PURE__ */ jsx("div", { class: "refs-list", children: /* @__PURE__ */ jsx("p", { class: "refs-none", children: "Não achei uma função com esse nome no índice exato." }) })
+        ] })
+      );
       return;
     }
     state = {
@@ -1854,8 +2117,8 @@ ${f.path}:${f.line}`, children: [
       hideTests: false,
       hideValue: false
     };
-    state.tops.up = rowsOf(calls.callers, null);
-    state.tops.down = rowsOf(calls.callees, null);
+    state.tops.up = rowsOf2(calls.callers, null);
+    state.tops.down = rowsOf2(calls.callees, null);
     host.replaceChildren(/* @__PURE__ */ jsx(Panel2, { calls }));
     draw(false);
     host.querySelector(".calls-list").focus({ preventScroll: true });
@@ -1864,6 +2127,66 @@ ${f.path}:${f.line}`, children: [
     $("calls").addEventListener("click", onClick);
     $("calls").addEventListener("keydown", onKey);
   }
+
+  // src/reader/lesson.tsx
+  var KEYWORD = 1;
+  var STRING = 2;
+  var COMMENT = 3;
+  var PREPROC = 5;
+  var CPP_FILE = /\.(cc|cpp|cxx|c|h|hh|hpp|inc)$/;
+  var teaches = (path) => CPP_FILE.test(path) || path.startsWith("third_party/libc++/");
+  function tokenAt(file, offset) {
+    const t = firstToken(file, offset) * 2, start = file.tokens[t];
+    if (t >= file.tokens.length || start > offset) return null;
+    const end = start + (file.tokens[t + 1] >>> 4);
+    return offset < end ? { start, end, cls: file.tokens[t + 1] & 15 } : null;
+  }
+  var taught = (key, col, len) => LESSONS[key] ? { lesson: LESSONS[key], col, len } : null;
+  function lambdaAt(s, i) {
+    const open2 = s.lastIndexOf("[", s[i] === "[" ? i : i - 1), close = s.indexOf("]", open2);
+    if (open2 < 0 || close < i) return null;
+    if (!/^[\s\w&=,*.]*$/.test(s.slice(open2 + 1, close))) return null;
+    if (/[\w)\]>]\s*$/.test(s.slice(0, open2))) return null;
+    if (!/^\s*(\(|\{|mutable\b|->|noexcept\b|constexpr\b)/.test(s.slice(close + 1))) return null;
+    return taught("lambda", open2, close - open2 + 1);
+  }
+  function lessonAt(file, line, s, i) {
+    if (!teaches(file.path) || i >= s.length) return null;
+    const base = lineStart(file, line), token = tokenAt(file, base + i);
+    if (token?.cls === STRING || token?.cls === COMMENT) return null;
+    if (token?.cls === PREPROC) {
+      const text = file.text.slice(token.start, token.end).replace(/\s+/g, "");
+      return taught(text, token.start - base, token.end - token.start);
+    }
+    if (isWord(s[i])) {
+      let a = i, b = i;
+      while (isWord(s[a - 1])) a--;
+      while (isWord(s[b])) b++;
+      const word = s.slice(a, b);
+      if (token?.cls === KEYWORD) {
+        if (word === "enum" && /^\s+(class|struct)\b/.test(s.slice(b))) return taught("enum class", a, b - a);
+        if ((word === "class" || word === "struct") && /\benum\s+$/.test(s.slice(0, a))) return taught("enum class", a, b - a);
+        return taught(word, a, b - a);
+      }
+      if ((word === "move" || word === "forward") && /(^|[^\w:])std::$/.test(s.slice(0, a))) return taught(`std::${word}`, a - 5, b - a + 5);
+      return null;
+    }
+    for (const op of ["::", "->", "&&"]) {
+      for (const at2 of [i, i - 1]) {
+        if (at2 >= 0 && s.startsWith(op, at2) && !(op === "&&" && (s[at2 - 1] === "&" || s[at2 + 2] === "&"))) return taught(op, at2, 2);
+      }
+    }
+    if (s[i] === "[" || s[i] === "]" || s[i] === "&" || s[i] === "=") return lambdaAt(s, i);
+    return null;
+  }
+  var LessonCard = ({ lesson: lesson2 }) => /* @__PURE__ */ jsxs("div", { class: "lesson", children: [
+    /* @__PURE__ */ jsxs("p", { class: "lesson-head", children: [
+      /* @__PURE__ */ jsx("span", { children: "C++" }),
+      /* @__PURE__ */ jsx("code", { children: lesson2.title })
+    ] }),
+    /* @__PURE__ */ jsx("p", { class: "lesson-text", children: lesson2.text }),
+    /* @__PURE__ */ jsx("p", { children: /* @__PURE__ */ jsx("a", { href: lesson2.ref, target: "_blank", rel: "noreferrer", children: "cppreference" }) })
+  ] });
 
   // src/reader/card.tsx
   var hoverTimer = 0;
@@ -1942,8 +2265,8 @@ ${f.path}:${f.line}`, children: [
   }
   function placeCard(r) {
     card.hidden = false;
-    card.style.left = Math.max(12, Math.min(r.left - 16, innerWidth - card.offsetWidth - 12)) + "px";
-    card.style.top = (r.bottom + 4 + card.offsetHeight < innerHeight ? r.bottom + 4 : Math.max(HEAD, r.top - card.offsetHeight - 4)) + "px";
+    card.style.left = `${Math.max(12, Math.min(r.left - 16, innerWidth - card.offsetWidth - 12))}px`;
+    card.style.top = `${r.bottom + 4 + card.offsetHeight < innerHeight ? r.bottom + 4 : Math.max(HEAD, r.top - card.offsetHeight - 4)}px`;
   }
   function showCommit(commit, key, r) {
     if (hoverAt !== key) return;
@@ -1976,28 +2299,32 @@ ${f.path}:${f.line}`, children: [
   function listenForCards() {
     card.addEventListener("pointerenter", () => clearTimeout(leaveTimer));
     card.addEventListener("pointerleave", leaveCard);
-    code.addEventListener("pointermove", (e) => {
-      if (view.selecting) return;
-      const at2 = locate(e);
-      setLink(at2);
-      const row = closest(e.target instanceof Element ? e.target : null, ".blame i[data-l]"), path = view.file?.path;
-      const commit = row && path ? commitAt(path, +row.dataset.l) : void 0;
-      if (row && commit) {
-        const key = `blame:${commit.hash}:${row.dataset.l}`;
-        return hover(key, () => showCommit(commit, key, row.getBoundingClientRect()));
-      }
-      const p = pointAt(e), taught2 = p && lessonAt(p.file, p.line, p.s, p.i);
-      if (p && taught2) {
-        const key = `lesson:${p.line}:${taught2.col}`;
-        return hover(key, () => showLesson(taught2.lesson, key, columnRect(p.line, taught2.col)));
-      }
-      const named = at2?.link && at2.name !== void 0 ? { ...at2, name: at2.name } : void 0, from = view.file?.path;
-      if (named && from) {
-        const key = `${named.line}:${named.col}`;
-        return hover(key, () => showCard(named, key, from, columnRect(named.line, named.col ?? 0)));
-      }
-      hover("");
-    }, { passive: true });
+    code.addEventListener(
+      "pointermove",
+      (e) => {
+        if (view.selecting) return;
+        const at2 = locate(e);
+        setLink(at2);
+        const row = closest(e.target instanceof Element ? e.target : null, ".blame i[data-l]"), path = view.file?.path;
+        const commit = row && path ? commitAt(path, +row.dataset.l) : void 0;
+        if (row && commit) {
+          const key = `blame:${commit.hash}:${row.dataset.l}`;
+          return hover(key, () => showCommit(commit, key, row.getBoundingClientRect()));
+        }
+        const p = pointAt(e), taught2 = p && lessonAt(p.file, p.line, p.s, p.i);
+        if (p && taught2) {
+          const key = `lesson:${p.line}:${taught2.col}`;
+          return hover(key, () => showLesson(taught2.lesson, key, columnRect(p.line, taught2.col)));
+        }
+        const named = at2?.link && at2.name !== void 0 ? { ...at2, name: at2.name } : void 0, from = view.file?.path;
+        if (named && from) {
+          const key = `${named.line}:${named.col}`;
+          return hover(key, () => showCard(named, key, from, columnRect(named.line, named.col ?? 0)));
+        }
+        hover("");
+      },
+      { passive: true }
+    );
     code.addEventListener("pointerleave", () => {
       setLink(null);
       hover("");
@@ -2019,6 +2346,54 @@ ${f.path}:${f.line}`, children: [
     });
   }
 
+  // src/reader/outline.ts
+  var outline = new List(
+    $("outline"),
+    28,
+    (s) => [
+      s.decl ? "decl" : /^(class|struct|torque (class|struct|shape))$/.test(s.kind) ? "type" : "",
+      `<span style="padding-left:${s.depth * 12}px">${escapeHTML(s.name)}</span>${s.end > s.line ? `<em style="width:${Math.min(56, Math.round(Math.sqrt(s.end - s.line) * 4))}px"></em>` : ""}`,
+      `${s.scope ? `${s.scope}::` : ""}${s.name}, linha ${s.line}${s.end > s.line ? `, ${s.end - s.line + 1} linhas` : ""}`
+    ],
+    (s) => goLine(s.line)
+  );
+  function entriesOf(file) {
+    if (file.entries) return file.entries;
+    const open2 = [];
+    return file.entries = file.outline.filter((s) => s.kind !== "namespace").map((s) => {
+      while (open2.length && open2[open2.length - 1].end < s.line) open2.pop();
+      const last2 = s.scope.split("::").pop() ?? "";
+      const entry = { ...s, depth: Math.min(open2.length, 4), owner: !open2.length && /^[A-Z]/.test(last2) ? last2 : "" };
+      if (s.end > s.line) open2.push(s);
+      return entry;
+    });
+  }
+  function drawOutline() {
+    const { file } = view;
+    if (!file) return;
+    const q = $("outline-filter").value.toLowerCase();
+    const entries = entriesOf(file);
+    outline.set(q ? entries.filter((s) => `${s.owner}::${s.name}`.toLowerCase().includes(q)).map((s) => ({ ...s, depth: 0 })) : entries);
+    followOutline();
+  }
+  function followOutline() {
+    if (!view.file || $("outline-filter").value) return;
+    const top = (scrolled() + (innerHeight - HEAD) * 0.3) / LINE + 2, items = outline.items;
+    let lo = 0, hi = items.length;
+    while (lo < hi) {
+      const mid = lo + hi >> 1;
+      if (items[mid].line <= top) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo - 1 !== outline.active && lo) outline.activate(lo - 1, true);
+    const s = items[lo - 1];
+    enclosing.value = s;
+    markTiers(s && /^Visit[A-Z]/.test(s.name) ? s.name.slice(5) : s?.kind === "handler" ? s.name : "");
+  }
+  function listenToOutline() {
+    $("outline-filter").addEventListener("input", drawOutline);
+  }
+
   // src/search/ask.ts
   function ask2(text) {
     hideCard();
@@ -2035,1414 +2410,18 @@ ${f.path}:${f.line}`, children: [
     if (next) go(file.path, next.line, { replace: true });
   }
 
-  // src/ui/hits.tsx
-  var Hit = ({ path, hit: [line, col, len, text] }) => {
-    const cut = Math.max(Math.min(col, text.length - text.trimStart().length), col - 60), s = text.slice(cut).trimEnd(), at2 = col - cut;
-    return /* @__PURE__ */ jsxs("a", { class: "hit", href: urlOf(path, line), children: [
-      /* @__PURE__ */ jsx("span", { children: line }),
-      /* @__PURE__ */ jsxs("code", { children: [
-        s.slice(0, at2),
-        /* @__PURE__ */ jsx("mark", { children: s.slice(at2, at2 + len) }),
-        s.slice(at2 + len)
-      ] })
-    ] });
-  };
-  var HitGroup = ({ file }) => /* @__PURE__ */ jsxs("div", { class: "hits", children: [
-    /* @__PURE__ */ jsxs("h4", { children: [
-      /* @__PURE__ */ jsx("a", { href: urlOf(file.path), children: baseName(file.path) }),
-      " ",
-      /* @__PURE__ */ jsx("span", { children: dirName(file.path).slice(0, -1) }),
-      /* @__PURE__ */ jsx("b", { children: file.hits.length })
-    ] }),
-    file.hits.map((hit) => /* @__PURE__ */ jsx(Hit, { path: file.path, hit }))
-  ] });
-  function Hits({ files, limit, layered }) {
-    const out = [];
-    let n = 0, i = 0, layer = "";
-    for (; i < files.length && n < limit; i++) {
-      if (layered && files[i].layer !== layer) out.push(/* @__PURE__ */ jsx("h3", { children: layer = files[i].layer }));
-      out.push(/* @__PURE__ */ jsx(HitGroup, { file: files[i] }));
-      n += files[i].hits.length;
-    }
-    const rest = files.slice(i);
-    return /* @__PURE__ */ jsxs(Fragment, { children: [
-      out,
-      rest.length > 0 && /* @__PURE__ */ jsxs("button", { id: "more", onClick: (e) => e.currentTarget.replaceWith(/* @__PURE__ */ jsx(Hits, { files: rest, limit: 1e3, layered })), children: [
-        "Mostrar mais ",
-        count(rest.length, "arquivo", "arquivos")
-      ] })
-    ] });
-  }
-
-  // src/search/search.tsx
-  var ONLY = [["", "Tudo"], ["calls", "Chamadas"], ["defs", "Definições"], ["code", "Código"], ["comments", "Comentários"]];
-  var TYPED = /^(calls|defs|code|comments):(.*)$/;
-  var SYNTAX = [
-    ["file", "file:regex", "Só em arquivos cujo caminho bate com a regex"],
-    ["-file", "-file:regex", "Fora dos arquivos cujo caminho bate com a regex"],
-    ["lang", "lang:cpp", "Só numa linguagem: cpp, torque, js, python ou gn"],
-    ["case", "case:yes", "Diferenciar maiúsculas"],
-    ["quote", '"trecho exato"', "Procura o trecho entre aspas, com espaços"],
-    ["only", "calls:Nome", "Só chamadas; também defs:, code: e comments:"],
-    ["in", "in:Função", "Só dentro de funções ou classes com esse nome"]
-  ];
-  function markSyntax(q) {
-    const used = /* @__PURE__ */ new Set();
-    for (const w of q.split(/\s+/)) {
-      const m = /^(-?file|lang|case|in|calls|defs|code|comments):/.exec(w);
-      if (m) used.add(/^(calls|defs|code|comments)$/.test(m[1]) ? "only" : m[1]);
-    }
-    if (/"[^"]+"/.test(q)) used.add("quote");
-    for (const el of $("s-syntax")?.children ?? []) el.classList.toggle("on", used.has(el.dataset.key));
-  }
-  function typedFilters(q) {
-    let only = "", within2 = "";
-    const words = q.split(/\s+/).filter(Boolean).flatMap((w) => {
-      const inside2 = /^in:(.*)$/.exec(w);
-      if (inside2) {
-        within2 = inside2[1];
-        return [];
-      }
-      const kind = TYPED.exec(w);
-      if (kind) {
-        only = kind[1];
-        return kind[2] ? [kind[2]] : [];
-      }
-      return [w];
-    });
-    return { q: words.join(" "), only, within: within2, typed: !!(only || within2) };
-  }
-  var chosenOnly = () => $("s-only")?.querySelector("[aria-pressed=true]")?.getAttribute("data-only") ?? "";
-  function showOnly(value) {
-    for (const b of $("s-only")?.querySelectorAll("button") ?? []) b.setAttribute("aria-pressed", String(b.dataset.only === value));
-  }
-  var searchAbort;
-  var results = { searching: false, chosen: 0, asked: "", most: 8, layers: /* @__PURE__ */ new Map() };
-  var searchParams = () => ({ q: $("q").value, path: $("s-path")?.value, re: $("s-re")?.checked, case: $("s-case")?.checked, tests: $("s-tests")?.checked, only: chosenOnly(), within: $("s-within")?.value });
-  var Option = ({ id, children }) => /* @__PURE__ */ jsxs("label", { class: "option", children: [
-    /* @__PURE__ */ jsx("input", { type: "checkbox", id }),
-    " ",
-    children
-  ] });
-  var SearchPage = () => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsx("h1", { id: "asked" }),
-    /* @__PURE__ */ jsx("div", { id: "found" }),
-    /* @__PURE__ */ jsxs("form", { id: "options", onInput: () => runSearch(), onSubmit: (e) => e.preventDefault(), children: [
-      /* @__PURE__ */ jsx("h2", { id: "status", role: "status" }),
-      /* @__PURE__ */ jsx("div", { class: "order", id: "s-only", role: "group", "aria-label": "Mostrar só", children: ONLY.map(([value, label]) => /* @__PURE__ */ jsx("button", { type: "button", "data-only": value, "aria-pressed": !value, onClick: () => {
-        showOnly(value);
-        runSearch();
-      }, children: label })) }),
-      /* @__PURE__ */ jsx(Option, { id: "s-re", children: "Regex" }),
-      /* @__PURE__ */ jsx(Option, { id: "s-case", children: "Diferenciar maiúsculas" }),
-      /* @__PURE__ */ jsx(Option, { id: "s-tests", children: "Incluir testes" }),
-      /* @__PURE__ */ jsx("input", { id: "s-path", placeholder: "Só em caminhos com…", "aria-label": "Só em caminhos com", autocomplete: "off", spellcheck: "false" }),
-      /* @__PURE__ */ jsx("input", { id: "s-within", placeholder: "Dentro de função…", "aria-label": "Só dentro de funções ou classes com", autocomplete: "off", spellcheck: "false" }),
-      /* @__PURE__ */ jsx("p", { class: "s-syntax", id: "s-syntax", children: SYNTAX.map(([key, sample, what]) => /* @__PURE__ */ jsx("span", { "data-key": key, title: what, children: /* @__PURE__ */ jsx("code", { children: sample }) })) })
-    ] }),
-    /* @__PURE__ */ jsx("p", { id: "spread" }),
-    /* @__PURE__ */ jsx("div", { id: "lines" })
-  ] });
-  function drawSearch(p) {
-    begin();
-    page(/* @__PURE__ */ jsx(SearchPage, {}), "Procurar");
-    $("s-path").value = p.path || "";
-    $("s-within").value = p.within || "";
-    showOnly(p.only || "");
-    for (const k of ["re", "case", "tests"]) $(`s-${k}`).checked = p[k] === "true";
-  }
-  async function openSearch(p, top) {
-    $("q").value = p.q || "";
-    motion.shown = true;
-    drawSearch(p);
-    $("q").focus();
-    await runSearch();
-    if (top) scrollTo(0, top);
-  }
-  var KINDS = { function: "função", class: "classe", enumerator: "valor de enum", member: "campo", variable: "variável", typedef: "tipo", using: "tipo", alias: "tipo", type: "tipo", builtin: "builtin", namespace: "namespace" };
-  function Lit2({ name, q }) {
-    const low = name.toLowerCase(), want = (q || "").toLowerCase().replace(/\s+/g, ""), at2 = want ? low.indexOf(want) : -1;
-    if (!want) return /* @__PURE__ */ jsx(Fragment, { children: name });
-    if (at2 >= 0) return /* @__PURE__ */ jsxs(Fragment, { children: [
-      name.slice(0, at2),
-      /* @__PURE__ */ jsx("u", { children: name.slice(at2, at2 + want.length) }),
-      name.slice(at2 + want.length)
-    ] });
-    const parts = [];
-    let k = 0;
-    for (let i = 0; i < name.length; i++) {
-      const hit = k < want.length && low[i] === want[k];
-      if (hit) k++;
-      parts.push(hit ? /* @__PURE__ */ jsx("u", { children: name[i] }) : name[i]);
-    }
-    return k === want.length ? /* @__PURE__ */ jsx(Fragment, { children: parts }) : /* @__PURE__ */ jsx(Fragment, { children: name });
-  }
-  var Choices = ({ items, q }) => /* @__PURE__ */ jsx("ul", { class: "results", children: items.map((x) => /* @__PURE__ */ jsxs("li", { class: x.tall ? "tall" : void 0, children: [
-    /* @__PURE__ */ jsxs("a", { href: x.href, children: [
-      raw(x.icon || fileIcon(x.name.replace(/:.*/, ""))),
-      /* @__PURE__ */ jsx("b", { children: /* @__PURE__ */ jsx(Lit2, { name: x.name, q }) }),
-      " ",
-      /* @__PURE__ */ jsx("span", { children: x.note })
-    ] }),
-    x.others && /* @__PURE__ */ jsx("nav", { children: raw(x.others) })
-  ] })) });
-  var symbolIcon = (kind) => icon(/class|struct|shape/.test(kind) ? "cube" : /function|builtin|macro/.test(kind) ? "code" : kind === "bytecode" ? "bytes" : "hash");
-  var fileChoice = (line) => ({ path }) => ({ href: urlOf(path, line), name: baseName(path), note: dirName(path).slice(0, -1) });
-  var TIPS = (sample) => [
-    [`${sample}:120`, "abre o arquivo na linha"],
-    [`${sample}:120-140`, "marca um trecho"],
-    [`${sample}@`, "funções e classes do arquivo"],
-    [":", "linha no último arquivo", ":"],
-    ["@", "função no último arquivo", "@"],
-    ["src/heap/", "abre uma pasta"]
-  ];
-  var Start = ({ list, sample }) => /* @__PURE__ */ jsxs(Fragment, { children: [
-    list.length > 0 && /* @__PURE__ */ jsxs("div", { children: [
-      /* @__PURE__ */ jsx("h2", { children: "Abertos há pouco" }),
-      /* @__PURE__ */ jsx(Choices, { items: list.map((path) => fileChoice(0)({ path })) })
-    ] }),
-    /* @__PURE__ */ jsxs("div", { children: [
-      /* @__PURE__ */ jsx("h2", { children: "Vá direto" }),
-      /* @__PURE__ */ jsx("ul", { class: "tips", children: TIPS(sample).map(([text, what, key]) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { "data-try": text, onClick: () => ask2(text), children: [
-        /* @__PURE__ */ jsx("b", { children: text }),
-        /* @__PURE__ */ jsx("span", { children: what }),
-        key && /* @__PURE__ */ jsx("kbd", { children: key })
-      ] }) })) }),
-      /* @__PURE__ */ jsxs("p", { children: [
-        "Também dá para colar um link do GitHub ou uma linha de erro do compilador. Lendo um arquivo, ",
-        /* @__PURE__ */ jsx("kbd", { children: "[" }),
-        " e ",
-        /* @__PURE__ */ jsx("kbd", { children: "]" }),
-        " pulam entre funções."
-      ] })
-    ] })
-  ] });
-  var Groups = ({ groups, left }) => /* @__PURE__ */ jsx("div", { children: groups.map(([title2, items, q]) => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsxs("div", { class: "group", children: [
-      /* @__PURE__ */ jsx("h2", { children: title2 }),
-      title2 === "Arquivos" && /* @__PURE__ */ jsx(OrderSwitch, {})
-    ] }),
-    /* @__PURE__ */ jsx(Choices, { items, q }),
-    title2 === "Arquivos" && left > 0 && /* @__PURE__ */ jsxs("button", { id: "more-files", onClick: () => {
-      results.most += 40;
-      runSearch();
-    }, children: [
-      "Mostrar mais ",
-      Math.min(40, left),
-      " de ",
-      left.toLocaleString("pt-BR")
-    ] })
-  ] })) });
-  async function runSearch(keep) {
-    searchAbort?.abort();
-    const { signal: signal2 } = searchAbort = new AbortController();
-    const found = () => $("found");
-    const asked4 = searchParams(), typed = typedFilters(asked4.q.trim());
-    const p = { ...asked4, q: typed.q, only: typed.only || asked4.only, within: typed.within || asked4.within }, q = p.q;
-    if (typed.only) showOnly(typed.only);
-    markSyntax(asked4.q);
-    $("s-within")?.setAttribute("placeholder", typed.within ? `in:${typed.within}` : "Dentro de função…");
-    tools.value = null;
-    const entitle2 = (text2) => {
-      $("asked").textContent = title.value = text2;
-    };
-    entitle2(q || "Procurar");
-    history.replaceState(history.state, "", "/search?" + query(asked4));
-    const link = /(?:\/blob\/[^/]+\/|\+\/[^:]+:(?:v8\/)?)([\w./+-]+)/.exec(q);
-    const only = (body, look) => {
-      found().classList.toggle("peeking", !!look);
-      found().replaceChildren(...look ? [/* @__PURE__ */ jsx("div", { children: body }), /* @__PURE__ */ jsx("div", { id: "peek" })] : [body]);
-      $("options").hidden = true;
-      $("spread").replaceChildren();
-      $("lines").replaceChildren();
-      choose2(0);
-    };
-    if (link && !typed.typed) return only(/* @__PURE__ */ jsx(Choices, { items: [fileChoice(+(/(?:#L?|;l=)(\d+)/.exec(q)?.[1] || 0))({ path: link[1] })] }));
-    await booted;
-    if (signal2.aborted) return;
-    if (!q) return only(/* @__PURE__ */ jsx(Start, { list: recent().filter((x) => repo.set.has(x)).slice(0, 12), sample: baseName(lastFile() || "src/heap/heap.cc") }));
-    const place2 = p.re || typed.typed ? null : locator(q), paths = place2 ? await filesNamed(place2.name) : [];
-    if (signal2.aborted) return;
-    if (place2 && paths.length && place2.inner !== void 0) {
-      const file = await loaded(paths[0]).catch(() => null);
-      if (signal2.aborted) return;
-      if (!place2.inner) entitle2(`Dentro de ${baseName(paths[0])}`);
-      const list = file ? innerChoices(file, place2.inner) : [];
-      return only(list.length ? /* @__PURE__ */ jsx(Choices, { items: list, q: place2.inner.split(":").pop() }) : /* @__PURE__ */ jsxs("p", { class: "lead", children: [
-        "Nada com esse nome em ",
-        baseName(paths[0]),
-        "."
-      ] }), list.length);
-    }
-    if (place2 && paths.length) {
-      if (!place2.line && !place2.name) entitle2(`Linha de ${baseName(paths[0])}`);
-      const { line = 0, end = 0 } = place2;
-      return only(/* @__PURE__ */ jsx(Choices, { items: paths.map((path) => ({ href: urlOf(path, line) + (end > line ? "-L" + end : ""), name: baseName(path) + (line ? ":" + line + (end > line ? "-" + end : "") : ""), note: dirName(path).slice(0, -1) })) }), true);
-    }
-    const folders = p.re || typed.typed ? [] : foldersNamed(q, q.endsWith("/") ? 12 : 4);
-    if (q.endsWith("/") && folders.length) return only(/* @__PURE__ */ jsx(Choices, { items: folders }), true);
-    const name = q;
-    const all = p.re ? [] : await matchFiles(name), part = p.re ? "" : subsystem(name), key = essentialsOf(part);
-    if (signal2.aborted) return;
-    if (results.asked !== q) {
-      results.asked = q;
-      results.most = 8;
-    }
-    const rest = familiesOf(all.filter((path) => !key.some((x) => x.path === path)));
-    if (byName()) rest.sort((a, b) => a.label.localeCompare(b.label));
-    const files = rest.slice(0, results.most);
-    const [symbols, text] = await Promise.all([
-      p.re || /[/.]|-/.test(name) ? [] : getJSON("symbols", { q: name }, signal2).catch(() => []),
-      q.length < 2 ? null : getJSON("search", p, signal2).catch((e) => ({ failed: e.message }))
-    ]);
-    if (signal2.aborted || !$("found")) return;
-    const failed = text && "failed" in text ? text.failed : "", hit = text && "total" in text ? text : null;
-    const some = symbols.slice(0, 8).map((x) => ({ icon: symbolIcon(x.kind), href: urlOf(x.path, x.line), name: x.name, note: `${KINDS[x.kind] || x.kind} em ${baseName(x.path)}` }));
-    const groups = [
-      [`Essenciais de ${/^[A-Z]/.test(KNOWN_AS[part]) ? KNOWN_AS[part] : baseName(part)}`, key.map((x) => ({ href: urlOf(x.path), name: x.name, note: x.what, tall: true })), name],
-      ["Símbolos", some, name],
-      ["Arquivos", files.map((x) => ({ ...fileChoice(0)(x), others: x.files.length > 1 ? extLinks(x.files, x.path) : "" })), name],
-      ["Pastas", folders, name]
-    ].filter(([, items]) => items.length);
-    if (/[/.]|-/.test(name)) groups.sort((a, b) => +(b[0] === "Arquivos") - +(a[0] === "Arquivos"));
-    found().classList.toggle("peeking", !!groups.length);
-    found().replaceChildren(...groups.length ? [/* @__PURE__ */ jsx(Groups, { groups, left: rest.length - files.length }), /* @__PURE__ */ jsx("div", { id: "peek" })] : []);
-    $("options").hidden = !text;
-    if (failed) $("status").textContent = p.re ? "Regex inválida: " + failed.split("\n").pop().replace("error: ", "") : "A busca falhou. O servidor ainda está rodando?";
-    else if (hit) $("status").textContent = hit.total ? `${count(hit.total, "linha", "linhas")} de código` + (hit.shown < hit.total ? `, as primeiras ${hit.shown.toLocaleString("pt-BR")} abaixo` : "") : "Nenhuma linha de código";
-    const hits = (files2) => files2.reduce((n, f) => n + f.hits.length, 0);
-    results.layers = new Map([...Map.groupBy(hit?.files || [], (f) => f.layer)].sort((a, b) => hits(b[1]) - hits(a[1])));
-    if (hit?.total && groups.length) tools.value = /* @__PURE__ */ jsxs("button", { id: "to-lines", onClick: () => $("options")?.scrollIntoView({ behavior: calm.matches ? "auto" : "smooth" }), children: [
-      count(hit.total, "linha", "linhas"),
-      " de código",
-      /* @__PURE__ */ jsx("svg", { viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M8 3v9.5M4 8.8l4 4 4-4" }) })
-    ] });
-    drawSpread("");
-    choose2(keep ?? 0);
-  }
-  function drawSpread(only) {
-    const layers = [...results.layers].map(([layer, files]) => [layer, files.reduce((n, f) => n + f.hits.length, 0)]);
-    $("spread").replaceChildren(...layers.length > 1 ? layers.map(([layer, n]) => /* @__PURE__ */ jsxs("button", { "data-layer": layer, "aria-pressed": layer === only, onClick: (e) => {
-      drawSpread(e.currentTarget.getAttribute("aria-pressed") === "true" ? "" : layer);
-      choose2(0);
-    }, children: [
-      layer,
-      " ",
-      /* @__PURE__ */ jsx("small", { children: n })
-    ] })) : []);
-    $("lines").replaceChildren(/* @__PURE__ */ jsx(Hits, { files: only ? results.layers.get(only) ?? [] : [...results.layers.values()].flat(), limit: 150, layered: true }));
-  }
-  function choose2(i) {
-    const all = document.querySelectorAll(".results li > a, #lines .hit");
-    document.querySelector(".chosen")?.classList.remove("chosen");
-    results.chosen = Math.max(0, Math.min(i, all.length - 1));
-    const a = all[results.chosen];
-    a?.classList.add("chosen");
-    if (i) a?.scrollIntoView({ block: "nearest" });
-    if (!a || a.closest(".results")) peek(a);
-  }
-  function listenToSearch() {
-    document.addEventListener("pointermove", (e) => {
-      const a = closest(e, ".peeking .results li > a");
-      if (a && !a.classList.contains("chosen") && (e.movementX || e.movementY)) choose2([...document.querySelectorAll(".results li > a")].indexOf(a));
-    });
-    $("q").addEventListener("input", () => {
-      if (location.pathname !== "/search") {
-        remember();
-        history.pushState(null, "", "/search");
-        results.searching = true;
-        drawSearch({});
-      }
-      runSearch();
-    });
-    $("q").addEventListener("keydown", async (e) => {
-      if (e.key === "Escape") {
-        $("q").blur();
-        if (results.searching) history.back();
-      } else if (location.pathname !== "/search") {
-        if (e.key === "Enter" && !$("q").value) visit("/search");
-      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        choose2(results.chosen + (e.key === "ArrowDown" ? 1 : -1));
-      } else if (e.key === "Enter") {
-        document.querySelector(".chosen")?.click();
-      }
-    });
-  }
-
-  // src/ui/order.tsx
-  var Choice = ({ value, label, hint }) => /* @__PURE__ */ jsx("button", { "data-order": value, "aria-pressed": () => order.value === value, title: hint, onClick: () => {
-    order.value = value;
-  }, children: label });
-  var OrderSwitch = () => /* @__PURE__ */ jsxs("div", { class: "order", role: "group", "aria-label": "Ordem dos arquivos", children: [
-    /* @__PURE__ */ jsx(Choice, { value: "weight", label: "Relevância", hint: "Essenciais primeiro, depois os mais usados e com mais código" }),
-    /* @__PURE__ */ jsx(Choice, { value: "name", label: "A–Z" })
-  ] });
-  function followOrder() {
-    watch(order, (value) => {
-      localStorage.order = value;
-      drawTree();
-      if (location.pathname === "/search") runSearch();
-      else if (listing.peek()) drawListing();
-    });
-  }
-
-  // src/pages/folder.tsx
-  var VIEWS = [["cols", "Colunas"], ["rows", "Lista"]];
-  var Folder = ({ path }) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("a", { class: "dir", href: `/${path}/`, children: [
-    /* @__PURE__ */ jsx(Icon, { name: FOLDER_ICONS[path] || "folder" }),
-    /* @__PURE__ */ jsx("span", { children: baseName(path) }),
-    /* @__PURE__ */ jsx("small", { children: KNOWN_AS[path] || "" }),
-    /* @__PURE__ */ jsx("em", { children: count(sizeOf(path), "arquivo", "arquivos") })
-  ] }) });
-  var Listing = ({ path }) => {
-    const d = dirs().get(path), up = path.slice(0, Math.max(0, path.lastIndexOf("/")));
-    return /* @__PURE__ */ jsxs(Fragment, { children: [
-      path && /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("a", { href: `/${up}${path.includes("/") ? "/" : ""}`, children: [
-        /* @__PURE__ */ jsx(Icon, { name: "up" }),
-        /* @__PURE__ */ jsx("span", { children: ".." })
-      ] }) }),
-      d.dirs.filter((p) => !late(p)).map((p) => /* @__PURE__ */ jsx(Folder, { path: p })),
-      inOrder(familiesOf(d.files)).map((x) => /* @__PURE__ */ jsxs("li", { children: [
-        /* @__PURE__ */ jsxs("a", { href: urlOf(x.path), children: [
-          x.files.length > 1 ? /* @__PURE__ */ jsx(Icon, { name: "pair" }) : /* @__PURE__ */ jsx(FileIcon, { path: x.path }),
-          /* @__PURE__ */ jsx("span", { children: /* @__PURE__ */ jsx(Tinted, { name: x.label }) })
-        ] }),
-        x.files.length > 1 && /* @__PURE__ */ jsx("nav", { children: /* @__PURE__ */ jsx(ExtLinks, { files: x.files }) })
-      ] })),
-      d.dirs.filter(late).map((p) => /* @__PURE__ */ jsx(Folder, { path: p }))
-    ] });
-  };
-  function drawListing() {
-    const path = listing.peek(), d = dirs().get(path), host = $("listing");
-    if (!d || !host) return;
-    if (!byName() && !weights.has(d.files[0])) weigh(path);
-    host.replaceChildren(/* @__PURE__ */ jsx(Listing, { path }));
-  }
-  var listing = signal("");
-  var layout = signal(localStorage.view === "rows" ? "rows" : "cols");
-  var pickLayout = (view2) => {
-    localStorage.view = view2;
-    swap(() => {
-      layout.value = view2;
-    }, "journey");
-  };
-  var Views = () => /* @__PURE__ */ jsx("div", { class: "views", children: VIEWS.map(([view2, name]) => /* @__PURE__ */ jsx("button", { "data-view": view2, title: name, "aria-label": name, "aria-pressed": () => layout.value === view2, onClick: () => pickLayout(view2), children: /* @__PURE__ */ jsx(Icon, { name: view2 }) })) });
-  var Directory = ({ path, stage }) => {
-    const key = essentialsOf(path), name = baseName(path);
-    return /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx("h1", { children: name }),
-      stage && /* @__PURE__ */ jsxs("p", { class: "lead", children: [
-        stage,
-        "."
-      ] }),
-      key.length > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [
-        /* @__PURE__ */ jsx("h2", { class: "part", children: "Essenciais" }),
-        /* @__PURE__ */ jsx("ul", { id: "essentials", children: key.map((x) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("a", { href: urlOf(x.path), children: [
-          /* @__PURE__ */ jsx(FileIcon, { path: x.path }),
-          /* @__PURE__ */ jsx("b", { children: /* @__PURE__ */ jsx(Tinted, { name: x.name }) }),
-          /* @__PURE__ */ jsx("span", { children: x.what })
-        ] }) })) }),
-        /* @__PURE__ */ jsxs("h2", { class: "part", children: [
-          "Tudo em ",
-          name
-        ] })
-      ] }),
-      /* @__PURE__ */ jsx("ul", { id: "listing", class: () => layout.value === "cols" ? "names listing cols" : "names listing" })
-    ] });
-  };
-  async function directory(path, top) {
-    const visit2 = begin();
-    await booted;
-    if (stale(visit2)) return;
-    if (!dirs().has(path)) return page(/* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx("h1", { children: "Pasta não encontrada" }),
-      /* @__PURE__ */ jsxs("p", { children: [
-        path,
-        " não existe nesta revisão."
-      ] })
-    ] }), "Não encontrada");
-    if (!byName()) await soon(weigh(path), 150);
-    if (stale(visit2)) return;
-    const stage = STAGES.find(([, , files]) => dirName(files[0]) === path + "/");
-    return swap(() => {
-      if (stale(visit2)) return;
-      page(/* @__PURE__ */ jsx(Directory, { path, stage: stage?.[1] }), path, top, crumbs(path));
-      listing.value = path;
-      drawListing();
-      tools.value = /* @__PURE__ */ jsxs(Fragment, { children: [
-        /* @__PURE__ */ jsx(OrderSwitch, {}),
-        /* @__PURE__ */ jsx(Views, {})
-      ] });
-      if (top) scrollTo(0, top);
-      revealInTree(path);
-    });
-  }
-
-  // src/model/relevance.ts
-  var essentials = new Map(Object.entries(ESSENTIALS).flatMap(([dir, list]) => list.map(([name, what], i) => [`${dir}/${name}`, { dir, name, what, i }])));
-  var essentialsOf = (dir) => (ESSENTIALS[dir] ?? []).map(([name, what]) => ({ path: `${dir}/${name}`, name, what })).filter((x) => repo.set.has(x.path));
-  var ARCH = /^(arm|arm64|ia32|x64|riscv|loong64|mips64|ppc|s390)$/;
-  var late = (path) => !byName() && ARCH.test(baseName(path));
-  var weights = /* @__PURE__ */ new Map();
-  var weighing = /* @__PURE__ */ new Map();
-  async function gather(names, ask3, keep) {
-    const r = await ask3("");
-    if (r.total <= r.shown) return keep(r);
-    const split = async (prefix, list) => {
-      let size2 = prefix.length;
-      while (list[0].length > size2 && list.every((name) => name[size2] === list[0][size2])) size2++;
-      const next = Map.groupBy(list, (name) => name.slice(0, size2 + 1));
-      await Promise.all([...next].map(async ([start, group]) => {
-        const r2 = await ask3(start);
-        return r2.total <= r2.shown || start.length > 24 || group.every((name) => name === start) ? keep(r2) : split(start, group);
-      }));
-    };
-    await split("", names);
-  }
-  function weigh(dir) {
-    const known3 = weighing.get(dir);
-    if (known3) return known3;
-    const files = repo.dirs?.get(dir)?.files;
-    if (!files || !/^(src|include)(\/|$)/.test(dir)) return Promise.resolve();
-    const names = files.map(baseName), uses = /* @__PURE__ */ new Map(), bodies = /* @__PURE__ */ new Map();
-    const add = (map, path, n) => map.set(stemOf(path), (map.get(stemOf(path)) || 0) + n);
-    const plain = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const work = Promise.all([
-      gather(names, (start) => getJSON("search", { q: `#include "${plain(dir + "/" + start)}[^/"]*"`, re: true, case: true }), (r) => {
-        for (const f of r.files) for (const h of f.hits) add(uses, /"([^"]+)"/.exec(h[3])?.[1] || "", 1);
-      }),
-      gather(names, (start) => getJSON("search", { q: "^\\}", re: true, path: `${dir}/${start}` }), (r) => {
-        for (const f of r.files) if (dirName(f.path) === dir + "/") add(bodies, f.path, f.hits.length);
-      })
-    ]).then(() => {
-      for (const path of files) {
-        const stem = stemOf(path);
-        weights.set(path, HOUSEKEEPING.test(baseName(path)) ? -1 : Math.log2(1 + (uses.get(stem) || 0)) + Math.log2(1 + (bodies.get(stem) || 0)));
-      }
-      if (byName()) return;
-      if (opened.has(dir)) drawTree();
-      if (listing.peek() === dir) drawListing();
-    }).catch(() => {
-      weighing.delete(dir);
-    });
-    weighing.set(dir, work);
-    return work;
-  }
-  var soon = (work, ms) => Promise.race([work.then(() => true), new Promise((done) => setTimeout(done, ms, false))]);
-  var weightOf = (path) => {
-    const e = essentials.get(path);
-    return e ? 100 - e.i : weights.get(path) ?? 0;
-  };
-  function inOrder(families) {
-    if (byName()) return families.map((x) => [stemOf(x.path).toLowerCase(), x]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map((x) => x[1]);
-    const top = new Map(families.map((x) => [x, Math.max(...x.files.map((f) => weightOf(f[1])))]));
-    return families.map((x, i) => ({ ...x, essential: top.get(x) > 50, rank: top.get(x), i })).sort((a, b) => a.rank === void 0 || b.rank === void 0 ? 0 : b.rank - a.rank || a.i - b.i);
-  }
-
-  // src/sidebar/tree.ts
-  var opened = new Set(JSON.parse(sessionStorage.opened || '["src"]'));
-  var ROW = 30;
-  var CHEVRON = '<svg class="chevron" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
-  function markOf(x) {
-    const { name, steps } = marked.peek(), mine = steps.filter((m2) => x.dir ? within(m2.path, x.path) : x.files.some((f) => f[1] === m2.path));
-    const m = mine.find((m2) => m2.label !== "Declaração" && m2.label !== "Emissão") || mine[0];
-    return m && (!x.dir || x.path !== "src" && !opened.has(x.path)) ? `<a class="mark" href="${urlOf(m.path, m.line)}" title="${escapeHTML(name)}, ${escapeHTML(m.label)}">${m.line}</a>` : "";
-  }
-  var essentialOf = (x) => x.essential ? x.files.map((f) => essentials.get(f[1])).find(Boolean) : void 0;
-  var tree;
-  var drawRow = (x, i) => {
-    if (x.section) return ["section", `<div>${x.label}</div>`, ""];
-    const near = !!x.depth && tree.active >= 0 && x.parent === tree.items[tree.active].parent;
-    const guides = x.depth ? `<s${near ? ' class="near"' : ""} style="width:${x.depth * 16}px"></s>` : "", mark = markOf(x), pad = `style="padding-left:${6 + x.depth * 16}px"`;
-    if (x.dir) {
-      const open2 = opened.has(x.path);
-      return [open2 ? "dir open" : "dir", `<div ${pad}>${CHEVRON}${icon(FOLDER_ICONS[x.path] || (open2 ? "unfolded" : "folder"))}<span>${escapeHTML(x.label)}</span><small>${x.path === LIFTED ? "em compiler" : KNOWN_AS[x.path] || ""}</small>${mark}</div>${guides}`, x.path];
-    }
-    const many = x.files.length > 1, on = i === tree.active;
-    return [x.edge ? "edge" : "", `<div ${pad}>${many ? icon("pair") : fileIcon(x.path)}<a href="${urlOf(x.path)}" tabindex="-1">${prefixed(on ? baseName(x.path) : x.label, x.path)}</a>${many ? `<small>${extLinks(x.files, on ? x.path : "")}</small>` : ""}${mark}</div>${guides}`, x.path + (essentialOf(x) ? "\n" + essentialOf(x).what : "")];
-  };
-  var pickRow = (x, e) => {
-    if (x.section) return;
-    if (!x.dir) {
-      if (e.type === "keydown") visit(urlOf(x.path));
-      return;
-    }
-    if (closest(e, "a")) return;
-    const arrow = closest(e, ".row")?.querySelector(".chevron")?.getBoundingClientRect(), at2 = e instanceof MouseEvent ? e.clientX : -1;
-    const url = `/${x.path}/`;
-    if (arrow && at2 > arrow.left - 4 && at2 < arrow.right + 4 || !dirs().has(x.path) || decodeURIComponent(location.pathname) === url) return toggleFolder(x);
-    if (!opened.has(x.path)) toggleFolder(x);
-    visit(url);
-  };
-  var trunkIs = "";
-  var rowsOf2 = () => [...tree.inner.children];
-  var itemOf = (row) => tree.items[+row.dataset.i];
-  function toggleFolder(x) {
-    const before = new Map(rowsOf2().map((row) => [itemOf(row).path || itemOf(row).label, row.offsetTop]));
-    if (!opened.delete(x.path)) opened.add(x.path);
-    drawTree();
-    if (calm.matches) return;
-    for (const row of rowsOf2()) {
-      const y = itemOf(row), was = before.get(y.path || y.label);
-      if (was === row.offsetTop) continue;
-      row.animate(was === void 0 ? { opacity: [0, 1], transform: ["translateY(-10px)", "none"] } : { transform: [`translateY(${was - row.offsetTop}px)`, "none"] }, { duration: 220, easing: EASE });
-    }
-  }
-  function drawTree() {
-    if (!repo.dirs) return;
-    sessionStorage.opened = JSON.stringify([...opened]);
-    const all = repo.dirs, items = [];
-    const folder = (path, label, depth2, inner) => {
-      items.push({ path, label, depth: depth2, dir: true, files: [], parent: -1 });
-      if (opened.has(path)) inner();
-    };
-    const walk = (path, depth2) => {
-      const d = all.get(path);
-      if (!d) return;
-      const first = (name) => (a, b) => +(b === name) - +(a === name);
-      const dirs2 = depth2 ? d.dirs : [...d.dirs].sort((a, b) => first("src")(a, b) || first("include")(a, b));
-      const sub = (x, deep) => folder(x, baseName(x), deep, () => walk(x, deep + 1));
-      if (path === "src") {
-        const left = new Set(dirs2);
-        for (const [label, names] of [...SECTIONS, ["Infraestrutura", null]]) {
-          items.push({ section: true, label, depth: depth2, path: "", files: [], parent: -1 });
-          for (const x of names ? names.map((n) => "src/" + n).filter((x2) => left.has(x2) || x2 === LIFTED && all.has(x2)) : [...left]) {
-            left.delete(x);
-            sub(x, depth2);
-          }
-        }
-      } else for (const x of dirs2) if (x !== LIFTED && !late(x)) sub(x, depth2);
-      const list = inOrder(familiesOf(d.files.filter((f) => f === at.peek() || !HOUSEKEEPING.test(baseName(f)))));
-      if (!byName() && path && !weights.has(d.files[0]) && !weighing.has(path)) weigh(path);
-      list.forEach((x, i) => {
-        const path2 = x.files.some((f) => f[1] === at.peek()) ? at.peek() : x.path;
-        items.push({ ...x, path: path2, depth: depth2, parent: -1, edge: x.essential && list[i + 1] && !list[i + 1].essential });
-      });
-      if (path !== "src") {
-        for (const x of dirs2) if (late(x)) sub(x, depth2);
-      }
-    };
-    walk("", 0);
-    const last2 = [];
-    items.forEach((x, i) => {
-      x.parent = x.depth ? last2[x.depth - 1] : -1;
-      last2[x.depth] = i;
-    });
-    tree.set(items, at.peek() ? items.findIndex((x) => x.path === at.peek()) : -1, true);
-  }
-  function revealInTree(path) {
-    at.value = path;
-    if (!repo.dirs) return;
-    const parts = path.split("/");
-    for (let i = 1; i < parts.length + +repo.dirs.has(path); i++) {
-      const dir = parts.slice(0, i).join("/");
-      if (within(path, dir)) opened.add(dir);
-    }
-    drawTree();
-    if (tree.active >= 0) tree.activate(tree.active, true);
-  }
-  var trails = /* @__PURE__ */ new Map();
-  var tierTimer = 0;
-  var asking = "";
-  function markTiers(name) {
-    if (name === asking) return;
-    asking = name;
-    clearTimeout(tierTimer);
-    tierTimer = window.setTimeout(async () => {
-      const steps = !name ? [] : trails.get(name) || await getJSON("symbol", { name }).then((s) => s.trail?.steps || []).catch(() => []);
-      if (name) trails.set(name, steps);
-      if (asking !== name) return;
-      marked.value = { name, steps };
-    }, name ? 120 : 0);
-  }
-  function createTree() {
-    tree = new List($("tree"), ROW, drawRow, pickRow);
-    const paintRows = tree.render.bind(tree);
-    watch(marked, () => tree.render(true));
-    tree.move = (d) => {
-      let i = tree.active + d;
-      if (tree.items[i]?.section) i += d;
-      if (tree.items[i]) tree.activate(i);
-    };
-    tree.pad = (i) => tree.items[i].depth * ROW;
-    $("tree").insertAdjacentHTML("afterbegin", '<div id="trunk"></div><div id="pill"></div>');
-    tree.render = (force = false) => {
-      paintRows(force);
-      $("pill").style.opacity = tree.active < 0 ? "0" : "1";
-      if (tree.active >= 0) $("pill").style.transform = `translateY(${tree.active * ROW + 1}px)`;
-      const top = tree.host.scrollTop, rows = [];
-      for (let k = 0; ; k++) {
-        let i = Math.floor(top / ROW) + k;
-        while (tree.items[i] && tree.items[i].depth > k) i = tree.items[i].parent;
-        const x = tree.items[i];
-        if (!x?.dir || x.depth !== k || !opened.has(x.path) || i * ROW >= top + k * ROW) break;
-        rows.push(i);
-      }
-      if (!force && trunkIs === rows.join()) return;
-      trunkIs = rows.join();
-      $("trunk").innerHTML = rows.map((i, k) => {
-        const [cls, body, title2] = tree.draw(tree.items[i], i);
-        return `<div class="row ${cls}${i === tree.active ? " on" : ""}" data-i="${i}" title="${escapeHTML(title2 ?? "")}" style="top:${k * ROW}px;height:${ROW}px">${body}</div>`;
-      }).join("");
-    };
-    $("tree").addEventListener("keydown", (e) => {
-      const x = tree.items[tree.active];
-      if (!x || e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-      e.preventDefault();
-      const open2 = x.dir && opened.has(x.path), path = x.path;
-      if (e.key === "ArrowRight" ? x.dir && !open2 : open2) {
-        toggleFolder(x);
-        tree.activate(tree.items.findIndex((y) => y.path === path));
-      } else if (e.key === "ArrowLeft" && x.parent >= 0) tree.activate(x.parent);
-    });
-  }
-
-  // src/sidebar/toggle.ts
-  var EASE = "cubic-bezier(.2, .8, .2, 1)";
-  function toggleSide() {
-    const from = $("main").getBoundingClientRect().left;
-    sideOpen.value = !sideOpen.peek();
-    const shown = sideOpen.peek();
-    if (innerWidth > 900) localStorage.side = shown ? "1" : "0";
-    if (shown && tree.active >= 0) tree.activate(tree.active, true);
-    drawSide();
-    if (calm.matches) return;
-    const by = from - $("main").getBoundingClientRect().left;
-    if (by) $("main").animate({ transform: [`translateX(${by}px)`, "none"] }, { duration: 280, easing: EASE });
-    if (shown) $("side").animate({ transform: ["translateX(-28px)", "none"], opacity: [0, 1] }, { duration: 280, easing: EASE });
-  }
-  function followSide() {
-    watch(sideOpen, (shown) => document.documentElement.classList.toggle("side", shown));
-    $("shade").onclick = toggleSide;
-  }
-
-  // src/sidebar/Rail.tsx
-  var rail = { path: "", dir: "", on: null, box: null };
-  var cutOf = ([top, bottom]) => `inset(${top}px 0 ${$("spot").offsetHeight - bottom}px 0 round 10px)`;
-  function pickStage(dir) {
-    rail.dir = dir;
-    drawSide();
-  }
-  function drawSide() {
-    const path = decodeURIComponent(location.pathname).slice(1).replace(/\/$/, "").replace(/^src\/ast\b/, "src/parsing");
-    if (rail.path !== path) {
-      rail.path = path;
-      rail.dir = "";
-    }
-    const stages = [...$("stages").children], all = $("all-bytecodes");
-    const on = stages.find((b) => rail.dir ? b.dataset.dir === rail.dir : within(path, b.dataset.dir)) || (path === "bytecodes" ? all : null);
-    for (const b of [...stages, all]) {
-      b.classList.toggle("here", b === on);
-      if (b === on) b.setAttribute("aria-current", "true");
-      else b.removeAttribute("aria-current");
-    }
-    const spot2 = $("spot"), was = rail.on, from = rail.box, to = on && [on.offsetTop, on.offsetTop + on.offsetHeight];
-    rail.on = on;
-    rail.box = to;
-    spot2.style.opacity = on ? "1" : "0";
-    if (!on || !to) return;
-    const moving2 = spot2.getAnimations().length ? getComputedStyle(spot2).clipPath : "";
-    spot2.style.clipPath = cutOf(to);
-    if (was === on || calm.matches || !document.documentElement.classList.contains("lively")) return;
-    for (const a of spot2.getAnimations()) a.cancel();
-    if (from) {
-      const down = to[0] > from[0], far = Math.min(1, Math.abs(to[0] - from[0]) / 400), duration = 380 + 160 * far;
-      const reach = down ? [from[0] + (to[0] - from[0]) * 0.18, to[1] + 5] : [to[0] - 5, from[1] + (to[1] - from[1]) * 0.18];
-      const settle = down ? [to[0] + 4, to[1] - 1] : [to[0] + 1, to[1] - 4];
-      spot2.animate([
-        { clipPath: moving2 || cutOf(from), easing: "cubic-bezier(.5, 0, .2, 1)" },
-        { clipPath: cutOf(reach), offset: 0.42, easing: "cubic-bezier(.4, 0, .1, 1)" },
-        { clipPath: cutOf(settle), offset: 0.78, easing: "ease-out" },
-        { clipPath: cutOf(to) }
-      ], { duration });
-      const a = was ? stages.indexOf(was) : -1, b = stages.indexOf(on), step = Math.sign(b - a);
-      if (a >= 0 && b >= 0) for (let k = a + step, n = 1; k !== b; k += step, n++) {
-        stages[k].firstElementChild?.animate({ color: ["var(--soft)", "#fff", "var(--soft)"], transform: ["none", `translateY(${step * 3}px)`, "none"] }, { duration: 260, delay: duration * 0.34 * n / Math.abs(b - a), easing: "ease-out" });
-      }
-    } else spot2.animate({ clipPath: [cutOf([(to[0] + to[1]) / 2, (to[0] + to[1]) / 2]), cutOf(to)] }, { duration: 260, easing: EASE });
-    drawIcon(on.firstElementChild, from ? 150 : 40);
-  }
-  function drawIcon(svg, delay) {
-    svg.animate({ transform: ["scale(.8)", "scale(1.1)", "none"] }, { duration: 420, delay, easing: "ease-out", fill: "backwards" });
-    [...svg.querySelectorAll("path, circle, rect")].filter((x) => !x.matches(".solid, .dot")).forEach((x, i) => {
-      const size2 = Math.ceil(x.getTotalLength()) + 1;
-      x.animate({ strokeDasharray: [`${size2} ${size2}`, `${size2} ${size2}`], strokeDashoffset: [size2, 0] }, { duration: 460, delay: delay + i * 45, easing: "cubic-bezier(.5, 0, .2, 1)", fill: "backwards" });
-    });
-  }
-  function openStage(dir) {
-    if (!repo.dirs) return;
-    if (!sideOpen.value) toggleSide();
-    opened.add("src").add(dir);
-    drawTree();
-    const i = tree.items.findIndex((x) => x.path === dir);
-    tree.host.scrollTop = (i - tree.items[i].depth) * ROW;
-    tree.render(true);
-    pickStage(dir);
-    if (calm.matches) return;
-    for (const row of tree.inner.children) {
-      const n = +row.dataset.i - i;
-      if (n >= 0 && n < 30) row.animate({ opacity: [0, 1], transform: ["translateX(-14px)", "none"] }, { duration: 260, delay: n * 14, easing: EASE, fill: "backwards" });
-    }
-  }
-  async function flipTheme(button) {
-    const root = document.documentElement, r = button.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-    await swap(() => {
-      theme.value = theme.peek() === "dark" ? "light" : "dark";
-    }, "theme");
-    if (root.dataset.motion === "theme" && moving) moving.ready.then(() => root.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${Math.hypot(innerWidth, innerHeight)}px at ${x}px ${y}px)`] }, { duration: 520, easing: "cubic-bezier(.4, 0, .2, 1)", pseudoElement: "::view-transition-new(root)" })).catch(() => {
-    });
-  }
-  var Rail = () => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsx("i", { id: "spot" }),
-    /* @__PURE__ */ jsx("a", { id: "home", href: "/", "data-name": "Início", "aria-label": "Início", children: /* @__PURE__ */ jsxs("svg", { viewBox: "0 0 16 16", children: [
-      /* @__PURE__ */ jsx("path", { d: "M0 1h4v5H0zM12 1h4v5h-4zM2 6h4v4H2zM10 6h4v4h-4z" }),
-      /* @__PURE__ */ jsx("path", { class: "tip", d: "M5 10h6v5H5z" })
-    ] }) }),
-    /* @__PURE__ */ jsx("button", { id: "toggle", "data-name": "Arquivos (Ctrl B)", "aria-label": "Árvore de arquivos", "aria-pressed": sideOpen, onClick: toggleSide, children: /* @__PURE__ */ jsx(Icon, { name: "files" }) }),
-    /* @__PURE__ */ jsx("div", { id: "stages", children: RAIL.map(([name, label, dir]) => /* @__PURE__ */ jsx("button", { "data-dir": dir, "data-name": label, "aria-label": label, onClick: () => openStage(dir), children: /* @__PURE__ */ jsx(Icon, { name }) })) }),
-    /* @__PURE__ */ jsx("a", { id: "all-bytecodes", href: "/bytecodes", "data-name": "Bytecodes", "aria-label": "Bytecodes", children: /* @__PURE__ */ jsx(Icon, { name: "bytes" }) }),
-    /* @__PURE__ */ jsx("a", { id: "lab", href: "/run", "data-name": "Laboratório", "aria-label": "Laboratório", children: /* @__PURE__ */ jsx(Icon, { name: "play" }) }),
-    /* @__PURE__ */ jsx("button", { id: "theme", "aria-label": () => theme.value === "dark" ? "Tema claro" : "Tema escuro", title: () => theme.value === "dark" ? "Tema claro" : "Tema escuro", onClick: (e) => flipTheme(e.currentTarget), children: /* @__PURE__ */ jsxs("svg", { viewBox: "0 0 16 16", children: [
-      /* @__PURE__ */ jsx("path", { d: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12z" }),
-      /* @__PURE__ */ jsx("path", { d: "M8 2a6 6 0 0 1 0 12z", fill: "currentColor" })
-    ] }) })
-  ] });
-  function mountRail() {
-    mount($("rail"), /* @__PURE__ */ jsx(Rail, {}));
-    effect(() => {
-      document.documentElement.dataset.theme = theme.value;
-      localStorage.look = theme.value;
-    });
-    addEventListener("resize", drawSide);
-  }
-
-  // src/ui/page.ts
-  var calm = matchMedia("(prefers-reduced-motion: reduce)");
-  var moving;
-  function swap(change, kind = motion.next || "go") {
-    const root = document.documentElement;
-    motion.next = "";
-    if (!motion.shown || calm.matches || document.hidden || !document.startViewTransition) {
-      motion.shown = true;
-      return Promise.resolve(change());
-    }
-    root.dataset.motion = kind;
-    const mine = moving = document.startViewTransition(async () => {
-      await change();
-    });
-    mine.ready.catch(() => {
-    });
-    mine.finished.catch(() => {
-    }).then(() => {
-      if (moving === mine) delete root.dataset.motion;
-    });
-    return mine.updateCallbackDone;
-  }
-  var motion = { next: "", shown: false };
-  var pageIcon = (title2) => /^\/search/.test(location.pathname) ? icon("lens") : location.pathname === "/bytecodes" ? icon("bytes") : location.pathname === "/run" ? icon("play") : /^\/symbol/.test(location.pathname) ? icon("cube") : placeIcon(title2);
-  function page(body, name, top, trail2 = name ? '<a href="/">v8</a>' : `${count(repo.files.length, "arquivo", "arquivos")} na revisão ${head.peek().slice(0, 12)}`) {
-    $("file").hidden = $("find").hidden = true;
-    view.file = null;
-    listing.value = "";
-    $("map").hidden = true;
-    markTiers("");
-    entitle({ icon: name ? pageIcon(name) : "", name: name ? baseName(name) : "exodon", trail: raw(trail2) });
-    markPlace();
-    drawSide();
-    $("page").hidden = false;
-    $("page").replaceChildren(body);
-    document.title = name ? `${name} · exodon` : "exodon";
-    scrollTo(0, top || 0);
-    drawProgress();
-  }
-  function drawProgress() {
-    const room = document.documentElement.scrollHeight - innerHeight, at2 = room > 0 ? Math.min(1, scrollY / room) : 0;
-    $("read").style.transform = `scaleX(${at2})`;
-    progress.value = room > 0 && view.file ? `${Math.round(at2 * 100)}% de ${count(view.file.lines.length, "linha", "linhas")}` : "";
-    drawMap();
-  }
-
-  // src/reader/map.ts
-  var grown = 0;
-  var growMap = () => {
-    grown = calm.matches ? 0 : performance.now();
-  };
-  var mapInk = null;
-  var mapAsked = 0;
-  var mapLine = (x) => Math.min(reading().lines.length, 1 + Math.floor(x / $("map").clientWidth * reading().lines.length));
-  var functionAt = (line) => view.file?.entries?.findLast((s) => s.line <= line && s.end >= line && s.end > s.line);
-  function drawMap() {
-    if (!mapAsked) mapAsked = requestAnimationFrame(paintMap);
-  }
-  function paintMap() {
-    mapAsked = 0;
-    const { file } = view, canvas2 = $("map");
-    canvas2.hidden = !file;
-    if (!file || !canvas2.clientWidth) return;
-    const w = canvas2.clientWidth, h = canvas2.clientHeight, q = Math.min(devicePixelRatio, 2), n = file.lines.length;
-    if (canvas2.width !== Math.round(w * q)) {
-      canvas2.width = w * q;
-      canvas2.height = h * q;
-    }
-    const bars = Math.min(n, Math.floor(w / 3)), step = w / bars;
-    if (file.shape?.length !== bars) {
-      file.shape = new Float32Array(bars);
-      for (let i = 0; i < bars; i++) {
-        const from = Math.floor(i * n / bars), to = Math.max(from + 1, Math.floor((i + 1) * n / bars));
-        let sum = 0;
-        for (let l = from; l < to; l++) sum += Math.min(80, (file.lines[l + 1] ?? file.text.length) - file.lines[l] - 1);
-        file.shape[i] = Math.max(0, sum) / (to - from) / 80;
-      }
-      const shape = file.shape, sorted2 = shape.slice().sort(), low = sorted2[bars * 0.03 | 0], span = sorted2[bars * 0.98 | 0] - low || 1;
-      file.shape = shape.map((v) => 0.08 + 0.92 * Math.min(1, Math.max(0, (v - low) / span)));
-    }
-    if (!mapInk) {
-      const css = getComputedStyle(document.documentElement);
-      mapInk = ["--edge", "--blue", "--accent", "--head", "--row", "--string"].map((v) => css.getPropertyValue(v).trim());
-    }
-    const g = canvas2.getContext("2d"), [rest, own, seen, name, band, hit] = mapInk;
-    const first = Math.max(0, scrolled() / LINE), last2 = first + (innerHeight - HEAD) / LINE, now = functionAt(enclosing.peek()?.line ?? 0);
-    g.setTransform(q, 0, 0, q, 0, 0);
-    g.clearRect(0, 0, w, h);
-    const age = grown ? performance.now() - grown : 1e4;
-    if (age > 700) grown = 0;
-    g.fillStyle = band;
-    g.fillRect(first / n * w, 0, Math.max(3, (Math.min(n, last2) - first) / n * w), h);
-    for (let i = 0; i < bars; i++) {
-      const line = i * n / bars, next = (i + 1) * n / bars, ease = Math.min(1, Math.max(0, (age - i / bars * 280) / 400)), tall = Math.max(1, file.shape[i] * (h - 2) * (1 - (1 - ease) ** 3));
-      g.fillStyle = next > first && line < last2 ? seen : now && next >= now.line && line < now.end ? own : rest;
-      g.fillRect(i * step, h - tall, Math.max(1, step - 1), tall);
-    }
-    g.fillStyle = name;
-    if (now) g.fillRect((now.line - 1) / n * w, 0, 1.5, h);
-    if (view.found.length) {
-      g.fillStyle = hit;
-      let last3 = -9;
-      view.foundLines ||= view.found.map((f) => lineAt(file, f[0]));
-      for (const line of view.foundLines) {
-        const x = (line - 1) / n * w;
-        if (x - last3 >= 2) g.fillRect(last3 = x, 0, 2, 9);
-      }
-    }
-    if (grown) drawMap();
-  }
-  var scrub = (e) => {
-    const line = mapLine(e.offsetX);
-    scrollTo(0, Math.max(0, view.origin + (line - 1) * LINE - HEAD - (innerHeight - HEAD) * 0.3));
-  };
-  function listenToMap() {
-    new MutationObserver(() => {
-      mapInk = null;
-      drawMap();
-    }).observe(document.documentElement, { attributeFilter: ["data-theme"] });
-    new ResizeObserver(() => drawMap()).observe($("map"));
-    $("map").addEventListener("pointerdown", (e) => {
-      if (e.button) return;
-      $("map").setPointerCapture(e.pointerId);
-      scrub(e);
-    });
-    $("map").addEventListener("pointermove", (e) => {
-      if ($("map").hasPointerCapture(e.pointerId)) scrub(e);
-      const line = mapLine(Math.max(0, e.offsetX)), at2 = functionAt(line), tip = $("tip");
-      tip.hidden = false;
-      tip.innerHTML = `<b>${escapeHTML(at2?.name || "")}</b>${line.toLocaleString("pt-BR")}`;
-      tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, e.clientX - tip.offsetWidth / 2)) + "px";
-    });
-    $("map").addEventListener("pointerleave", () => {
-      $("tip").hidden = true;
-    });
-  }
-
-  // src/pages/bytecodes.tsx
-  var Bytecodes = ({ groups }) => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsx("h1", { children: "Bytecodes" }),
-    /* @__PURE__ */ jsx("p", { class: "lead", children: "As instruções que o Ignition executa. Cada uma leva à implementação dela em todos os compiladores." }),
-    FAMILIES.filter(([f]) => groups.has(f)).map(([f]) => /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx("h2", { children: f }),
-      /* @__PURE__ */ jsx("ul", { class: "names", children: groups.get(f).map((n) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("a", { href: symbolURL(n), children: n }) })) })
-    ] }))
-  ] });
-  async function bytecodes(top) {
-    const visit2 = begin();
-    await booted;
-    if (stale(visit2)) return;
-    const usual = repo.bytecodes.map((b) => b[0]).filter((n) => !/^(Star\d|DebugBreak|Wide|ExtraWide|Illegal)/.test(n));
-    const groups = Map.groupBy(usual, (n) => FAMILIES.find(([, re]) => re.test(n))[0]);
-    return swap(() => !stale(visit2) && page(/* @__PURE__ */ jsx(Bytecodes, { groups }), "Bytecodes", top));
-  }
-
-  // src/pages/run.tsx
-  var SAMPLE = `function add(a, b) { return a + b; }
-for (let i = 0; i < 2000000; i++) add(i, 1);
-print(add("a", 1));
-`;
-  var SHOWN = {
-    bytecode: ["Bytecode do Ignition", true],
-    maglev: ["Grafo do Maglev", false],
-    code: ["Código de máquina do Maglev", false],
-    turbofan: ["Código do TurboFan", false]
-  };
-  var TIERS2 = [["Ignition", "ignition"], ["Maglev", "maglev"], ["TurboFan", "turbofan"]];
-  var asking2;
-  var last = null;
-  var ROLE = { ignition: "Ignition", maglev: "Maglev", turbofan: "TurboFan", codegen: "Codegen" };
-  var Roles = ({ name, run }) => {
-    const def = run.names[name], roles = run.roles?.[name] ?? [];
-    return /* @__PURE__ */ jsxs("div", { class: "roles", children: [
-      /* @__PURE__ */ jsxs("p", { class: "roles-head", children: [
-        /* @__PURE__ */ jsx("code", { children: name }),
-        /* @__PURE__ */ jsx("span", { children: roles.some((r) => r.role !== "codegen") ? "bytecode" : "nó do Maglev" })
-      ] }),
-      /* @__PURE__ */ jsxs("p", { class: "roles-links", children: [
-        def && /* @__PURE__ */ jsx("a", { href: urlOf(def.path, def.line), title: `${def.path}:${def.line}`, children: "Definição" }),
-        roles.map((r) => /* @__PURE__ */ jsx("a", { class: `role-${r.role}`, href: urlOf(r.path, r.line), title: `${r.path}:${r.line}`, children: ROLE[r.role] }))
-      ] })
-    ] });
-  };
-  function listenToLab() {
-    $("page").addEventListener("pointerover", (e) => {
-      const a = e.target.closest?.(".lab-code pre a[data-name]");
-      if (!a) return;
-      const name = a.dataset.name, run = last;
-      if (!run?.roles?.[name]?.length) return;
-      const key = `role:${name}:${a.getBoundingClientRect().top}`;
-      hover(key, () => showNode(/* @__PURE__ */ jsx(Roles, { name, run }), key, a.getBoundingClientRect(), "roled"));
-    });
-    $("page").addEventListener("pointerout", (e) => {
-      if (e.target.closest?.(".lab-code pre a[data-name]")) hover("");
-    });
-  }
-  var nameLink = (name, at2) => `<a data-name="${name}" href="${at2.path === "src/interpreter/bytecodes.h" ? symbolURL(name) : urlOf(at2.path, at2.line)}" title="${escapeHTML(at2.path)}">${name}</a>`;
-  var HEADER = /^(\[generated|Bytecode length|Parameter count|Register count|Frame size|Constant pool|Handler Table|Source Position|Compiling|-----)/;
-  function linked(text, run) {
-    return text.split("\n").map((line) => HEADER.test(line) ? escapeHTML(line) : escapeHTML(line).replace(/\b[A-Z][A-Za-z0-9_]*\b/g, (w) => run.names[w] ? nameLink(w, run.names[w]) : w)).join("\n");
-  }
-  function reasonLink(reason, run) {
-    const at2 = run.reasons[reason];
-    return at2 ? /* @__PURE__ */ jsx("a", { class: "reason", href: urlOf(at2.path, at2.line), title: at2.path, children: reason }) : /* @__PURE__ */ jsx("span", { class: "reason", children: reason });
-  }
-  var target2 = (s) => /TURBOFAN/.test(s) ? "TurboFan" : /MAGLEV/.test(s) ? "Maglev" : /SPARKPLUG/.test(s) ? "Sparkplug" : s;
-  function TierLine({ line, run }) {
-    const marking = /^\[marking .* for optimization to (\w+).*reason: ([^\]]+)\]/.exec(line);
-    if (marking) return /* @__PURE__ */ jsxs("li", { children: [
-      /* @__PURE__ */ jsxs("b", { children: [
-        "Marcada para o ",
-        target2(marking[1])
-      ] }),
-      reasonLink(marking[2].trim(), run)
-    ] });
-    const compiling = /^\[compiling method .*\(target (\w+)\)( OSR)?/.exec(line);
-    if (compiling) return /* @__PURE__ */ jsxs("li", { children: [
-      /* @__PURE__ */ jsxs("b", { children: [
-        "Compilando com o ",
-        target2(compiling[1])
-      ] }),
-      compiling[2] && /* @__PURE__ */ jsx("span", { children: "no meio de um laço (OSR)" })
-    ] });
-    const done = /^\[completed compiling .*\(target (\w+)\)( OSR)? - took ([\d., ]+) ms\]/.exec(line);
-    if (done) {
-      const ms = done[3].split(",").reduce((n, x) => n + +x, 0);
-      return /* @__PURE__ */ jsxs("li", { class: "done", children: [
-        /* @__PURE__ */ jsxs("b", { children: [
-          "Pronto no ",
-          target2(done[1])
-        ] }),
-        /* @__PURE__ */ jsxs("span", { children: [
-          ms.toLocaleString("pt-BR", { maximumFractionDigits: 2 }),
-          " ms"
-        ] })
-      ] });
-    }
-    return /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("span", { children: line }) });
-  }
-  function Deopt({ line, run }) {
-    const m = /^\[bailout \(kind: ([^,]+), reason: ([^)]+)\).*?<Code (\w+)>.*?bytecode offset (\d+)/.exec(line);
-    if (!m) return /* @__PURE__ */ jsx("li", { class: "deopt", children: /* @__PURE__ */ jsx("span", { children: line }) });
-    return /* @__PURE__ */ jsxs("li", { class: "deopt", children: [
-      /* @__PURE__ */ jsxs("b", { children: [
-        "Desotimizou do ",
-        target2(m[3])
-      ] }),
-      reasonLink(m[2], run),
-      /* @__PURE__ */ jsxs("span", { children: [
-        m[1],
-        ", volta ao bytecode no offset ",
-        m[4]
-      ] })
-    ] });
-  }
-  function Section2({ s, run, top }) {
-    if (s.kind === "tier") return /* @__PURE__ */ jsx("ul", { class: "lab-events", children: s.text.split("\n").filter(Boolean).map((l) => /* @__PURE__ */ jsx(TierLine, { line: l, run })) });
-    if (s.kind === "deopt") return /* @__PURE__ */ jsx("ul", { class: "lab-events", children: s.text.split("\n").filter(Boolean).map((l) => /* @__PURE__ */ jsx(Deopt, { line: l, run })) });
-    const [label, open2] = SHOWN[s.kind] ?? [s.kind, false];
-    return /* @__PURE__ */ jsxs("details", { class: `lab-code k-${s.kind}`, open: open2 && !top, children: [
-      /* @__PURE__ */ jsxs("summary", { children: [
-        /* @__PURE__ */ jsx("span", { children: label }),
-        /* @__PURE__ */ jsxs("small", { children: [
-          s.text.split("\n").length,
-          " linhas"
-        ] })
-      ] }),
-      /* @__PURE__ */ jsx("pre", { html: linked(s.text, run) })
-    ] });
-  }
-  function reached(sections) {
-    const all = sections.map((s) => s.kind + " " + s.text).join("\n");
-    return {
-      ignition: sections.some((s) => s.kind === "bytecode"),
-      maglev: sections.some((s) => s.kind === "maglev") || /completed compiling .*target MAGLEV/.test(all),
-      turbofan: sections.some((s) => s.kind === "turbofan") || /completed compiling .*target TURBOFAN/.test(all),
-      deopts: sections.filter((s) => s.kind === "deopt").reduce((n, s) => n + s.text.split("\n").filter(Boolean).length, 0)
-    };
-  }
-  function Fn({ title: title2, sections, run }) {
-    const got = reached(sections);
-    return /* @__PURE__ */ jsxs("section", { class: "lab-fn", children: [
-      /* @__PURE__ */ jsxs("header", { children: [
-        /* @__PURE__ */ jsx("h3", { children: title2 ? /* @__PURE__ */ jsx("code", { children: title2 }) : "Código de topo" }),
-        /* @__PURE__ */ jsxs("ol", { class: "lab-track", children: [
-          TIERS2.map(([label, key]) => /* @__PURE__ */ jsx("li", { class: got[key] ? "on" : "", children: label })),
-          got.deopts > 0 && /* @__PURE__ */ jsx("li", { class: "back", children: got.deopts === 1 ? "1 desotimização" : `${got.deopts} desotimizações` })
-        ] })
-      ] }),
-      sections.map((s) => /* @__PURE__ */ jsx(Section2, { s, run, top: !title2 }))
-    ] });
-  }
-  function Result({ run }) {
-    const printed = run.sections.filter((s) => s.kind === "output").map((s) => s.text).join("");
-    const fns = Map.groupBy(run.sections.filter((s) => s.kind !== "output"), (s) => s.title);
-    const order2 = [...fns.keys()].sort((a, b) => +!a - +!b);
-    return /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsxs("p", { class: "lab-status", children: [
-        run.timeout ? "Passou de 10 s e foi encerrado." : `Rodou em ${run.ms.toLocaleString("pt-BR")} ms.`,
-        run.truncated && " A saída foi cortada."
-      ] }),
-      printed && /* @__PURE__ */ jsxs("section", { class: "lab-print", children: [
-        /* @__PURE__ */ jsx("h3", { children: "Saída" }),
-        /* @__PURE__ */ jsx("pre", { children: printed })
-      ] }),
-      order2.map((t) => /* @__PURE__ */ jsx(Fn, { title: t, sections: fns.get(t), run }))
-    ] });
-  }
-  async function execute() {
-    const code2 = $("lab-code")?.value ?? "", out = $("lab-out");
-    if (!out) return;
-    localStorage.lab = code2;
-    asking2?.abort();
-    const { signal: signal2 } = asking2 = new AbortController();
-    out.setAttribute("aria-busy", "true");
-    $("lab-run").textContent = "Executando…";
-    const answer = await fetch("/api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code2 }), signal: signal2 }).then(async (r) => r.ok ? r.json() : r.status === 404 ? "Não há um d8 compilado neste V8. Compile com o gn e o ninja em out/ e tente de novo." : r.status === 400 ? "O código passa de 200 KB." : `O servidor respondeu ${r.status}.`).catch((e) => e.name === "AbortError" ? null : "Não consegui falar com o servidor.");
-    if (signal2.aborted || answer === null || !$("lab-out")) return;
-    out.removeAttribute("aria-busy");
-    $("lab-run").replaceChildren("Executar", /* @__PURE__ */ jsx("kbd", { children: "Ctrl" }), /* @__PURE__ */ jsx("kbd", { children: "Enter" }));
-    last = typeof answer === "string" ? null : answer;
-    out.replaceChildren(typeof answer === "string" ? /* @__PURE__ */ jsx("p", { class: "lab-status fail", children: answer }) : /* @__PURE__ */ jsx(Result, { run: answer }));
-  }
-  function onKey2(e) {
-    const area = e.currentTarget;
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      execute();
-    } else if (e.key === "Tab" && !e.shiftKey) {
-      e.preventDefault();
-      area.setRangeText("  ", area.selectionStart, area.selectionEnd, "end");
-    }
-  }
-  var Lab = () => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsx("h1", { children: "Laboratório" }),
-    /* @__PURE__ */ jsx("p", { class: "lead", children: "Escreva JavaScript e rode no d8 deste V8. Cada função aparece com o bytecode do Ignition, a passagem pelo Maglev e pelo TurboFan e as desotimizações, com cada nome levando ao código que o implementa." }),
-    /* @__PURE__ */ jsxs("div", { class: "lab", children: [
-      /* @__PURE__ */ jsxs("div", { class: "lab-editor", children: [
-        /* @__PURE__ */ jsxs("div", { class: "lab-bar", children: [
-          /* @__PURE__ */ jsx("span", { children: "JavaScript" }),
-          /* @__PURE__ */ jsxs("button", { type: "button", id: "lab-run", onClick: execute, children: [
-            "Executar",
-            /* @__PURE__ */ jsx("kbd", { children: "Ctrl" }),
-            /* @__PURE__ */ jsx("kbd", { children: "Enter" })
-          ] })
-        ] }),
-        /* @__PURE__ */ jsx("textarea", { id: "lab-code", spellcheck: false, "aria-label": "Código JavaScript", onKeyDown: onKey2, children: localStorage.lab || SAMPLE })
-      ] }),
-      /* @__PURE__ */ jsx("div", { id: "lab-out" })
-    ] })
-  ] });
-  function lab(top) {
-    begin();
-    page(/* @__PURE__ */ jsx(Lab, {}), "Laboratório", top);
-    execute();
-  }
-
-  // src/reader/Excerpt.tsx
-  function Excerpt({ file, line, most, end, title: title2, note = "" }) {
-    const [from, to] = extent(file, line, end);
-    if (to - from + 1 <= most + 5) most += 5;
-    const rest = to - from + 1 - most;
-    return /* @__PURE__ */ jsxs("figure", { "data-path": file.path, "data-line": from, children: [
-      /* @__PURE__ */ jsxs("figcaption", { children: [
-        /* @__PURE__ */ jsx("b", { children: title2 }),
-        /* @__PURE__ */ jsx("span", { children: note })
-      ] }),
-      /* @__PURE__ */ jsxs("div", { class: "panel", children: [
-        /* @__PURE__ */ jsxs("a", { class: "source", href: urlOf(file.path, line), children: [
-          file.path,
-          " ",
-          /* @__PURE__ */ jsx("span", { children: line })
-        ] }),
-        /* @__PURE__ */ jsx("pre", { html: snippet(file, from, to, most) }),
-        rest > 0 && /* @__PURE__ */ jsxs("a", { class: "more", href: urlOf(file.path, from), children: [
-          "continua por mais ",
-          rest,
-          " ",
-          rest === 1 ? "linha" : "linhas"
-        ] })
-      ] })
-    ] });
-  }
-
-  // src/pages/home.tsx
-  async function journey(name) {
-    const s = await getJSON("symbol", { name });
-    const steps = (s.trail?.steps || []).filter((x) => x.label in TIERS).slice(2);
-    const files = await Promise.all(steps.map((x) => loaded(x.path)));
-    return /* @__PURE__ */ jsxs(Fragment, { children: [
-      steps.map((x, i) => /* @__PURE__ */ jsx(Excerpt, { file: files[i], line: x.line, most: 9, title: x.label, note: TIERS[x.label] })),
-      /* @__PURE__ */ jsxs("p", { class: "lead", children: [
-        "O bytecode aqui é ",
-        /* @__PURE__ */ jsx("a", { href: symbolURL(name), children: name }),
-        ". A página dele mostra o caminho completo e os usos."
-      ] })
-    ] });
-  }
-  async function pick(name, button) {
-    sessionStorage.journey = name;
-    const visit2 = visiting(), body = await journey(name);
-    if (stale(visit2) || sessionStorage.journey !== name) return;
-    swap(() => {
-      if (stale(visit2) || sessionStorage.journey !== name) return;
-      $("journey")?.replaceChildren(body);
-      markTiers(name);
-      $("expression").textContent = button.firstChild.textContent;
-      for (const x of document.querySelectorAll("[data-journey]")) x.setAttribute("aria-pressed", String(x === button));
-    }, "journey");
-  }
-  var Home = ({ code: code2, name, body }) => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsxs("section", { id: "hero", children: [
-      /* @__PURE__ */ jsx("v8-art", { "aria-hidden": "true", children: /* @__PURE__ */ jsx("canvas", {}) }),
-      /* @__PURE__ */ jsxs("h1", { children: [
-        "O que o V8",
-        /* @__PURE__ */ jsx("br", {}),
-        "faz com",
-        /* @__PURE__ */ jsx("br", {}),
-        /* @__PURE__ */ jsx("span", { id: "expression", children: code2 }),
-        /* @__PURE__ */ jsx("i", { class: "caret" })
-      ] }),
-      /* @__PURE__ */ jsx("p", { class: "lead", children: "Quanto mais o código roda, mais compiladores entram em cena. Escolha uma expressão e leia o trecho real de cada um deles." }),
-      /* @__PURE__ */ jsx("ul", { id: "menu", children: JOURNEYS.map(([js, n]) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { "data-journey": n, "aria-pressed": n === name, onClick: (e) => pick(n, e.currentTarget), children: [
-        /* @__PURE__ */ jsx("strong", { children: js }),
-        /* @__PURE__ */ jsx("span", { children: n })
-      ] }) })) })
-    ] }),
-    /* @__PURE__ */ jsx("div", { id: "journey", class: "steps", children: body }),
-    /* @__PURE__ */ jsx("div", { class: "parts", children: STAGES.map(([stage, what, files]) => /* @__PURE__ */ jsxs("section", { children: [
-      /* @__PURE__ */ jsx("h2", { children: /* @__PURE__ */ jsx("a", { href: `/${dirName(files[0])}`, children: stage }) }),
-      /* @__PURE__ */ jsx("p", { children: what }),
-      /* @__PURE__ */ jsx("ul", { children: files.filter((p) => repo.set.has(p)).map((p) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("a", { href: urlOf(p), children: baseName(p) }) })) })
-    ] })) })
-  ] });
-  function revealHome() {
-    at.value = "";
-    tree.active = -1;
-    tree.render(true);
-  }
-  async function home(top) {
-    const visit2 = begin();
-    const [code2, name] = JOURNEYS.find((j) => j[1] === sessionStorage.journey) || JOURNEYS[0];
-    const [body] = await Promise.all([journey(name), booted]);
-    if (stale(visit2)) return;
-    return swap(() => {
-      if (stale(visit2)) return;
-      revealHome();
-      page(/* @__PURE__ */ jsx(Home, { code: code2, name, body }), "", top);
-      markTiers(name);
-    });
-  }
-
-  // src/pages/symbol.tsx
-  var scopeOf = (d) => d.scope.split("::").filter((x) => x && !x.startsWith("__anon") && x !== "v8" && x !== "internal").join("::");
-  var Lead = ({ found, files }) => /* @__PURE__ */ jsx("p", { class: "lead", children: found.trail ? `${found.trail.title}. Abaixo, o código de cada etapa por onde ele passa.` : found.defs.length ? `Definido em ${count(files, "arquivo", "arquivos")}.` : "Sem definição no índice, só usos." });
-  var SymbolPage = ({ name, found, all, steps, shown, others, layers, files, lineage }) => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsx("h1", { class: "quiet", children: name }),
-    /* @__PURE__ */ jsx(Lead, { found, files }),
-    steps.length > 0 && /* @__PURE__ */ jsx("div", { class: "steps", children: steps.map(([x, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: x.line, most: 28, title: x.label, note: TIERS[x.label] || x.note })) }),
-    shown.map(([d, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: d.line, most: 28, end: d.end, title: scopeOf(d) || d.kind })),
-    others.length > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx("h2", { children: steps.length || shown.length ? "Outras definições" : "Definições" }),
-      /* @__PURE__ */ jsx("ul", { class: "others", children: others.map((d) => /* @__PURE__ */ jsxs("li", { children: [
-        /* @__PURE__ */ jsx("a", { href: urlOf(d.path, d.line), children: scopeOf(d) || d.kind }),
-        d.decl ? " declaração" : "",
-        " ",
-        /* @__PURE__ */ jsx("span", { children: d.path })
-      ] })) })
-    ] }),
-    lineage && /* @__PURE__ */ jsxs("section", { class: "lineage-part", children: [
-      /* @__PURE__ */ jsx("h2", { children: "Hierarquia" }),
-      /* @__PURE__ */ jsx(LineageView, { lineage })
-    ] }),
-    /* @__PURE__ */ jsx("h2", { children: count(layers.reduce((n, f) => n + f.hits.length, 0), "uso", "usos") }),
-    /* @__PURE__ */ jsxs("label", { class: "option", children: [
-      /* @__PURE__ */ jsx("input", { type: "checkbox", id: "everywhere", checked: all, onChange: (e) => {
-        localStorage.everywhere = e.currentTarget.checked ? "1" : "0";
-        route({ top: scrollY });
-      } }),
-      " Incluir testes e outras arquiteturas"
-    ] }),
-    /* @__PURE__ */ jsx(Hits, { files: layers, limit: 300, layered: true })
-  ] });
-  async function symbol(name, at2, top) {
-    const visit2 = begin();
-    const family = getJSON("family", { name, ...at2 }).catch(() => null);
-    const found = await getJSON("symbol", { name, ...at2 }).catch(() => null);
-    if (stale(visit2)) return;
-    if (!found || !found.defs.length && !found.refs.total) return page(/* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx("h1", { children: name }),
-      /* @__PURE__ */ jsx("p", { children: "Este nome não aparece no código do V8." })
-    ] }), name);
-    const all = localStorage.everywhere === "1";
-    const mine = (x) => all || (!x.arch || x.arch === "x64") && !x.test && !x.path.startsWith("test/");
-    const steps = found.trail ? found.trail.steps.filter((x) => all || !FOREIGN.test(x.note)) : [];
-    const defs = found.defs.filter(mine).filter((d) => !steps.some((x) => x.path === d.path && x.line === d.line));
-    const real = defs.filter((d) => !d.decl), shown = steps.length ? [] : (real.length ? real : defs).slice(0, 3);
-    const others = defs.filter((d) => !shown.includes(d)).slice(0, 40);
-    const get = (p) => loaded(p).catch(() => null);
-    const [stepFiles, defFiles, lineage] = await Promise.all([Promise.all(steps.map((x) => get(x.path))), Promise.all(shown.map((d) => get(d.path))), found.defs.some((d) => /^(class|struct)$/.test(d.kind)) ? family : null]);
-    if (stale(visit2)) return;
-    const layers = [...Map.groupBy(found.refs.files.filter(mine), (f) => f.layer).values()].flat();
-    return swap(() => {
-      if (stale(visit2)) return;
-      page(/* @__PURE__ */ jsx(SymbolPage, { name, found, all, steps: steps.map((x, i) => [x, stepFiles[i]]), shown: shown.map((d, i) => [d, defFiles[i]]), others, layers, files: new Set(found.defs.filter(mine).map((d) => d.path)).size, lineage }), name, top);
-      const code2 = name.replace(/^(Visit|k)(?=[A-Z])/, "");
-      if (repo.bytecodes.some((b) => b[0] === code2)) markTiers(code2);
-    });
-  }
-
-  // src/router.tsx
-  function remember() {
-    history.replaceState({ ...history.state, top: scrollY }, "");
-  }
-  async function go(path, line = 0, { replace = false, top, end, response, col } = {}) {
-    hideCard();
-    const visit2 = begin();
-    if (!replace) remember();
-    let file;
-    try {
-      file = await load(path, response);
-    } catch {
-      await booted;
-      if (stale(visit2)) return;
-      if (dirs().has(path)) return directory(path, top);
-      return page(/* @__PURE__ */ jsxs(Fragment, { children: [
-        /* @__PURE__ */ jsx("h1", { children: "Arquivo não encontrado" }),
-        /* @__PURE__ */ jsxs("p", { children: [
-          path,
-          " não existe nesta revisão. Procure pelo nome no topo da página."
-        ] })
-      ] }), "Não encontrado");
-    }
-    if (stale(visit2)) return;
-    if (line) line = Math.min(line, file.lines.length);
-    if (end) end = Math.min(end, file.lines.length);
-    const url = urlOf(path, line) + (end && end !== line ? "-L" + end : "");
-    if (replace) history.replaceState(history.state, "", url);
-    else history.pushState(null, "", url);
-    const change = () => {
-      if (stale(visit2)) return;
-      if (view.file !== file) {
-        $("page").hidden = $("find").hidden = true;
-        $("file").hidden = false;
-        view.word = "";
-        drawHeader(file);
-        show(file, top);
-        growMap();
-        $("outline-filter").value = "";
-        drawOutline();
-        document.title = `${baseName(path)} · exodon`;
-        localStorage.recent = JSON.stringify([path, ...recent().filter((p) => p !== path)].slice(0, 20));
-        drawSide();
-        revealInTree(path);
-        drawProgress();
-      } else if (top !== void 0) {
-        scrollTo(0, top);
-      }
-      view.range = line ? [line, end || line] : null;
-      if (line && top === void 0) reveal(line, col);
-      repaintMarks();
-      if (document.activeElement !== $("q") || !line) code.focus({ preventScroll: true });
-    };
-    return view.file === file ? change() : swap(change);
-  }
-  var recent = () => JSON.parse(localStorage.recent || "[]");
-  var goLine = (line) => go(reading().path, line);
-  function visit(url) {
-    remember();
-    history.pushState(null, "", url);
-    route();
-  }
-  function route(state3) {
-    hideCard();
-    if (innerWidth <= 900 && !document.activeElement?.matches("#q")) sideOpen.value = false;
-    const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/)?(blob\/[^/]+\/)?/, "");
-    const range = /^#L?(\d+)(?:-L?(\d+))?/.exec(location.hash);
-    const top = state3?.top, params = Object.fromEntries(new URLSearchParams(location.search));
-    if (path !== "search") {
-      results.searching = false;
-      $("q").value = "";
-    }
-    if (!path) return home(top);
-    if (path === "search") return openSearch(params, top);
-    if (path === "bytecodes") return bytecodes(top);
-    if (path === "run") return lab(top);
-    if (path.startsWith("symbol/")) return symbol(path.slice(7), params, top);
-    if (path.endsWith("/")) return directory(path.slice(0, -1), top);
-    const response = window.early?.path === path ? window.early.response : void 0;
-    window.early = null;
-    return go(path, range ? +range[1] : 0, { replace: true, top, end: range?.[2] ? +range[2] : 0, response });
-  }
-  var saveTimer = 0;
-  var isPage = (path) => !path || /^(search|bytecodes|run|symbol\/.*|.*\/)$/.test(path);
-  function listenToNavigation() {
-    addEventListener("popstate", (e) => {
-      motion.next = "back";
-      route(e.state);
-    });
-    history.scrollRestoration = "manual";
-    addEventListener("scroll", () => {
-      clearTimeout(saveTimer);
-      saveTimer = window.setTimeout(remember, 200);
-      hideCard();
-      followOutline();
-      drawProgress();
-    }, { passive: true });
-    document.addEventListener("click", (e) => {
-      const a = closest(e, "a");
-      if (!a || a.target || e.ctrlKey || e.metaKey || e.shiftKey || a.origin !== location.origin) return;
-      e.preventDefault();
-      $("q").blur();
-      visit(a.href);
-    });
-    document.addEventListener("pointerover", (e) => {
-      const a = closest(e, 'a[href^="/"]');
-      const path = a && !a.target && decodeURIComponent(a.pathname).slice(1);
-      if (path && !isPage(path)) load(path);
-    });
-  }
-
   // src/reader/log.tsx
   var PAGE = 100;
   var RELATIVE = new Intl.RelativeTimeFormat("pt-BR", { numeric: "auto" });
   var DAY2 = new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "short", year: "numeric" });
-  var STEPS = [["year", 31536e3], ["month", 2592e3], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]];
+  var STEPS = [
+    ["year", 31536e3],
+    ["month", 2592e3],
+    ["week", 604800],
+    ["day", 86400],
+    ["hour", 3600],
+    ["minute", 60]
+  ];
   function ago(time) {
     const s = time - Date.now() / 1e3;
     for (const [unit, size2] of STEPS) if (Math.abs(s) >= size2) return RELATIVE.format(Math.round(s / size2), unit);
@@ -3450,7 +2429,11 @@ print(add("a", 1));
   }
   var state2 = null;
   var asked3 = 0;
-  var KEYWORDS = new Set("alignas alignof auto bool break case catch char class const constexpr consteval constinit continue decltype default delete do double else enum explicit extern false final float for friend goto if inline int long mutable namespace new noexcept nullptr operator override private protected public return short signed sizeof static static_assert static_cast struct switch template this throw true try typedef typename union unsigned using virtual void volatile while macro builtin transitioning extends implicit javascript label otherwise typeswitch let".split(" "));
+  var KEYWORDS = new Set(
+    "alignas alignof auto bool break case catch char class const constexpr consteval constinit continue decltype default delete do double else enum explicit extern false final float for friend goto if inline int long mutable namespace new noexcept nullptr operator override private protected public return short signed sizeof static static_assert static_cast struct switch template this throw true try typedef typename union unsigned using virtual void volatile while macro builtin transitioning extends implicit javascript label otherwise typeswitch let".split(
+      " "
+    )
+  );
   function tint(line) {
     let out = "", i = 0;
     const push = (text, cls) => {
@@ -3545,11 +2528,13 @@ print(add("a", 1));
     const s = state2, list = $("log").querySelector(".log-list");
     if (!s || !list) return;
     const most = Math.max(1, ...s.changes.map((c) => Math.max(c.added, c.removed)));
-    list.replaceChildren(/* @__PURE__ */ jsxs(Fragment, { children: [
-      s.changes.map((c) => /* @__PURE__ */ jsx(Row, { c, most })),
-      s.loading && /* @__PURE__ */ jsx("p", { class: "calls-note calls-wait", children: "Carregando…" }),
-      s.done && !s.changes.length && /* @__PURE__ */ jsx("p", { class: "refs-none", children: "Nenhum commit encontrado para este arquivo." })
-    ] }));
+    list.replaceChildren(
+      /* @__PURE__ */ jsxs(Fragment, { children: [
+        s.changes.map((c) => /* @__PURE__ */ jsx(Row, { c, most })),
+        s.loading && /* @__PURE__ */ jsx("p", { class: "calls-note calls-wait", children: "Carregando…" }),
+        s.done && !s.changes.length && /* @__PURE__ */ jsx("p", { class: "refs-none", children: "Nenhum commit encontrado para este arquivo." })
+      ] })
+    );
   }
   async function more() {
     const s = state2;
@@ -3612,10 +2597,12 @@ print(add("a", 1));
     openSide("log");
     asked3++;
     state2 = { path: file.path, changes: [], done: false, loading: false, chosen: "" };
-    $("log").replaceChildren(/* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx(Head, { label: "Commits deste arquivo", name: file.path.split("/").pop() }),
-      /* @__PURE__ */ jsx("div", { class: "log-list refs-list" })
-    ] }));
+    $("log").replaceChildren(
+      /* @__PURE__ */ jsxs(Fragment, { children: [
+        /* @__PURE__ */ jsx(Head, { label: "Commits deste arquivo", name: file.path.split("/").pop() }),
+        /* @__PURE__ */ jsx("div", { class: "log-list refs-list" })
+      ] })
+    );
     more();
   }
   var toggleLog = () => !$("log").hidden ? closeRefs() : openLog();
@@ -3638,10 +2625,14 @@ print(add("a", 1));
         go(state2.path, Math.max(1, +line.dataset.line));
       }
     });
-    host.addEventListener("scroll", (e) => {
-      const list = e.target;
-      if (list.classList?.contains("log-list") && list.scrollTop + list.clientHeight > list.scrollHeight - 400) more();
-    }, true);
+    host.addEventListener(
+      "scroll",
+      (e) => {
+        const list = e.target;
+        if (list.classList?.contains("log-list") && list.scrollTop + list.clientHeight > list.scrollHeight - 400) more();
+      },
+      true
+    );
     host.addEventListener("keydown", (e) => {
       if (e.key === "Backspace" && state2?.chosen && !(e.target instanceof HTMLInputElement)) {
         e.preventDefault();
@@ -3687,15 +2678,17 @@ print(add("a", 1));
   var Copy = () => /* @__PURE__ */ jsx(
     "button",
     {
+      type: "button",
       id: "copy",
       title: "Copiar a referência (Y)",
       onClick: copyPlace,
-      html: () => copied.value ? DONE + "Copiado" : COPY + (spot.value?.range ? `Copiar ${rangeText(spot.value.range, ":", "-")}` : "Copiar caminho")
+      html: () => copied.value ? `${DONE}Copiado` : COPY + (spot.value?.range ? `Copiar ${rangeText(spot.value.range, ":", "-")}` : "Copiar caminho")
     }
   );
   var History = () => /* @__PURE__ */ jsx(
     "button",
     {
+      type: "button",
       id: "history",
       title: "Histórico de cada linha (H)",
       "aria-pressed": () => String(blaming.value),
@@ -3706,6 +2699,7 @@ print(add("a", 1));
   var Log = () => /* @__PURE__ */ jsx(
     "button",
     {
+      type: "button",
       id: "log-open",
       title: "Commits deste arquivo (L)",
       onClick: toggleLog,
@@ -3714,17 +2708,19 @@ print(add("a", 1));
   );
   var GitHub = () => /* @__PURE__ */ jsxs("a", { class: "out", target: "_blank", rel: "noreferrer", href: () => spot.value && `https://github.com/v8/v8/blob/${head.value}/${spot.value.path}${rangeText(spot.value.range, "#L", "-L")}`, children: [
     "GitHub",
-    /* @__PURE__ */ jsx("svg", { viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M5 11 11.5 4.5M6 4h6v6" }) })
+    /* @__PURE__ */ jsx("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M5 11 11.5 4.5M6 4h6v6" }) })
   ] });
   var Within = ({ file }) => /* @__PURE__ */ jsx("a", { id: "within", href: () => enclosing.value && urlOf(file.path, enclosing.value.line), children: () => {
     const s = enclosing.value, owner = s?.scope.split("::").pop() ?? "";
     return s && /* @__PURE__ */ jsxs(Fragment, { children: [
-      /^[A-Z]/.test(owner) && owner + "::",
+      /^[A-Z]/.test(owner) && `${owner}::`,
       /* @__PURE__ */ jsx("b", { children: s.name })
     ] });
   } });
   var Variants = ({ file }) => /* @__PURE__ */ jsxs(Fragment, { children: [
-    file.companions.length > 0 && /* @__PURE__ */ jsx("div", { class: "seg", children: file.companions.map(([name, path]) => path === file.path ? /* @__PURE__ */ jsx("b", { children: name }) : /* @__PURE__ */ jsx("a", { href: urlOf(path), title: "Trocar (O)", children: name })) }),
+    file.companions.length > 0 && /* @__PURE__ */ jsx("div", { class: "seg", children: file.companions.map(
+      ([name, path]) => path === file.path ? /* @__PURE__ */ jsx("b", { children: name }) : /* @__PURE__ */ jsx("a", { href: urlOf(path), title: "Trocar (O)", children: name })
+    ) }),
     file.arches.length > 0 && /* @__PURE__ */ jsx("select", { id: "arch", "aria-label": "Arquitetura", onChange: (e) => visit(urlOf(e.currentTarget.value)), children: file.arches.map(([name, path]) => /* @__PURE__ */ jsx("option", { value: path, selected: path === file.path, children: name })) })
   ] });
   function drawHeader(file) {
@@ -3756,11 +2752,1338 @@ print(add("a", 1));
       ] }),
       /* @__PURE__ */ jsx("nav", { id: "crumbs", "aria-label": "Caminho", children: trail })
     ] }),
-    /* @__PURE__ */ jsx("button", { id: "percent", title: "Ir para uma linha (:)", onClick: () => ask2(":"), children: progress }),
+    /* @__PURE__ */ jsx("button", { type: "button", id: "percent", title: "Ir para uma linha (:)", onClick: () => ask2(":"), children: progress }),
     /* @__PURE__ */ jsx("div", { id: "tools", children: tools })
   ] });
   function mountHeader() {
     mount($("row"), /* @__PURE__ */ jsx(Header, {}));
+  }
+
+  // src/model/match.ts
+  function scoreFile(q, i) {
+    const path = repo.files[i], low = repo.lower[i];
+    if (q.length > low.length) return -1;
+    const at2 = low.lastIndexOf(q), base = low.lastIndexOf("/") + 1;
+    let n = -path.length / 4 + (low.startsWith("src/") || low.startsWith("include/") ? 60 : 0) - (low.startsWith("test/") ? 60 : 0);
+    if (/(^|[/_.-])(arm|arm64|ia32|riscv|riscv32|riscv64|loong64|mips64|ppc|s390)([/_.-]|$)/.test(low)) n -= 30;
+    if (at2 >= 0) return n + 400 + (at2 === base ? 200 : at2 > base ? 100 : 0);
+    let j = q.length - 1, last2 = -2;
+    for (let k = low.length - 1; k >= 0 && j >= 0; k--) {
+      if (low[k] !== q[j]) continue;
+      n += k === base || /[/_.-]/.test(low[k - 1]) ? 14 : last2 === k + 1 ? 8 : -4;
+      last2 = k;
+      j--;
+    }
+    return j >= 0 || n < 40 ? -1 : n + 100;
+  }
+  function rankFiles(q) {
+    const hits = [], loose = [];
+    q = q.toLowerCase().replace(/\s+/g, "");
+    for (let i = 0; i < repo.files.length; i++) {
+      const n = scoreFile(q, i);
+      if (n >= 0) (repo.lower[i].includes(q) ? hits : loose).push([n, repo.files[i]]);
+    }
+    return [q, (hits.length ? hits : loose).sort((a, b) => b[0] - a[0])];
+  }
+  async function matchFiles(name) {
+    const [q, hits] = rankFiles(name), asked4 = $("q").value.trim();
+    const work = Promise.all([...new Set(hits.slice(0, 300).map(([, path]) => dirName(path).slice(0, -1)))].slice(0, 8).map(weigh));
+    if (!await soon(work, 150))
+      work.then(() => {
+        if (location.pathname === "/search" && $("q").value.trim() === asked4) runSearch(results.chosen);
+      });
+    const full = ([n, path]) => n + (stemOf(path).toLowerCase() === q || baseName(path).toLowerCase() === q ? 400 : 0) + (essentials.has(path) ? 160 : Math.max(-2, weights.get(path) ?? 0) * 8);
+    return hits.map((x) => [full(x), x[1]]).sort((a, b) => b[0] - a[0]).map(([, path]) => path);
+  }
+  var subsystem = (q) => {
+    const low = q.toLowerCase().replace(/^src\/|\/$/g, "");
+    if (low.length < 3) return "";
+    const names = (dir) => [baseName(dir), KNOWN_AS[dir] || ""].map((x) => x.toLowerCase());
+    return Object.keys(ESSENTIALS).find((dir) => names(dir).includes(low)) || Object.keys(ESSENTIALS).find((dir) => names(dir).some((x) => x.startsWith(low) && low.length > x.length * 0.6)) || "";
+  };
+
+  // src/ui/hits.tsx
+  var Hit = ({ path, hit: [line, col, len, text] }) => {
+    const cut = Math.max(Math.min(col, text.length - text.trimStart().length), col - 60), s = text.slice(cut).trimEnd(), at2 = col - cut;
+    return /* @__PURE__ */ jsxs("a", { class: "hit", href: urlOf(path, line), children: [
+      /* @__PURE__ */ jsx("span", { children: line }),
+      /* @__PURE__ */ jsxs("code", { children: [
+        s.slice(0, at2),
+        /* @__PURE__ */ jsx("mark", { children: s.slice(at2, at2 + len) }),
+        s.slice(at2 + len)
+      ] })
+    ] });
+  };
+  var HitGroup = ({ file }) => /* @__PURE__ */ jsxs("div", { class: "hits", children: [
+    /* @__PURE__ */ jsxs("h4", { children: [
+      /* @__PURE__ */ jsx("a", { href: urlOf(file.path), children: baseName(file.path) }),
+      " ",
+      /* @__PURE__ */ jsx("span", { children: dirName(file.path).slice(0, -1) }),
+      /* @__PURE__ */ jsx("b", { children: file.hits.length })
+    ] }),
+    file.hits.map((hit) => /* @__PURE__ */ jsx(Hit, { path: file.path, hit }))
+  ] });
+  function Hits({ files, limit, layered }) {
+    const out = [];
+    let n = 0, i = 0, layer = "";
+    for (; i < files.length && n < limit; i++) {
+      if (layered && files[i].layer !== layer) out.push(/* @__PURE__ */ jsx("h3", { children: layer = files[i].layer }));
+      out.push(/* @__PURE__ */ jsx(HitGroup, { file: files[i] }));
+      n += files[i].hits.length;
+    }
+    const rest = files.slice(i);
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      out,
+      rest.length > 0 && /* @__PURE__ */ jsxs("button", { type: "button", id: "more", onClick: (e) => e.currentTarget.replaceWith(/* @__PURE__ */ jsx(Hits, { files: rest, limit: 1e3, layered })), children: [
+        "Mostrar mais ",
+        count(rest.length, "arquivo", "arquivos")
+      ] })
+    ] });
+  }
+
+  // src/search/locator.ts
+  var CITED = /([\w./+-]+\.(?:cc|cpp|c|h|tq|js|mjs|py|gn|gni|md))(?::|#L|\(|\s+(?:linha\s+|line\s+|L)?)(\d+)(?:-L?(\d+))?/;
+  function locator(q) {
+    const inner = /^([^\s@]*)@([\w~:$]*)$/.exec(q);
+    if (inner) return { name: inner[1], inner: inner[2] };
+    let m = /^([^\s:#@()]*)(?::|#L?)(\d*)(?:-L?(\d*)|:\d*)?:?$/.exec(q);
+    if (m && !m[2] && m[1] && !m[1].includes(".")) m = null;
+    m ||= CITED.exec(q);
+    return m && { name: m[1], line: +m[2] || 0, end: +m[3] || 0 };
+  }
+  var lastFile = () => recent().find((p) => repo.set.has(p));
+  async function filesNamed(name) {
+    if (!name) {
+      const last2 = lastFile();
+      return last2 ? [last2] : [];
+    }
+    const parts = name.split("/").filter((x) => x && x !== "." && x !== "..");
+    if (parts.length > 1)
+      for (let i = 0; i < parts.length; i++) {
+        const path = parts.slice(i).join("/");
+        if (repo.set.has(path)) return [path];
+      }
+    return (await matchFiles(parts.join("/"))).slice(0, 10);
+  }
+  function foldersNamed(name, limit) {
+    const q = name.toLowerCase().replace(/^\/|\/$/g, "");
+    return q.length < 2 ? [] : [...dirs().keys()].filter((d) => d && (q.includes("/") ? `/${d}`.includes(`/${q}`) : baseName(d).startsWith(q))).sort((a, b) => +b.startsWith("src") - +a.startsWith("src") || a.length - b.length).slice(0, limit).map((d) => ({ icon: icon(FOLDER_ICONS[d] || "folder"), href: `/${d}/`, name: `${baseName(d)}/`, note: dirName(d).slice(0, -1) }));
+  }
+  function innerChoices(file, q) {
+    const low = q.toLowerCase(), full = (s) => `${s.scope}::${s.name}`.toLowerCase();
+    const list = entriesOf(file).filter((s) => full(s).includes(low));
+    if (low) list.sort((a, b) => +b.name.toLowerCase().startsWith(low) - +a.name.toLowerCase().startsWith(low));
+    return list.slice(0, 200).map((s) => ({ icon: symbolIcon(s.kind), href: urlOf(file.path, s.line), name: s.name, note: `${s.owner ? `${s.owner}, ` : ""}linha ${s.line}` }));
+  }
+
+  // src/search/peek.ts
+  var peeked = 0;
+  async function peek(a) {
+    const host = $("peek"), turn = ++peeked;
+    if (!host) return;
+    if (!a) return host.replaceChildren();
+    const path = decodeURIComponent(a.pathname).slice(1), range = /^#L(\d+)(?:-L(\d+))?/.exec(a.hash);
+    if (path.endsWith("/")) {
+      const d = dirs().get(path.slice(0, -1));
+      if (!d) return host.replaceChildren();
+      host.innerHTML = `<p><b>${escapeHTML(path.slice(0, -1))}</b><span>${count(sizeOf(path.slice(0, -1)), "arquivo", "arquivos")}</span></p><ul>${d.dirs.map((x) => `<li><a href="/${escapeHTML(x)}/">${icon(FOLDER_ICONS[x] || "folder")}${escapeHTML(baseName(x))}</a></li>`).join("")}${familiesOf(
+        d.files
+      ).map((x) => `<li><a href="${urlOf(x.path)}">${x.files.length > 1 ? icon("pair") : fileIcon(x.path)}${escapeHTML(x.label)}</a></li>`).slice(0, 60).join("")}</ul>`;
+      return;
+    }
+    const file = await loaded(path).catch(() => null);
+    if (!file || turn !== peeked || !host.isConnected) return;
+    const total = file.lines.length, line = Math.min(+(range?.[1] ?? 1) || 1, total), end = Math.min(+(range?.[2] ?? line) || line, total);
+    const start = range ? line - 8 : (entriesOf(file).find((s) => s.kind !== "macro")?.line || 1) - 3;
+    const from = Math.max(1, Math.min(start, total - 26)), to = Math.min(total, from + 26);
+    const at2 = range && entriesOf(file).findLast((s) => s.line <= line && s.end >= line && s.end > s.line);
+    host.innerHTML = `<p><b>${escapeHTML(at2?.name || baseName(path))}</b><span>${!range ? count(total, "linha", "linhas") : `${+range[1] > total ? "o arquivo termina na linha" : "linha"} ${line.toLocaleString("pt-BR")} de ${total.toLocaleString("pt-BR")}`}</span></p><pre>${Array.from(
+      { length: to - from + 1 },
+      (_, i) => {
+        const n = from + i, start2 = lineStart(file, n);
+        return `<a href="${urlOf(path, n)}"${range && n >= line && n <= end ? ' class="aim"' : ""}><span>${n}</span>${paint(file, start2, start2 + lineText(file, n).length)}</a>`;
+      }
+    ).join("")}</pre>`;
+  }
+
+  // src/search/search.tsx
+  var ONLY = [
+    ["", "Tudo"],
+    ["calls", "Chamadas"],
+    ["defs", "Definições"],
+    ["code", "Código"],
+    ["comments", "Comentários"]
+  ];
+  var TYPED = /^(calls|defs|code|comments):(.*)$/;
+  var SYNTAX = [
+    ["file", "file:regex", "Só em arquivos cujo caminho bate com a regex"],
+    ["-file", "-file:regex", "Fora dos arquivos cujo caminho bate com a regex"],
+    ["lang", "lang:cpp", "Só numa linguagem: cpp, torque, js, python ou gn"],
+    ["case", "case:yes", "Diferenciar maiúsculas"],
+    ["quote", '"trecho exato"', "Procura o trecho entre aspas, com espaços"],
+    ["only", "calls:Nome", "Só chamadas; também defs:, code: e comments:"],
+    ["in", "in:Função", "Só dentro de funções ou classes com esse nome"]
+  ];
+  function markSyntax(q) {
+    const used = /* @__PURE__ */ new Set();
+    for (const w of q.split(/\s+/)) {
+      const m = /^(-?file|lang|case|in|calls|defs|code|comments):/.exec(w);
+      if (m) used.add(/^(calls|defs|code|comments)$/.test(m[1]) ? "only" : m[1]);
+    }
+    if (/"[^"]+"/.test(q)) used.add("quote");
+    for (const el of $("s-syntax")?.children ?? []) el.classList.toggle("on", used.has(el.dataset.key));
+  }
+  function typedFilters(q) {
+    let only = "", within2 = "";
+    const words = q.split(/\s+/).filter(Boolean).flatMap((w) => {
+      const inside2 = /^in:(.*)$/.exec(w);
+      if (inside2) {
+        within2 = inside2[1];
+        return [];
+      }
+      const kind = TYPED.exec(w);
+      if (kind) {
+        only = kind[1];
+        return kind[2] ? [kind[2]] : [];
+      }
+      return [w];
+    });
+    return { q: words.join(" "), only, within: within2, typed: !!(only || within2) };
+  }
+  var chosenOnly = () => $("s-only")?.querySelector("[aria-pressed=true]")?.getAttribute("data-only") ?? "";
+  function showOnly(value) {
+    for (const b of $("s-only")?.querySelectorAll("button") ?? []) b.setAttribute("aria-pressed", String(b.dataset.only === value));
+  }
+  var searchAbort;
+  var results = { searching: false, chosen: 0, asked: "", most: 8, layers: /* @__PURE__ */ new Map() };
+  var searchParams = () => ({
+    q: $("q").value,
+    path: $("s-path")?.value,
+    re: $("s-re")?.checked,
+    case: $("s-case")?.checked,
+    tests: $("s-tests")?.checked,
+    only: chosenOnly(),
+    within: $("s-within")?.value
+  });
+  var Option = ({ id, children }) => /* @__PURE__ */ jsxs("label", { class: "option", children: [
+    /* @__PURE__ */ jsx("input", { type: "checkbox", id }),
+    " ",
+    children
+  ] });
+  var SearchPage = () => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx("h1", { id: "asked" }),
+    /* @__PURE__ */ jsx("div", { id: "found" }),
+    /* @__PURE__ */ jsxs("form", { id: "options", onInput: () => runSearch(), onSubmit: (e) => e.preventDefault(), children: [
+      /* @__PURE__ */ jsx("h2", { id: "status", role: "status" }),
+      /* @__PURE__ */ jsx("div", { class: "order", id: "s-only", role: "group", "aria-label": "Mostrar só", children: ONLY.map(([value, label]) => /* @__PURE__ */ jsx(
+        "button",
+        {
+          type: "button",
+          "data-only": value,
+          "aria-pressed": !value,
+          onClick: () => {
+            showOnly(value);
+            runSearch();
+          },
+          children: label
+        }
+      )) }),
+      /* @__PURE__ */ jsx(Option, { id: "s-re", children: "Regex" }),
+      /* @__PURE__ */ jsx(Option, { id: "s-case", children: "Diferenciar maiúsculas" }),
+      /* @__PURE__ */ jsx(Option, { id: "s-tests", children: "Incluir testes" }),
+      /* @__PURE__ */ jsx("input", { id: "s-path", placeholder: "Só em caminhos com…", "aria-label": "Só em caminhos com", autocomplete: "off", spellcheck: "false" }),
+      /* @__PURE__ */ jsx("input", { id: "s-within", placeholder: "Dentro de função…", "aria-label": "Só dentro de funções ou classes com", autocomplete: "off", spellcheck: "false" }),
+      /* @__PURE__ */ jsx("p", { class: "s-syntax", id: "s-syntax", children: SYNTAX.map(([key, sample, what]) => /* @__PURE__ */ jsx("span", { "data-key": key, title: what, children: /* @__PURE__ */ jsx("code", { children: sample }) })) })
+    ] }),
+    /* @__PURE__ */ jsx("p", { id: "spread" }),
+    /* @__PURE__ */ jsx("div", { id: "lines" })
+  ] });
+  function drawSearch(p) {
+    begin();
+    page(/* @__PURE__ */ jsx(SearchPage, {}), "Procurar");
+    $("s-path").value = p.path || "";
+    $("s-within").value = p.within || "";
+    showOnly(p.only || "");
+    for (const k of ["re", "case", "tests"]) $(`s-${k}`).checked = p[k] === "true";
+  }
+  async function openSearch(p, top) {
+    $("q").value = p.q || "";
+    motion.shown = true;
+    drawSearch(p);
+    $("q").focus();
+    await runSearch();
+    if (top) scrollTo(0, top);
+  }
+  var KINDS = {
+    function: "função",
+    class: "classe",
+    enumerator: "valor de enum",
+    member: "campo",
+    variable: "variável",
+    typedef: "tipo",
+    using: "tipo",
+    alias: "tipo",
+    type: "tipo",
+    builtin: "builtin",
+    namespace: "namespace"
+  };
+  function Lit2({ name, q }) {
+    const low = name.toLowerCase(), want = (q || "").toLowerCase().replace(/\s+/g, ""), at2 = want ? low.indexOf(want) : -1;
+    if (!want) return /* @__PURE__ */ jsx(Fragment, { children: name });
+    if (at2 >= 0)
+      return /* @__PURE__ */ jsxs(Fragment, { children: [
+        name.slice(0, at2),
+        /* @__PURE__ */ jsx("u", { children: name.slice(at2, at2 + want.length) }),
+        name.slice(at2 + want.length)
+      ] });
+    const parts = [];
+    let k = 0;
+    for (let i = 0; i < name.length; i++) {
+      const hit = k < want.length && low[i] === want[k];
+      if (hit) k++;
+      parts.push(hit ? /* @__PURE__ */ jsx("u", { children: name[i] }) : name[i]);
+    }
+    return k === want.length ? /* @__PURE__ */ jsx(Fragment, { children: parts }) : /* @__PURE__ */ jsx(Fragment, { children: name });
+  }
+  var Choices = ({ items, q }) => /* @__PURE__ */ jsx("ul", { class: "results", children: items.map((x) => /* @__PURE__ */ jsxs("li", { class: x.tall ? "tall" : void 0, children: [
+    /* @__PURE__ */ jsxs("a", { href: x.href, children: [
+      raw(x.icon || fileIcon(x.name.replace(/:.*/, ""))),
+      /* @__PURE__ */ jsx("b", { children: /* @__PURE__ */ jsx(Lit2, { name: x.name, q }) }),
+      " ",
+      /* @__PURE__ */ jsx("span", { children: x.note })
+    ] }),
+    x.others && /* @__PURE__ */ jsx("nav", { children: raw(x.others) })
+  ] })) });
+  var symbolIcon = (kind) => icon(/class|struct|shape/.test(kind) ? "cube" : /function|builtin|macro/.test(kind) ? "code" : kind === "bytecode" ? "bytes" : "hash");
+  var fileChoice = (line) => ({ path }) => ({ href: urlOf(path, line), name: baseName(path), note: dirName(path).slice(0, -1) });
+  var TIPS = (sample) => [
+    [`${sample}:120`, "abre o arquivo na linha"],
+    [`${sample}:120-140`, "marca um trecho"],
+    [`${sample}@`, "funções e classes do arquivo"],
+    [":", "linha no último arquivo", ":"],
+    ["@", "função no último arquivo", "@"],
+    ["src/heap/", "abre uma pasta"]
+  ];
+  var Start = ({ list, sample }) => /* @__PURE__ */ jsxs(Fragment, { children: [
+    list.length > 0 && /* @__PURE__ */ jsxs("div", { children: [
+      /* @__PURE__ */ jsx("h2", { children: "Abertos há pouco" }),
+      /* @__PURE__ */ jsx(Choices, { items: list.map((path) => fileChoice(0)({ path })) })
+    ] }),
+    /* @__PURE__ */ jsxs("div", { children: [
+      /* @__PURE__ */ jsx("h2", { children: "Vá direto" }),
+      /* @__PURE__ */ jsx("ul", { class: "tips", children: TIPS(sample).map(([text, what, key]) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { type: "button", "data-try": text, onClick: () => ask2(text), children: [
+        /* @__PURE__ */ jsx("b", { children: text }),
+        /* @__PURE__ */ jsx("span", { children: what }),
+        key && /* @__PURE__ */ jsx("kbd", { children: key })
+      ] }) })) }),
+      /* @__PURE__ */ jsxs("p", { children: [
+        "Também dá para colar um link do GitHub ou uma linha de erro do compilador. Lendo um arquivo, ",
+        /* @__PURE__ */ jsx("kbd", { children: "[" }),
+        " e ",
+        /* @__PURE__ */ jsx("kbd", { children: "]" }),
+        " pulam entre funções."
+      ] })
+    ] })
+  ] });
+  var Groups = ({ groups, left }) => /* @__PURE__ */ jsx("div", { children: groups.map(([title2, items, q]) => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsxs("div", { class: "group", children: [
+      /* @__PURE__ */ jsx("h2", { children: title2 }),
+      title2 === "Arquivos" && /* @__PURE__ */ jsx(OrderSwitch, {})
+    ] }),
+    /* @__PURE__ */ jsx(Choices, { items, q }),
+    title2 === "Arquivos" && left > 0 && /* @__PURE__ */ jsxs(
+      "button",
+      {
+        type: "button",
+        id: "more-files",
+        onClick: () => {
+          results.most += 40;
+          runSearch();
+        },
+        children: [
+          "Mostrar mais ",
+          Math.min(40, left),
+          " de ",
+          left.toLocaleString("pt-BR")
+        ]
+      }
+    )
+  ] })) });
+  async function runSearch(keep) {
+    searchAbort?.abort();
+    const { signal: signal2 } = searchAbort = new AbortController();
+    const found = () => $("found");
+    const asked4 = searchParams(), typed = typedFilters(asked4.q.trim());
+    const p = { ...asked4, q: typed.q, only: typed.only || asked4.only, within: typed.within || asked4.within }, q = p.q;
+    if (typed.only) showOnly(typed.only);
+    markSyntax(asked4.q);
+    $("s-within")?.setAttribute("placeholder", typed.within ? `in:${typed.within}` : "Dentro de função…");
+    tools.value = null;
+    const entitle2 = (text2) => {
+      $("asked").textContent = title.value = text2;
+    };
+    entitle2(q || "Procurar");
+    history.replaceState(history.state, "", `/search?${query(asked4)}`);
+    const link = /(?:\/blob\/[^/]+\/|\+\/[^:]+:(?:v8\/)?)([\w./+-]+)/.exec(q);
+    const only = (body, look) => {
+      found().classList.toggle("peeking", !!look);
+      found().replaceChildren(...look ? [/* @__PURE__ */ jsx("div", { children: body }), /* @__PURE__ */ jsx("div", { id: "peek" })] : [body]);
+      $("options").hidden = true;
+      $("spread").replaceChildren();
+      $("lines").replaceChildren();
+      choose2(0);
+    };
+    if (link && !typed.typed) return only(/* @__PURE__ */ jsx(Choices, { items: [fileChoice(+(/(?:#L?|;l=)(\d+)/.exec(q)?.[1] || 0))({ path: link[1] })] }));
+    await booted;
+    if (signal2.aborted) return;
+    if (!q)
+      return only(
+        /* @__PURE__ */ jsx(
+          Start,
+          {
+            list: recent().filter((x) => repo.set.has(x)).slice(0, 12),
+            sample: baseName(lastFile() || "src/heap/heap.cc")
+          }
+        )
+      );
+    const place2 = p.re || typed.typed ? null : locator(q), paths = place2 ? await filesNamed(place2.name) : [];
+    if (signal2.aborted) return;
+    if (place2 && paths.length && place2.inner !== void 0) {
+      const file = await loaded(paths[0]).catch(() => null);
+      if (signal2.aborted) return;
+      if (!place2.inner) entitle2(`Dentro de ${baseName(paths[0])}`);
+      const list = file ? innerChoices(file, place2.inner) : [];
+      return only(list.length ? /* @__PURE__ */ jsx(Choices, { items: list, q: place2.inner.split(":").pop() }) : /* @__PURE__ */ jsxs("p", { class: "lead", children: [
+        "Nada com esse nome em ",
+        baseName(paths[0]),
+        "."
+      ] }), list.length);
+    }
+    if (place2 && paths.length) {
+      if (!place2.line && !place2.name) entitle2(`Linha de ${baseName(paths[0])}`);
+      const { line = 0, end = 0 } = place2;
+      return only(
+        /* @__PURE__ */ jsx(
+          Choices,
+          {
+            items: paths.map((path) => ({
+              href: urlOf(path, line) + (end > line ? `-L${end}` : ""),
+              name: baseName(path) + (line ? `:${line}${end > line ? `-${end}` : ""}` : ""),
+              note: dirName(path).slice(0, -1)
+            }))
+          }
+        ),
+        true
+      );
+    }
+    const folders = p.re || typed.typed ? [] : foldersNamed(q, q.endsWith("/") ? 12 : 4);
+    if (q.endsWith("/") && folders.length) return only(/* @__PURE__ */ jsx(Choices, { items: folders }), true);
+    const name = q;
+    const all = p.re ? [] : await matchFiles(name), part = p.re ? "" : subsystem(name), key = essentialsOf(part);
+    if (signal2.aborted) return;
+    if (results.asked !== q) {
+      results.asked = q;
+      results.most = 8;
+    }
+    const rest = familiesOf(all.filter((path) => !key.some((x) => x.path === path)));
+    if (byName()) rest.sort((a, b) => a.label.localeCompare(b.label));
+    const files = rest.slice(0, results.most);
+    const [symbols, text] = await Promise.all([
+      p.re || /[/.]|-/.test(name) ? [] : getJSON("symbols", { q: name }, signal2).catch(() => []),
+      q.length < 2 ? null : getJSON("search", p, signal2).catch((e) => ({ failed: e.message }))
+    ]);
+    if (signal2.aborted || !$("found")) return;
+    const failed = text && "failed" in text ? text.failed : "", hit = text && "total" in text ? text : null;
+    const some = symbols.slice(0, 8).map((x) => ({ icon: symbolIcon(x.kind), href: urlOf(x.path, x.line), name: x.name, note: `${KINDS[x.kind] || x.kind} em ${baseName(x.path)}` }));
+    const groups = [
+      [`Essenciais de ${/^[A-Z]/.test(KNOWN_AS[part]) ? KNOWN_AS[part] : baseName(part)}`, key.map((x) => ({ href: urlOf(x.path), name: x.name, note: x.what, tall: true })), name],
+      ["Símbolos", some, name],
+      ["Arquivos", files.map((x) => ({ ...fileChoice(0)(x), others: x.files.length > 1 ? extLinks(x.files, x.path) : "" })), name],
+      ["Pastas", folders, name]
+    ].filter(([, items]) => items.length);
+    if (/[/.]|-/.test(name)) groups.sort((a, b) => +(b[0] === "Arquivos") - +(a[0] === "Arquivos"));
+    found().classList.toggle("peeking", !!groups.length);
+    found().replaceChildren(...groups.length ? [/* @__PURE__ */ jsx(Groups, { groups, left: rest.length - files.length }), /* @__PURE__ */ jsx("div", { id: "peek" })] : []);
+    $("options").hidden = !text;
+    if (failed) $("status").textContent = p.re ? `Regex inválida: ${failed.split("\n").pop().replace("error: ", "")}` : "A busca falhou. O servidor ainda está rodando?";
+    else if (hit)
+      $("status").textContent = hit.total ? `${count(hit.total, "linha", "linhas")} de código${hit.shown < hit.total ? `, as primeiras ${hit.shown.toLocaleString("pt-BR")} abaixo` : ""}` : "Nenhuma linha de código";
+    const hits = (files2) => files2.reduce((n, f) => n + f.hits.length, 0);
+    results.layers = new Map([...Map.groupBy(hit?.files || [], (f) => f.layer)].sort((a, b) => hits(b[1]) - hits(a[1])));
+    if (hit?.total && groups.length)
+      tools.value = /* @__PURE__ */ jsxs("button", { type: "button", id: "to-lines", onClick: () => $("options")?.scrollIntoView({ behavior: calm.matches ? "auto" : "smooth" }), children: [
+        count(hit.total, "linha", "linhas"),
+        " de código",
+        /* @__PURE__ */ jsx("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M8 3v9.5M4 8.8l4 4 4-4" }) })
+      ] });
+    drawSpread("");
+    choose2(keep ?? 0);
+  }
+  function drawSpread(only) {
+    const layers = [...results.layers].map(([layer, files]) => [layer, files.reduce((n, f) => n + f.hits.length, 0)]);
+    $("spread").replaceChildren(
+      ...layers.length > 1 ? layers.map(([layer, n]) => /* @__PURE__ */ jsxs(
+        "button",
+        {
+          type: "button",
+          "data-layer": layer,
+          "aria-pressed": layer === only,
+          onClick: (e) => {
+            drawSpread(e.currentTarget.getAttribute("aria-pressed") === "true" ? "" : layer);
+            choose2(0);
+          },
+          children: [
+            layer,
+            " ",
+            /* @__PURE__ */ jsx("small", { children: n })
+          ]
+        }
+      )) : []
+    );
+    $("lines").replaceChildren(/* @__PURE__ */ jsx(Hits, { files: only ? results.layers.get(only) ?? [] : [...results.layers.values()].flat(), limit: 150, layered: true }));
+  }
+  function choose2(i) {
+    const all = document.querySelectorAll(".results li > a, #lines .hit");
+    document.querySelector(".chosen")?.classList.remove("chosen");
+    results.chosen = Math.max(0, Math.min(i, all.length - 1));
+    const a = all[results.chosen];
+    a?.classList.add("chosen");
+    if (i) a?.scrollIntoView({ block: "nearest" });
+    if (!a || a.closest(".results")) peek(a);
+  }
+  function listenToSearch() {
+    document.addEventListener("pointermove", (e) => {
+      const a = closest(e, ".peeking .results li > a");
+      if (a && !a.classList.contains("chosen") && (e.movementX || e.movementY)) choose2([...document.querySelectorAll(".results li > a")].indexOf(a));
+    });
+    $("q").addEventListener("input", () => {
+      if (location.pathname !== "/search") {
+        remember();
+        history.pushState(null, "", "/search");
+        results.searching = true;
+        drawSearch({});
+      }
+      runSearch();
+    });
+    $("q").addEventListener("keydown", async (e) => {
+      if (e.key === "Escape") {
+        $("q").blur();
+        if (results.searching) history.back();
+      } else if (location.pathname !== "/search") {
+        if (e.key === "Enter" && !$("q").value) visit("/search");
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        choose2(results.chosen + (e.key === "ArrowDown" ? 1 : -1));
+      } else if (e.key === "Enter") {
+        document.querySelector(".chosen")?.click();
+      }
+    });
+  }
+
+  // src/ui/order.tsx
+  var Choice = ({ value, label, hint }) => /* @__PURE__ */ jsx(
+    "button",
+    {
+      type: "button",
+      "data-order": value,
+      "aria-pressed": () => order.value === value,
+      title: hint,
+      onClick: () => {
+        order.value = value;
+      },
+      children: label
+    }
+  );
+  var OrderSwitch = () => /* @__PURE__ */ jsxs("div", { class: "order", role: "group", "aria-label": "Ordem dos arquivos", children: [
+    /* @__PURE__ */ jsx(Choice, { value: "weight", label: "Relevância", hint: "Essenciais primeiro, depois os mais usados e com mais código" }),
+    /* @__PURE__ */ jsx(Choice, { value: "name", label: "A–Z" })
+  ] });
+  function followOrder() {
+    watch(order, (value) => {
+      localStorage.order = value;
+      drawTree();
+      if (location.pathname === "/search") runSearch();
+      else if (listing.peek()) drawListing();
+    });
+  }
+
+  // src/pages/folder.tsx
+  var VIEWS = [
+    ["cols", "Colunas"],
+    ["rows", "Lista"]
+  ];
+  var Folder = ({ path }) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("a", { class: "dir", href: `/${path}/`, children: [
+    /* @__PURE__ */ jsx(Icon, { name: FOLDER_ICONS[path] || "folder" }),
+    /* @__PURE__ */ jsx("span", { children: baseName(path) }),
+    /* @__PURE__ */ jsx("small", { children: KNOWN_AS[path] || "" }),
+    /* @__PURE__ */ jsx("em", { children: count(sizeOf(path), "arquivo", "arquivos") })
+  ] }) });
+  var Listing = ({ path }) => {
+    const d = dirs().get(path), up = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      path && /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("a", { href: `/${up}${path.includes("/") ? "/" : ""}`, children: [
+        /* @__PURE__ */ jsx(Icon, { name: "up" }),
+        /* @__PURE__ */ jsx("span", { children: ".." })
+      ] }) }),
+      d.dirs.filter((p) => !late(p)).map((p) => /* @__PURE__ */ jsx(Folder, { path: p })),
+      inOrder(familiesOf(d.files)).map((x) => /* @__PURE__ */ jsxs("li", { children: [
+        /* @__PURE__ */ jsxs("a", { href: urlOf(x.path), children: [
+          x.files.length > 1 ? /* @__PURE__ */ jsx(Icon, { name: "pair" }) : /* @__PURE__ */ jsx(FileIcon, { path: x.path }),
+          /* @__PURE__ */ jsx("span", { children: /* @__PURE__ */ jsx(Tinted, { name: x.label }) })
+        ] }),
+        x.files.length > 1 && /* @__PURE__ */ jsx("nav", { children: /* @__PURE__ */ jsx(ExtLinks, { files: x.files }) })
+      ] })),
+      d.dirs.filter(late).map((p) => /* @__PURE__ */ jsx(Folder, { path: p }))
+    ] });
+  };
+  function drawListing() {
+    const path = listing.peek(), d = dirs().get(path), host = $("listing");
+    if (!d || !host) return;
+    if (!byName() && !weights.has(d.files[0])) weigh(path);
+    host.replaceChildren(/* @__PURE__ */ jsx(Listing, { path }));
+  }
+  var listing = signal("");
+  var layout = signal(localStorage.view === "rows" ? "rows" : "cols");
+  var pickLayout = (view2) => {
+    localStorage.view = view2;
+    swap(() => {
+      layout.value = view2;
+    }, "journey");
+  };
+  var Views = () => /* @__PURE__ */ jsx("div", { class: "views", children: VIEWS.map(([view2, name]) => /* @__PURE__ */ jsx("button", { type: "button", "data-view": view2, title: name, "aria-label": name, "aria-pressed": () => layout.value === view2, onClick: () => pickLayout(view2), children: /* @__PURE__ */ jsx(Icon, { name: view2 }) })) });
+  var Directory = ({ path, stage }) => {
+    const key = essentialsOf(path), name = baseName(path);
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("h1", { children: name }),
+      stage && /* @__PURE__ */ jsxs("p", { class: "lead", children: [
+        stage,
+        "."
+      ] }),
+      key.length > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [
+        /* @__PURE__ */ jsx("h2", { class: "part", children: "Essenciais" }),
+        /* @__PURE__ */ jsx("ul", { id: "essentials", children: key.map((x) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("a", { href: urlOf(x.path), children: [
+          /* @__PURE__ */ jsx(FileIcon, { path: x.path }),
+          /* @__PURE__ */ jsx("b", { children: /* @__PURE__ */ jsx(Tinted, { name: x.name }) }),
+          /* @__PURE__ */ jsx("span", { children: x.what })
+        ] }) })) }),
+        /* @__PURE__ */ jsxs("h2", { class: "part", children: [
+          "Tudo em ",
+          name
+        ] })
+      ] }),
+      /* @__PURE__ */ jsx("ul", { id: "listing", class: () => layout.value === "cols" ? "names listing cols" : "names listing" })
+    ] });
+  };
+  async function directory(path, top) {
+    const visit2 = begin();
+    await booted;
+    if (stale(visit2)) return;
+    if (!dirs().has(path))
+      return page(
+        /* @__PURE__ */ jsxs(Fragment, { children: [
+          /* @__PURE__ */ jsx("h1", { children: "Pasta não encontrada" }),
+          /* @__PURE__ */ jsxs("p", { children: [
+            path,
+            " não existe nesta revisão."
+          ] })
+        ] }),
+        "Não encontrada"
+      );
+    if (!byName()) await soon(weigh(path), 150);
+    if (stale(visit2)) return;
+    const stage = STAGES.find(([, , files]) => dirName(files[0]) === `${path}/`);
+    return swap(() => {
+      if (stale(visit2)) return;
+      page(/* @__PURE__ */ jsx(Directory, { path, stage: stage?.[1] }), path, top, crumbs(path));
+      listing.value = path;
+      drawListing();
+      tools.value = /* @__PURE__ */ jsxs(Fragment, { children: [
+        /* @__PURE__ */ jsx(OrderSwitch, {}),
+        /* @__PURE__ */ jsx(Views, {})
+      ] });
+      if (top) scrollTo(0, top);
+      revealInTree(path);
+    });
+  }
+
+  // src/reader/map.ts
+  var grown = 0;
+  var growMap = () => {
+    grown = calm.matches ? 0 : performance.now();
+  };
+  var mapInk = null;
+  var mapAsked = 0;
+  var mapLine = (x) => Math.min(reading().lines.length, 1 + Math.floor(x / $("map").clientWidth * reading().lines.length));
+  var functionAt = (line) => view.file?.entries?.findLast((s) => s.line <= line && s.end >= line && s.end > s.line);
+  function drawMap() {
+    if (!mapAsked) mapAsked = requestAnimationFrame(paintMap);
+  }
+  function paintMap() {
+    mapAsked = 0;
+    const { file } = view, canvas2 = $("map");
+    canvas2.hidden = !file;
+    if (!file || !canvas2.clientWidth) return;
+    const w = canvas2.clientWidth, h = canvas2.clientHeight, q = Math.min(devicePixelRatio, 2), n = file.lines.length;
+    if (canvas2.width !== Math.round(w * q)) {
+      canvas2.width = w * q;
+      canvas2.height = h * q;
+    }
+    const bars = Math.min(n, Math.floor(w / 3)), step = w / bars;
+    if (file.shape?.length !== bars) {
+      file.shape = new Float32Array(bars);
+      for (let i = 0; i < bars; i++) {
+        const from = Math.floor(i * n / bars), to = Math.max(from + 1, Math.floor((i + 1) * n / bars));
+        let sum = 0;
+        for (let l = from; l < to; l++) sum += Math.min(80, (file.lines[l + 1] ?? file.text.length) - file.lines[l] - 1);
+        file.shape[i] = Math.max(0, sum) / (to - from) / 80;
+      }
+      const shape = file.shape, sorted2 = shape.slice().sort(), low = sorted2[bars * 0.03 | 0], span = sorted2[bars * 0.98 | 0] - low || 1;
+      file.shape = shape.map((v) => 0.08 + 0.92 * Math.min(1, Math.max(0, (v - low) / span)));
+    }
+    if (!mapInk) {
+      const css = getComputedStyle(document.documentElement);
+      mapInk = ["--edge", "--blue", "--accent", "--head", "--row", "--string"].map((v) => css.getPropertyValue(v).trim());
+    }
+    const g = canvas2.getContext("2d"), [rest, own, seen, name, band, hit] = mapInk;
+    const first = Math.max(0, scrolled() / LINE), last2 = first + (innerHeight - HEAD) / LINE, now = functionAt(enclosing.peek()?.line ?? 0);
+    g.setTransform(q, 0, 0, q, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const age = grown ? performance.now() - grown : 1e4;
+    if (age > 700) grown = 0;
+    g.fillStyle = band;
+    g.fillRect(first / n * w, 0, Math.max(3, (Math.min(n, last2) - first) / n * w), h);
+    for (let i = 0; i < bars; i++) {
+      const line = i * n / bars, next = (i + 1) * n / bars, ease = Math.min(1, Math.max(0, (age - i / bars * 280) / 400)), tall = Math.max(1, file.shape[i] * (h - 2) * (1 - (1 - ease) ** 3));
+      g.fillStyle = next > first && line < last2 ? seen : now && next >= now.line && line < now.end ? own : rest;
+      g.fillRect(i * step, h - tall, Math.max(1, step - 1), tall);
+    }
+    g.fillStyle = name;
+    if (now) g.fillRect((now.line - 1) / n * w, 0, 1.5, h);
+    if (view.found.length) {
+      g.fillStyle = hit;
+      let last3 = -9;
+      view.foundLines ||= view.found.map((f) => lineAt(file, f[0]));
+      for (const line of view.foundLines) {
+        const x = (line - 1) / n * w;
+        if (x - last3 >= 2) g.fillRect(last3 = x, 0, 2, 9);
+      }
+    }
+    if (grown) drawMap();
+  }
+  var scrub = (e) => {
+    const line = mapLine(e.offsetX);
+    scrollTo(0, Math.max(0, view.origin + (line - 1) * LINE - HEAD - (innerHeight - HEAD) * 0.3));
+  };
+  function listenToMap() {
+    new MutationObserver(() => {
+      mapInk = null;
+      drawMap();
+    }).observe(document.documentElement, { attributeFilter: ["data-theme"] });
+    new ResizeObserver(() => drawMap()).observe($("map"));
+    $("map").addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      $("map").setPointerCapture(e.pointerId);
+      scrub(e);
+    });
+    $("map").addEventListener("pointermove", (e) => {
+      if ($("map").hasPointerCapture(e.pointerId)) scrub(e);
+      const line = mapLine(Math.max(0, e.offsetX)), at2 = functionAt(line), tip = $("tip");
+      tip.hidden = false;
+      tip.innerHTML = `<b>${escapeHTML(at2?.name || "")}</b>${line.toLocaleString("pt-BR")}`;
+      tip.style.left = `${Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, e.clientX - tip.offsetWidth / 2))}px`;
+    });
+    $("map").addEventListener("pointerleave", () => {
+      $("tip").hidden = true;
+    });
+  }
+
+  // src/ui/page.ts
+  var calm = matchMedia("(prefers-reduced-motion: reduce)");
+  var moving;
+  function swap(change, kind = motion.next || "go") {
+    const root = document.documentElement;
+    motion.next = "";
+    if (!motion.shown || calm.matches || document.hidden || !document.startViewTransition) {
+      motion.shown = true;
+      return Promise.resolve(change());
+    }
+    root.dataset.motion = kind;
+    const mine = moving = document.startViewTransition(async () => {
+      await change();
+    });
+    mine.ready.catch(() => {
+    });
+    mine.finished.catch(() => {
+    }).then(() => {
+      if (moving === mine) delete root.dataset.motion;
+    });
+    return mine.updateCallbackDone;
+  }
+  var motion = { next: "", shown: false };
+  var pageIcon = (title2) => /^\/search/.test(location.pathname) ? icon("lens") : location.pathname === "/bytecodes" ? icon("bytes") : location.pathname === "/run" ? icon("play") : /^\/symbol/.test(location.pathname) ? icon("cube") : placeIcon(title2);
+  function page(body, name, top, trail2 = name ? '<a href="/">v8</a>' : `${count(repo.files.length, "arquivo", "arquivos")} na revisão ${head.peek().slice(0, 12)}`) {
+    $("file").hidden = $("find").hidden = true;
+    view.file = null;
+    listing.value = "";
+    $("map").hidden = true;
+    markTiers("");
+    entitle({ icon: name ? pageIcon(name) : "", name: name ? baseName(name) : "exodon", trail: raw(trail2) });
+    markPlace();
+    drawSide();
+    $("page").hidden = false;
+    $("page").replaceChildren(body);
+    document.title = name ? `${name} · exodon` : "exodon";
+    scrollTo(0, top || 0);
+    drawProgress();
+  }
+  function drawProgress() {
+    const room = document.documentElement.scrollHeight - innerHeight, at2 = room > 0 ? Math.min(1, scrollY / room) : 0;
+    $("read").style.transform = `scaleX(${at2})`;
+    progress.value = room > 0 && view.file ? `${Math.round(at2 * 100)}% de ${count(view.file.lines.length, "linha", "linhas")}` : "";
+    drawMap();
+  }
+
+  // src/pages/bytecodes.tsx
+  var Bytecodes = ({ groups }) => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx("h1", { children: "Bytecodes" }),
+    /* @__PURE__ */ jsx("p", { class: "lead", children: "As instruções que o Ignition executa. Cada uma leva à implementação dela em todos os compiladores." }),
+    FAMILIES.filter(([f]) => groups.has(f)).map(([f]) => /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("h2", { children: f }),
+      /* @__PURE__ */ jsx("ul", { class: "names", children: groups.get(f).map((n) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("a", { href: symbolURL(n), children: n }) })) })
+    ] }))
+  ] });
+  async function bytecodes(top) {
+    const visit2 = begin();
+    await booted;
+    if (stale(visit2)) return;
+    const usual = repo.bytecodes.map((b) => b[0]).filter((n) => !/^(Star\d|DebugBreak|Wide|ExtraWide|Illegal)/.test(n));
+    const groups = Map.groupBy(usual, (n) => FAMILIES.find(([, re]) => re.test(n))[0]);
+    return swap(() => !stale(visit2) && page(/* @__PURE__ */ jsx(Bytecodes, { groups }), "Bytecodes", top));
+  }
+
+  // src/reader/Excerpt.tsx
+  function Excerpt({ file, line, most, end, title: title2, note = "" }) {
+    const [from, to] = extent(file, line, end);
+    if (to - from + 1 <= most + 5) most += 5;
+    const rest = to - from + 1 - most;
+    return /* @__PURE__ */ jsxs("figure", { "data-path": file.path, "data-line": from, children: [
+      /* @__PURE__ */ jsxs("figcaption", { children: [
+        /* @__PURE__ */ jsx("b", { children: title2 }),
+        /* @__PURE__ */ jsx("span", { children: note })
+      ] }),
+      /* @__PURE__ */ jsxs("div", { class: "panel", children: [
+        /* @__PURE__ */ jsxs("a", { class: "source", href: urlOf(file.path, line), children: [
+          file.path,
+          " ",
+          /* @__PURE__ */ jsx("span", { children: line })
+        ] }),
+        /* @__PURE__ */ jsx("pre", { html: snippet(file, from, to, most) }),
+        rest > 0 && /* @__PURE__ */ jsxs("a", { class: "more", href: urlOf(file.path, from), children: [
+          "continua por mais ",
+          rest,
+          " ",
+          rest === 1 ? "linha" : "linhas"
+        ] })
+      ] })
+    ] });
+  }
+
+  // src/pages/home.tsx
+  async function journey(name) {
+    const s = await getJSON("symbol", { name });
+    const steps = (s.trail?.steps || []).filter((x) => x.label in TIERS).slice(2);
+    const files = await Promise.all(steps.map((x) => loaded(x.path)));
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      steps.map((x, i) => /* @__PURE__ */ jsx(Excerpt, { file: files[i], line: x.line, most: 9, title: x.label, note: TIERS[x.label] })),
+      /* @__PURE__ */ jsxs("p", { class: "lead", children: [
+        "O bytecode aqui é ",
+        /* @__PURE__ */ jsx("a", { href: symbolURL(name), children: name }),
+        ". A página dele mostra o caminho completo e os usos."
+      ] })
+    ] });
+  }
+  async function pick(name, button) {
+    sessionStorage.journey = name;
+    const visit2 = visiting(), body = await journey(name);
+    if (stale(visit2) || sessionStorage.journey !== name) return;
+    swap(() => {
+      if (stale(visit2) || sessionStorage.journey !== name) return;
+      $("journey")?.replaceChildren(body);
+      markTiers(name);
+      $("expression").textContent = button.firstChild.textContent;
+      for (const x of document.querySelectorAll("[data-journey]")) x.setAttribute("aria-pressed", String(x === button));
+    }, "journey");
+  }
+  var Home = ({ code: code2, name, body }) => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsxs("section", { id: "hero", children: [
+      /* @__PURE__ */ jsx("v8-art", { "aria-hidden": "true", children: /* @__PURE__ */ jsx("canvas", {}) }),
+      /* @__PURE__ */ jsxs("h1", { children: [
+        "O que o V8",
+        /* @__PURE__ */ jsx("br", {}),
+        "faz com",
+        /* @__PURE__ */ jsx("br", {}),
+        /* @__PURE__ */ jsx("span", { id: "expression", children: code2 }),
+        /* @__PURE__ */ jsx("i", { class: "caret" })
+      ] }),
+      /* @__PURE__ */ jsx("p", { class: "lead", children: "Quanto mais o código roda, mais compiladores entram em cena. Escolha uma expressão e leia o trecho real de cada um deles." }),
+      /* @__PURE__ */ jsx("ul", { id: "menu", children: JOURNEYS.map(([js, n]) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { type: "button", "data-journey": n, "aria-pressed": n === name, onClick: (e) => pick(n, e.currentTarget), children: [
+        /* @__PURE__ */ jsx("strong", { children: js }),
+        /* @__PURE__ */ jsx("span", { children: n })
+      ] }) })) })
+    ] }),
+    /* @__PURE__ */ jsx("div", { id: "journey", class: "steps", children: body }),
+    /* @__PURE__ */ jsx("div", { class: "parts", children: STAGES.map(([stage, what, files]) => /* @__PURE__ */ jsxs("section", { children: [
+      /* @__PURE__ */ jsx("h2", { children: /* @__PURE__ */ jsx("a", { href: `/${dirName(files[0])}`, children: stage }) }),
+      /* @__PURE__ */ jsx("p", { children: what }),
+      /* @__PURE__ */ jsx("ul", { children: files.filter((p) => repo.set.has(p)).map((p) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("a", { href: urlOf(p), children: baseName(p) }) })) })
+    ] })) })
+  ] });
+  function revealHome() {
+    at.value = "";
+    tree.active = -1;
+    tree.render(true);
+  }
+  async function home(top) {
+    const visit2 = begin();
+    const [code2, name] = JOURNEYS.find((j) => j[1] === sessionStorage.journey) || JOURNEYS[0];
+    const [body] = await Promise.all([journey(name), booted]);
+    if (stale(visit2)) return;
+    return swap(() => {
+      if (stale(visit2)) return;
+      revealHome();
+      page(/* @__PURE__ */ jsx(Home, { code: code2, name, body }), "", top);
+      markTiers(name);
+    });
+  }
+
+  // src/pages/run.tsx
+  var SAMPLE = `function add(a, b) { return a + b; }
+for (let i = 0; i < 2000000; i++) add(i, 1);
+print(add("a", 1));
+`;
+  var SHOWN = {
+    bytecode: ["Bytecode do Ignition", true],
+    maglev: ["Grafo do Maglev", false],
+    code: ["Código de máquina do Maglev", false],
+    turbofan: ["Código do TurboFan", false]
+  };
+  var TIERS2 = [
+    ["Ignition", "ignition"],
+    ["Maglev", "maglev"],
+    ["TurboFan", "turbofan"]
+  ];
+  var asking2;
+  var last = null;
+  var ROLE = { ignition: "Ignition", maglev: "Maglev", turbofan: "TurboFan", codegen: "Codegen" };
+  var Roles = ({ name, run }) => {
+    const def = run.names[name], roles = run.roles?.[name] ?? [];
+    return /* @__PURE__ */ jsxs("div", { class: "roles", children: [
+      /* @__PURE__ */ jsxs("p", { class: "roles-head", children: [
+        /* @__PURE__ */ jsx("code", { children: name }),
+        /* @__PURE__ */ jsx("span", { children: roles.some((r) => r.role !== "codegen") ? "bytecode" : "nó do Maglev" })
+      ] }),
+      /* @__PURE__ */ jsxs("p", { class: "roles-links", children: [
+        def && /* @__PURE__ */ jsx("a", { href: urlOf(def.path, def.line), title: `${def.path}:${def.line}`, children: "Definição" }),
+        roles.map((r) => /* @__PURE__ */ jsx("a", { class: `role-${r.role}`, href: urlOf(r.path, r.line), title: `${r.path}:${r.line}`, children: ROLE[r.role] }))
+      ] })
+    ] });
+  };
+  function listenToLab() {
+    $("page").addEventListener("pointerover", (e) => {
+      const a = e.target.closest?.(".lab-code pre a[data-name]");
+      if (!a) return;
+      const name = a.dataset.name, run = last;
+      if (!run?.roles?.[name]?.length) return;
+      const key = `role:${name}:${a.getBoundingClientRect().top}`;
+      hover(key, () => showNode(/* @__PURE__ */ jsx(Roles, { name, run }), key, a.getBoundingClientRect(), "roled"));
+    });
+    $("page").addEventListener("pointerout", (e) => {
+      if (e.target.closest?.(".lab-code pre a[data-name]")) hover("");
+    });
+  }
+  var nameLink = (name, at2) => `<a data-name="${name}" href="${at2.path === "src/interpreter/bytecodes.h" ? symbolURL(name) : urlOf(at2.path, at2.line)}" title="${escapeHTML(at2.path)}">${name}</a>`;
+  var HEADER = /^(\[generated|Bytecode length|Parameter count|Register count|Frame size|Constant pool|Handler Table|Source Position|Compiling|-----)/;
+  function linked(text, run) {
+    return text.split("\n").map((line) => HEADER.test(line) ? escapeHTML(line) : escapeHTML(line).replace(/\b[A-Z][A-Za-z0-9_]*\b/g, (w) => run.names[w] ? nameLink(w, run.names[w]) : w)).join("\n");
+  }
+  function reasonLink(reason, run) {
+    const at2 = run.reasons[reason];
+    return at2 ? /* @__PURE__ */ jsx("a", { class: "reason", href: urlOf(at2.path, at2.line), title: at2.path, children: reason }) : /* @__PURE__ */ jsx("span", { class: "reason", children: reason });
+  }
+  var target2 = (s) => /TURBOFAN/.test(s) ? "TurboFan" : /MAGLEV/.test(s) ? "Maglev" : /SPARKPLUG/.test(s) ? "Sparkplug" : s;
+  function TierLine({ line, run }) {
+    const marking = /^\[marking .* for optimization to (\w+).*reason: ([^\]]+)\]/.exec(line);
+    if (marking)
+      return /* @__PURE__ */ jsxs("li", { children: [
+        /* @__PURE__ */ jsxs("b", { children: [
+          "Marcada para o ",
+          target2(marking[1])
+        ] }),
+        reasonLink(marking[2].trim(), run)
+      ] });
+    const compiling = /^\[compiling method .*\(target (\w+)\)( OSR)?/.exec(line);
+    if (compiling)
+      return /* @__PURE__ */ jsxs("li", { children: [
+        /* @__PURE__ */ jsxs("b", { children: [
+          "Compilando com o ",
+          target2(compiling[1])
+        ] }),
+        compiling[2] && /* @__PURE__ */ jsx("span", { children: "no meio de um laço (OSR)" })
+      ] });
+    const done = /^\[completed compiling .*\(target (\w+)\)( OSR)? - took ([\d., ]+) ms\]/.exec(line);
+    if (done) {
+      const ms = done[3].split(",").reduce((n, x) => n + +x, 0);
+      return /* @__PURE__ */ jsxs("li", { class: "done", children: [
+        /* @__PURE__ */ jsxs("b", { children: [
+          "Pronto no ",
+          target2(done[1])
+        ] }),
+        /* @__PURE__ */ jsxs("span", { children: [
+          ms.toLocaleString("pt-BR", { maximumFractionDigits: 2 }),
+          " ms"
+        ] })
+      ] });
+    }
+    return /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("span", { children: line }) });
+  }
+  function Deopt({ line, run }) {
+    const m = /^\[bailout \(kind: ([^,]+), reason: ([^)]+)\).*?<Code (\w+)>.*?bytecode offset (\d+)/.exec(line);
+    if (!m)
+      return /* @__PURE__ */ jsx("li", { class: "deopt", children: /* @__PURE__ */ jsx("span", { children: line }) });
+    return /* @__PURE__ */ jsxs("li", { class: "deopt", children: [
+      /* @__PURE__ */ jsxs("b", { children: [
+        "Desotimizou do ",
+        target2(m[3])
+      ] }),
+      reasonLink(m[2], run),
+      /* @__PURE__ */ jsxs("span", { children: [
+        m[1],
+        ", volta ao bytecode no offset ",
+        m[4]
+      ] })
+    ] });
+  }
+  function Section2({ s, run, top }) {
+    if (s.kind === "tier")
+      return /* @__PURE__ */ jsx("ul", { class: "lab-events", children: s.text.split("\n").filter(Boolean).map((l) => /* @__PURE__ */ jsx(TierLine, { line: l, run })) });
+    if (s.kind === "deopt")
+      return /* @__PURE__ */ jsx("ul", { class: "lab-events", children: s.text.split("\n").filter(Boolean).map((l) => /* @__PURE__ */ jsx(Deopt, { line: l, run })) });
+    const [label, open2] = SHOWN[s.kind] ?? [s.kind, false];
+    return /* @__PURE__ */ jsxs("details", { class: `lab-code k-${s.kind}`, open: open2 && !top, children: [
+      /* @__PURE__ */ jsxs("summary", { children: [
+        /* @__PURE__ */ jsx("span", { children: label }),
+        /* @__PURE__ */ jsxs("small", { children: [
+          s.text.split("\n").length,
+          " linhas"
+        ] })
+      ] }),
+      /* @__PURE__ */ jsx("pre", { html: linked(s.text, run) })
+    ] });
+  }
+  function reached(sections) {
+    const all = sections.map((s) => `${s.kind} ${s.text}`).join("\n");
+    return {
+      ignition: sections.some((s) => s.kind === "bytecode"),
+      maglev: sections.some((s) => s.kind === "maglev") || /completed compiling .*target MAGLEV/.test(all),
+      turbofan: sections.some((s) => s.kind === "turbofan") || /completed compiling .*target TURBOFAN/.test(all),
+      deopts: sections.filter((s) => s.kind === "deopt").reduce((n, s) => n + s.text.split("\n").filter(Boolean).length, 0)
+    };
+  }
+  function Fn({ title: title2, sections, run }) {
+    const got = reached(sections);
+    return /* @__PURE__ */ jsxs("section", { class: "lab-fn", children: [
+      /* @__PURE__ */ jsxs("header", { children: [
+        /* @__PURE__ */ jsx("h3", { children: title2 ? /* @__PURE__ */ jsx("code", { children: title2 }) : "Código de topo" }),
+        /* @__PURE__ */ jsxs("ol", { class: "lab-track", children: [
+          TIERS2.map(([label, key]) => /* @__PURE__ */ jsx("li", { class: got[key] ? "on" : "", children: label })),
+          got.deopts > 0 && /* @__PURE__ */ jsx("li", { class: "back", children: got.deopts === 1 ? "1 desotimização" : `${got.deopts} desotimizações` })
+        ] })
+      ] }),
+      sections.map((s) => /* @__PURE__ */ jsx(Section2, { s, run, top: !title2 }))
+    ] });
+  }
+  function Result({ run }) {
+    const printed = run.sections.filter((s) => s.kind === "output").map((s) => s.text).join("");
+    const fns = Map.groupBy(
+      run.sections.filter((s) => s.kind !== "output"),
+      (s) => s.title
+    );
+    const order2 = [...fns.keys()].sort((a, b) => +!a - +!b);
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsxs("p", { class: "lab-status", children: [
+        run.timeout ? "Passou de 10 s e foi encerrado." : `Rodou em ${run.ms.toLocaleString("pt-BR")} ms.`,
+        run.truncated && " A saída foi cortada."
+      ] }),
+      printed && /* @__PURE__ */ jsxs("section", { class: "lab-print", children: [
+        /* @__PURE__ */ jsx("h3", { children: "Saída" }),
+        /* @__PURE__ */ jsx("pre", { children: printed })
+      ] }),
+      order2.map((t) => /* @__PURE__ */ jsx(Fn, { title: t, sections: fns.get(t), run }))
+    ] });
+  }
+  async function execute() {
+    const code2 = $("lab-code")?.value ?? "", out = $("lab-out");
+    if (!out) return;
+    localStorage.lab = code2;
+    asking2?.abort();
+    const { signal: signal2 } = asking2 = new AbortController();
+    out.setAttribute("aria-busy", "true");
+    $("lab-run").textContent = "Executando…";
+    const answer = await fetch("/api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code2 }), signal: signal2 }).then(
+      async (r) => r.ok ? r.json() : r.status === 404 ? "Não há um d8 compilado neste V8. Compile com o gn e o ninja em out/ e tente de novo." : r.status === 400 ? "O código passa de 200 KB." : `O servidor respondeu ${r.status}.`
+    ).catch((e) => e.name === "AbortError" ? null : "Não consegui falar com o servidor.");
+    if (signal2.aborted || answer === null || !$("lab-out")) return;
+    out.removeAttribute("aria-busy");
+    $("lab-run").replaceChildren("Executar", /* @__PURE__ */ jsx("kbd", { children: "Ctrl" }), /* @__PURE__ */ jsx("kbd", { children: "Enter" }));
+    last = typeof answer === "string" ? null : answer;
+    out.replaceChildren(typeof answer === "string" ? /* @__PURE__ */ jsx("p", { class: "lab-status fail", children: answer }) : /* @__PURE__ */ jsx(Result, { run: answer }));
+  }
+  function onKey2(e) {
+    const area = e.currentTarget;
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      execute();
+    } else if (e.key === "Tab" && !e.shiftKey) {
+      e.preventDefault();
+      area.setRangeText("  ", area.selectionStart, area.selectionEnd, "end");
+    }
+  }
+  var Lab = () => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx("h1", { children: "Laboratório" }),
+    /* @__PURE__ */ jsx("p", { class: "lead", children: "Escreva JavaScript e rode no d8 deste V8. Cada função aparece com o bytecode do Ignition, a passagem pelo Maglev e pelo TurboFan e as desotimizações, com cada nome levando ao código que o implementa." }),
+    /* @__PURE__ */ jsxs("div", { class: "lab", children: [
+      /* @__PURE__ */ jsxs("div", { class: "lab-editor", children: [
+        /* @__PURE__ */ jsxs("div", { class: "lab-bar", children: [
+          /* @__PURE__ */ jsx("span", { children: "JavaScript" }),
+          /* @__PURE__ */ jsxs("button", { type: "button", id: "lab-run", onClick: execute, children: [
+            "Executar",
+            /* @__PURE__ */ jsx("kbd", { children: "Ctrl" }),
+            /* @__PURE__ */ jsx("kbd", { children: "Enter" })
+          ] })
+        ] }),
+        /* @__PURE__ */ jsx("textarea", { id: "lab-code", spellcheck: false, "aria-label": "Código JavaScript", onKeyDown: onKey2, children: localStorage.lab || SAMPLE })
+      ] }),
+      /* @__PURE__ */ jsx("div", { id: "lab-out" })
+    ] })
+  ] });
+  function lab(top) {
+    begin();
+    page(/* @__PURE__ */ jsx(Lab, {}), "Laboratório", top);
+    execute();
+  }
+
+  // src/pages/symbol.tsx
+  var scopeOf = (d) => d.scope.split("::").filter((x) => x && !x.startsWith("__anon") && x !== "v8" && x !== "internal").join("::");
+  var Lead = ({ found, files }) => /* @__PURE__ */ jsx("p", { class: "lead", children: found.trail ? `${found.trail.title}. Abaixo, o código de cada etapa por onde ele passa.` : found.defs.length ? `Definido em ${count(files, "arquivo", "arquivos")}.` : "Sem definição no índice, só usos." });
+  var SymbolPage = ({ name, found, all, steps, shown, others, layers, files, lineage }) => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx("h1", { class: "quiet", children: name }),
+    /* @__PURE__ */ jsx(Lead, { found, files }),
+    steps.length > 0 && /* @__PURE__ */ jsx("div", { class: "steps", children: steps.map(([x, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: x.line, most: 28, title: x.label, note: TIERS[x.label] || x.note })) }),
+    shown.map(([d, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: d.line, most: 28, end: d.end, title: scopeOf(d) || d.kind })),
+    others.length > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("h2", { children: steps.length || shown.length ? "Outras definições" : "Definições" }),
+      /* @__PURE__ */ jsx("ul", { class: "others", children: others.map((d) => /* @__PURE__ */ jsxs("li", { children: [
+        /* @__PURE__ */ jsx("a", { href: urlOf(d.path, d.line), children: scopeOf(d) || d.kind }),
+        d.decl ? " declaração" : "",
+        " ",
+        /* @__PURE__ */ jsx("span", { children: d.path })
+      ] })) })
+    ] }),
+    lineage && /* @__PURE__ */ jsxs("section", { class: "lineage-part", children: [
+      /* @__PURE__ */ jsx("h2", { children: "Hierarquia" }),
+      /* @__PURE__ */ jsx(LineageView, { lineage })
+    ] }),
+    /* @__PURE__ */ jsx("h2", { children: count(
+      layers.reduce((n, f) => n + f.hits.length, 0),
+      "uso",
+      "usos"
+    ) }),
+    /* @__PURE__ */ jsxs("label", { class: "option", children: [
+      /* @__PURE__ */ jsx(
+        "input",
+        {
+          type: "checkbox",
+          id: "everywhere",
+          checked: all,
+          onChange: (e) => {
+            localStorage.everywhere = e.currentTarget.checked ? "1" : "0";
+            route({ top: scrollY });
+          }
+        }
+      ),
+      " ",
+      "Incluir testes e outras arquiteturas"
+    ] }),
+    /* @__PURE__ */ jsx(Hits, { files: layers, limit: 300, layered: true })
+  ] });
+  async function symbol(name, at2, top) {
+    const visit2 = begin();
+    const family = getJSON("family", { name, ...at2 }).catch(() => null);
+    const found = await getJSON("symbol", { name, ...at2 }).catch(() => null);
+    if (stale(visit2)) return;
+    if (!found || !found.defs.length && !found.refs.total)
+      return page(
+        /* @__PURE__ */ jsxs(Fragment, { children: [
+          /* @__PURE__ */ jsx("h1", { children: name }),
+          /* @__PURE__ */ jsx("p", { children: "Este nome não aparece no código do V8." })
+        ] }),
+        name
+      );
+    const all = localStorage.everywhere === "1";
+    const mine = (x) => all || (!x.arch || x.arch === "x64") && !x.test && !x.path.startsWith("test/");
+    const steps = found.trail ? found.trail.steps.filter((x) => all || !FOREIGN.test(x.note)) : [];
+    const defs = found.defs.filter(mine).filter((d) => !steps.some((x) => x.path === d.path && x.line === d.line));
+    const real = defs.filter((d) => !d.decl), shown = steps.length ? [] : (real.length ? real : defs).slice(0, 3);
+    const others = defs.filter((d) => !shown.includes(d)).slice(0, 40);
+    const get = (p) => loaded(p).catch(() => null);
+    const [stepFiles, defFiles, lineage] = await Promise.all([
+      Promise.all(steps.map((x) => get(x.path))),
+      Promise.all(shown.map((d) => get(d.path))),
+      found.defs.some((d) => /^(class|struct)$/.test(d.kind)) ? family : null
+    ]);
+    if (stale(visit2)) return;
+    const layers = [...Map.groupBy(found.refs.files.filter(mine), (f) => f.layer).values()].flat();
+    return swap(() => {
+      if (stale(visit2)) return;
+      page(
+        /* @__PURE__ */ jsx(
+          SymbolPage,
+          {
+            name,
+            found,
+            all,
+            steps: steps.map((x, i) => [x, stepFiles[i]]),
+            shown: shown.map((d, i) => [d, defFiles[i]]),
+            others,
+            layers,
+            files: new Set(found.defs.filter(mine).map((d) => d.path)).size,
+            lineage
+          }
+        ),
+        name,
+        top
+      );
+      const code2 = name.replace(/^(Visit|k)(?=[A-Z])/, "");
+      if (repo.bytecodes.some((b) => b[0] === code2)) markTiers(code2);
+    });
+  }
+
+  // src/router.tsx
+  function remember() {
+    history.replaceState({ ...history.state, top: scrollY }, "");
+  }
+  async function go(path, line = 0, { replace = false, top, end, response, col } = {}) {
+    hideCard();
+    const visit2 = begin();
+    if (!replace) remember();
+    let file;
+    try {
+      file = await load(path, response);
+    } catch {
+      await booted;
+      if (stale(visit2)) return;
+      if (dirs().has(path)) return directory(path, top);
+      return page(
+        /* @__PURE__ */ jsxs(Fragment, { children: [
+          /* @__PURE__ */ jsx("h1", { children: "Arquivo não encontrado" }),
+          /* @__PURE__ */ jsxs("p", { children: [
+            path,
+            " não existe nesta revisão. Procure pelo nome no topo da página."
+          ] })
+        ] }),
+        "Não encontrado"
+      );
+    }
+    if (stale(visit2)) return;
+    if (line) line = Math.min(line, file.lines.length);
+    if (end) end = Math.min(end, file.lines.length);
+    const url = urlOf(path, line) + (end && end !== line ? `-L${end}` : "");
+    if (replace) history.replaceState(history.state, "", url);
+    else history.pushState(null, "", url);
+    const change = () => {
+      if (stale(visit2)) return;
+      if (view.file !== file) {
+        $("page").hidden = $("find").hidden = true;
+        $("file").hidden = false;
+        view.word = "";
+        drawHeader(file);
+        show(file, top);
+        growMap();
+        $("outline-filter").value = "";
+        drawOutline();
+        document.title = `${baseName(path)} · exodon`;
+        localStorage.recent = JSON.stringify([path, ...recent().filter((p) => p !== path)].slice(0, 20));
+        drawSide();
+        revealInTree(path);
+        drawProgress();
+      } else if (top !== void 0) {
+        scrollTo(0, top);
+      }
+      view.range = line ? [line, end || line] : null;
+      if (line && top === void 0) reveal(line, col);
+      repaintMarks();
+      if (document.activeElement !== $("q") || !line) code.focus({ preventScroll: true });
+    };
+    return view.file === file ? change() : swap(change);
+  }
+  var recent = () => JSON.parse(localStorage.recent || "[]");
+  var goLine = (line) => go(reading().path, line);
+  function visit(url) {
+    remember();
+    history.pushState(null, "", url);
+    route();
+  }
+  function route(state3) {
+    hideCard();
+    if (innerWidth <= 900 && !document.activeElement?.matches("#q")) sideOpen.value = false;
+    const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/)?(blob\/[^/]+\/)?/, "");
+    const range = /^#L?(\d+)(?:-L?(\d+))?/.exec(location.hash);
+    const top = state3?.top, params = Object.fromEntries(new URLSearchParams(location.search));
+    if (path !== "search") {
+      results.searching = false;
+      $("q").value = "";
+    }
+    if (!path) return home(top);
+    if (path === "search") return openSearch(params, top);
+    if (path === "bytecodes") return bytecodes(top);
+    if (path === "run") return lab(top);
+    if (path.startsWith("symbol/")) return symbol(path.slice(7), params, top);
+    if (path.endsWith("/")) return directory(path.slice(0, -1), top);
+    const response = window.early?.path === path ? window.early.response : void 0;
+    window.early = null;
+    return go(path, range ? +range[1] : 0, { replace: true, top, end: range?.[2] ? +range[2] : 0, response });
+  }
+  var saveTimer = 0;
+  var isPage = (path) => !path || /^(search|bytecodes|run|symbol\/.*|.*\/)$/.test(path);
+  function listenToNavigation() {
+    addEventListener("popstate", (e) => {
+      motion.next = "back";
+      route(e.state);
+    });
+    history.scrollRestoration = "manual";
+    addEventListener(
+      "scroll",
+      () => {
+        clearTimeout(saveTimer);
+        saveTimer = window.setTimeout(remember, 200);
+        hideCard();
+        followOutline();
+        drawProgress();
+      },
+      { passive: true }
+    );
+    document.addEventListener("click", (e) => {
+      const a = closest(e, "a");
+      if (!a || a.target || e.ctrlKey || e.metaKey || e.shiftKey || a.origin !== location.origin) return;
+      e.preventDefault();
+      $("q").blur();
+      visit(a.href);
+    });
+    document.addEventListener("pointerover", (e) => {
+      const a = closest(e, 'a[href^="/"]');
+      const path = a && !a.target && decodeURIComponent(a.pathname).slice(1);
+      if (path && !isPage(path)) load(path);
+    });
   }
 
   // src/reader/code.ts
@@ -3804,8 +4127,8 @@ print(add("a", 1));
     if (!/https?:|crbug|b\/\d|bugs?\.|v8:\d/.test(s)) return escapeHTML(s);
     let out = "", last2 = 0;
     for (const m of s.matchAll(/https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:)\]]|\bcrbug\.com\/[\w/]+|\bv8:\d{3,}/g)) {
-      const href = m[0].startsWith("v8:") ? "https://crbug.com/v8/" + m[0].slice(3) : m[0].startsWith("http") ? m[0] : "https://" + m[0];
-      out += escapeHTML(s.slice(last2, m.index)) + `<a href="${escapeHTML(href)}" target="_blank" rel="noreferrer">${escapeHTML(m[0])}</a>`;
+      const href = m[0].startsWith("v8:") ? `https://crbug.com/v8/${m[0].slice(3)}` : m[0].startsWith("http") ? m[0] : `https://${m[0]}`;
+      out += `${escapeHTML(s.slice(last2, m.index))}<a href="${escapeHTML(href)}" target="_blank" rel="noreferrer">${escapeHTML(m[0])}</a>`;
       last2 = m.index + m[0].length;
     }
     return out + escapeHTML(s.slice(last2));
@@ -3876,12 +4199,15 @@ print(add("a", 1));
   function repaintMarks() {
     markPlace();
     if (!view.file) return;
-    blocks.forEach((el, b) => paintMarks(b, el));
+    blocks.forEach((el, b) => {
+      paintMarks(b, el);
+    });
   }
   function makeBlock(b) {
     const file = reading(), first = b * BLOCK + 1, last2 = Math.min(file.lines.length, first + BLOCK - 1);
     let numbers = "";
-    for (let n = first; n <= last2; n++) numbers += n + "\n";
+    for (let n = first; n <= last2; n++) numbers += `${n}
+`;
     const el = document.createElement("div");
     el.className = "block";
     el.style.cssText = `top:${b * BLOCK * LINE}px;width:100%;height:${(last2 - first + 1) * LINE}px`;
@@ -3899,19 +4225,21 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
     const from = Math.max(0, Math.floor(at2 / size2 - 0.6));
     const to = Math.min(count2 - 1, Math.floor((at2 + innerHeight) / size2 + 0.6));
     if (!view.selecting && getSelection()?.isCollapsed !== false) {
-      for (const [b, el] of blocks) if (b < from - 1 || b > to + 1) {
-        el.remove();
-        blocks.delete(b);
-      }
+      for (const [b, el] of blocks)
+        if (b < from - 1 || b > to + 1) {
+          el.remove();
+          blocks.delete(b);
+        }
     }
     for (let b = from; b <= to; b++) {
       if (blocks.has(b)) continue;
       const el = makeBlock(b);
       let next = null, nearest = Infinity;
-      for (const [k, other] of blocks) if (k > b && k < nearest) {
-        nearest = k;
-        next = other;
-      }
+      for (const [k, other] of blocks)
+        if (k > b && k < nearest) {
+          nearest = k;
+          next = other;
+        }
       canvas.insertBefore(el, next);
       blocks.set(b, el);
     }
@@ -3933,12 +4261,14 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
     if (key !== stickyKey) {
       stickyKey = key;
       sticky.hidden = !rows.length;
-      sticky.innerHTML = rows.map((s) => `<pre data-line="${s.line}"><span style="width:${view.gutter}px">${s.line}</span>${paint(file, lineStart(file, s.line), lineStart(file, s.line) + lineText(file, s.line).length)}</pre>`).join("");
+      sticky.innerHTML = rows.map(
+        (s) => `<pre data-line="${s.line}"><span style="width:${view.gutter}px">${s.line}</span>${paint(file, lineStart(file, s.line), lineStart(file, s.line) + lineText(file, s.line).length)}</pre>`
+      ).join("");
     }
   }
   function layout2(file) {
     view.gutter = Math.ceil((String(file.lines.length).length + 1.5) * view.char) + PAD + (view.blame ? BLAME : 0);
-    blocks.forEach((el) => el.remove());
+    for (const el of blocks.values()) el.remove();
     blocks.clear();
     stickyKey = "";
     canvas.style.width = `max(100%, ${view.gutter + (file.widest + 4) * view.char}px)`;
@@ -4025,7 +4355,9 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
     while (first > 1 && first > line - 6 && /^\s*(\/\/|\*|\/\*|template|@)/.test(lineText(file, first - 1))) first--;
     while (last2 < Math.min(end, file.lines.length) && last2 - first + 1 < most) last2++;
     const range = Array.from({ length: last2 - first + 1 }, (_, i) => first + i);
-    const indent = Math.min(...range.map((n) => lineText(file, n)).filter((s) => s.trim()).map((s) => s.length - s.trimStart().length));
+    const indent = Math.min(
+      ...range.map((n) => lineText(file, n)).filter((s) => s.trim()).map((s) => s.length - s.trimStart().length)
+    );
     return range.map((n) => {
       const a = lineStart(file, n), b = a + lineText(file, n).replace(/\s*\\?$/, "").length;
       return paint(file, Math.min(a + indent, b), b);
@@ -4117,7 +4449,32 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
       return marked.peek().steps;
     }
   };
-  var exposed = () => ({ app, view, tree, opened, essentials, weights, STAGES, ESSENTIALS, JOURNEYS, ROW, LINE, blocks, code, draw: draw2, lineAt, lineStart, lineText, go, visit, route, home, symbol, getJSON, $ });
+  var exposed = () => ({
+    app,
+    view,
+    tree,
+    opened,
+    essentials,
+    weights,
+    STAGES,
+    ESSENTIALS,
+    JOURNEYS,
+    ROW,
+    LINE,
+    blocks,
+    code,
+    draw: draw2,
+    lineAt,
+    lineStart,
+    lineText,
+    go,
+    visit,
+    route,
+    home,
+    symbol,
+    getJSON,
+    $
+  });
   function exposeForTests() {
     Object.assign(window, exposed());
   }
@@ -4130,7 +4487,10 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
       if (step) view.foundNow = (view.foundNow + step + total) % total;
       else {
         const from = lineStart(file, Math.min(file.lines.length, Math.max(1, Math.floor(scrolled() / LINE) + 1)));
-        view.foundNow = Math.max(0, view.found.findIndex((f) => f[0] >= from));
+        view.foundNow = Math.max(
+          0,
+          view.found.findIndex((f) => f[0] >= from)
+        );
       }
       const at2 = view.found[view.foundNow][0], n = lineAt(file, at2);
       reveal(n, at2 - lineStart(file, n));
@@ -4140,7 +4500,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
     repaintMarks();
   }
   var placeFind = () => {
-    $("find").style.right = Math.max(12, innerWidth - $("column").getBoundingClientRect().right + 12) + "px";
+    $("find").style.right = `${Math.max(12, innerWidth - $("column").getBoundingClientRect().right + 12)}px`;
   };
   function openFind() {
     const selected = getSelection()?.toString() ?? "";
@@ -4182,9 +4542,36 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
 
   // src/keys.tsx
   var KEYS = [
-    ["Ir para", [["/", "Buscar arquivo, símbolo ou texto"], [":", "Linha deste arquivo"], ["@", "Função deste arquivo"]]],
-    ["Lendo um arquivo", [["[ ]", "Função anterior e próxima"], ["O", "Trocar entre .cc e .h"], ["Ctrl F", "Buscar neste arquivo"], ["Y", "Copiar caminho e linha"], ["H", "Mostrar o histórico de cada linha"], ["L", "Commits deste arquivo"], ["R", "Referências do nome sob o mouse"], ["C", "Quem chama e o que chama a função sob o mouse"], ["Shift Clique", "Referências de um nome"], ["Esc", "Limpar as marcações"]]],
-    ["Tela", [["Ctrl B", "Mostrar ou esconder a árvore"], ["?", "Estes atalhos"]]]
+    [
+      "Ir para",
+      [
+        ["/", "Buscar arquivo, símbolo ou texto"],
+        [":", "Linha deste arquivo"],
+        ["@", "Função deste arquivo"]
+      ]
+    ],
+    [
+      "Lendo um arquivo",
+      [
+        ["[ ]", "Função anterior e próxima"],
+        ["O", "Trocar entre .cc e .h"],
+        ["Ctrl F", "Buscar neste arquivo"],
+        ["Y", "Copiar caminho e linha"],
+        ["H", "Mostrar o histórico de cada linha"],
+        ["L", "Commits deste arquivo"],
+        ["R", "Referências do nome sob o mouse"],
+        ["C", "Quem chama e o que chama a função sob o mouse"],
+        ["Shift Clique", "Referências de um nome"],
+        ["Esc", "Limpar as marcações"]
+      ]
+    ],
+    [
+      "Tela",
+      [
+        ["Ctrl B", "Mostrar ou esconder a árvore"],
+        ["?", "Estes atalhos"]
+      ]
+    ]
   ];
   var Keys = () => /* @__PURE__ */ jsxs(Fragment, { children: [
     /* @__PURE__ */ jsx("h2", { children: "Atalhos" }),
@@ -4207,12 +4594,13 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
         e.preventDefault();
         fn();
       };
-      if (mod && (key === "p" || key === "k") || key === "/" && !mod && !typing) return act(() => {
-        hideCard();
-        sideOpen.value = true;
-        $("q").select();
-        $("q").focus();
-      });
+      if (mod && (key === "p" || key === "k") || key === "/" && !mod && !typing)
+        return act(() => {
+          hideCard();
+          sideOpen.value = true;
+          $("q").select();
+          $("q").focus();
+        });
       if ($("keys").open) return;
       if (key === "?" && !mod && !typing) return act(() => $("keys").showModal());
       if (key === "y" && !mod && !e.altKey && !typing && view.file) return act(copyPlace);
@@ -4221,10 +4609,11 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
       if ((key === "[" || key === "]") && !mod && !typing && view.file) return act(() => stepFunction(key === "]" ? 1 : -1));
       if (mod && key === "b") return act(toggleSide);
       if (mod && key === "f" && view.file) return act(openFind);
-      if (mod && key === "a" && view.file && !typing) return act(() => {
-        view.all = true;
-        getSelection()?.selectAllChildren(canvas);
-      });
+      if (mod && key === "a" && view.file && !typing)
+        return act(() => {
+          view.all = true;
+          getSelection()?.selectAllChildren(canvas);
+        });
       if (key === "h" && !mod && !e.altKey && !typing && view.file) return act(toggleBlame);
       if (key === "l" && !mod && !e.altKey && !typing && view.file) return act(toggleLog);
       if (key === "c" && !mod && !e.altKey && !typing && view.file && view.link) {
@@ -4286,98 +4675,101 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
     return new Float32Array(out);
   })();
   function defineArt() {
-    customElements.define("v8-art", class extends HTMLElement {
-      words = "";
-      stop = () => {
-      };
-      connectedCallback() {
-        const canvas2 = this.firstElementChild, g = canvas2.getContext("2d"), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-        let cols = 0, rows = 0, cw = 0, ch = 0, W = 0, H = 0, raf = 0, last2 = 0, seen = false, depth2 = new Float32Array(0), light = new Int8Array(0), tx = 0, ty = 0, gx = 0, gy = 0;
-        const text = () => repo.bytecodes.length ? repo.bytecodes.map((b) => b[0]).join(" ") + " " : "Ldar Star Add Return ";
-        const draw3 = (ms) => {
-          raf = seen && !still ? requestAnimationFrame(draw3) : 0;
-          if (ms - last2 < 32 && !still) return;
-          last2 = ms;
-          const s = still ? 0 : ms / 1e3;
-          gx += (tx - gx) * 0.06;
-          gy += (ty - gy) * 0.06;
-          const a = Math.sin(s * 0.5) * 0.55 + gx * 0.3, b = 0.14 + Math.sin(s * 0.37) * 0.14 + gy * 0.2;
-          const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), k = Math.min(W / 4.2, H / 2.7) * 4;
-          depth2.fill(-9);
-          light.fill(-1);
-          for (let i = 0; i < solid.length; i += 6) {
-            const X = solid[i], Y = solid[i + 1], Z = solid[i + 2];
-            const x = X * ca + Z * sa, w = -X * sa + Z * ca, y = Y * cb - w * sb, z = Y * sb + w * cb, p = k / (4 - z);
-            const c = (W / 2 + x * p) / cw | 0, r = (H / 2 - y * p) / ch | 0;
-            if (c < 0 || r < 0 || c >= cols || r >= rows) continue;
-            const q = r * cols + c;
-            if (z <= depth2[q]) continue;
-            depth2[q] = z;
-            const nx = solid[i + 3] * ca + solid[i + 5] * sa, nw = -solid[i + 3] * sa + solid[i + 5] * ca;
-            const ny = solid[i + 4] * cb - nw * sb, nz = solid[i + 4] * sb + nw * cb;
-            light[q] = Math.min(5, Math.max(0, 0.08 + 0.92 * (-0.45 * nx + 0.6 * ny + 0.66 * nz)) * 6 | 0);
-          }
-          g.clearRect(0, 0, W, H);
-          const shades = SHADES[document.documentElement.dataset.theme ?? "dark"], words = this.words ||= text(), shift = still ? 0 : s * 2 | 0;
-          for (let r = 0; r < rows; r++) {
-            for (let c = 0; c < cols; ) {
-              const shade = light[r * cols + c], from = c;
-              let run = "";
-              while (c < cols && light[r * cols + c] === shade) {
-                run += words[(r * cols + c + r * 7 + shift) % words.length];
-                c++;
-              }
-              if (shade < 0) continue;
-              g.fillStyle = shades[shade];
-              g.fillText(run, from * cw, r * ch);
+    customElements.define(
+      "v8-art",
+      class extends HTMLElement {
+        words = "";
+        stop = () => {
+        };
+        connectedCallback() {
+          const canvas2 = this.firstElementChild, g = canvas2.getContext("2d"), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+          let cols = 0, rows = 0, cw = 0, ch = 0, W = 0, H = 0, raf = 0, last2 = 0, seen = false, depth2 = new Float32Array(0), light = new Int8Array(0), tx = 0, ty = 0, gx = 0, gy = 0;
+          const text = () => repo.bytecodes.length ? `${repo.bytecodes.map((b) => b[0]).join(" ")} ` : "Ldar Star Add Return ";
+          const draw3 = (ms) => {
+            raf = seen && !still ? requestAnimationFrame(draw3) : 0;
+            if (ms - last2 < 32 && !still) return;
+            last2 = ms;
+            const s = still ? 0 : ms / 1e3;
+            gx += (tx - gx) * 0.06;
+            gy += (ty - gy) * 0.06;
+            const a = Math.sin(s * 0.5) * 0.55 + gx * 0.3, b = 0.14 + Math.sin(s * 0.37) * 0.14 + gy * 0.2;
+            const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), k = Math.min(W / 4.2, H / 2.7) * 4;
+            depth2.fill(-9);
+            light.fill(-1);
+            for (let i = 0; i < solid.length; i += 6) {
+              const X = solid[i], Y = solid[i + 1], Z = solid[i + 2];
+              const x = X * ca + Z * sa, w = -X * sa + Z * ca, y = Y * cb - w * sb, z = Y * sb + w * cb, p = k / (4 - z);
+              const c = (W / 2 + x * p) / cw | 0, r = (H / 2 - y * p) / ch | 0;
+              if (c < 0 || r < 0 || c >= cols || r >= rows) continue;
+              const q = r * cols + c;
+              if (z <= depth2[q]) continue;
+              depth2[q] = z;
+              const nx = solid[i + 3] * ca + solid[i + 5] * sa, nw = -solid[i + 3] * sa + solid[i + 5] * ca;
+              const ny = solid[i + 4] * cb - nw * sb, nz = solid[i + 4] * sb + nw * cb;
+              light[q] = Math.min(5, Math.max(0, 0.08 + 0.92 * (-0.45 * nx + 0.6 * ny + 0.66 * nz)) * 6 | 0);
             }
-          }
-        };
-        const kick = () => {
-          if (!raf && depth2.length) raf = requestAnimationFrame(draw3);
-        };
-        const size2 = () => {
-          W = this.clientWidth;
-          H = this.clientHeight;
-          if (!W) return;
-          const q = Math.min(devicePixelRatio, 2), px = W < 420 ? 8 : 11;
-          canvas2.width = W * q;
-          canvas2.height = H * q;
-          g.setTransform(q, 0, 0, q, 0, 0);
-          g.font = `500 ${px}px "Geist Mono"`;
-          g.textBaseline = "top";
-          cw = g.measureText("0".repeat(50)).width / 50;
-          ch = px * 1.2;
-          cols = Math.ceil(W / cw);
-          rows = Math.ceil(H / ch);
-          depth2 = new Float32Array(cols * rows);
-          light = new Int8Array(cols * rows);
-          last2 = 0;
-          kick();
-        };
-        const look = (e) => {
-          tx = e.clientX / innerWidth * 2 - 1;
-          ty = e.clientY / innerHeight * 2 - 1;
-        };
-        const resized = new ResizeObserver(size2), shown = new IntersectionObserver(([e]) => {
-          seen = e.isIntersecting;
-          if (seen) kick();
-        });
-        resized.observe(this);
-        shown.observe(this);
-        if (!still) addEventListener("pointermove", look, { passive: true });
-        this.stop = () => {
-          resized.disconnect();
-          shown.disconnect();
-          cancelAnimationFrame(raf);
-          seen = false;
-          removeEventListener("pointermove", look);
-        };
+            g.clearRect(0, 0, W, H);
+            const shades = SHADES[document.documentElement.dataset.theme ?? "dark"], words = this.words ||= text(), shift = still ? 0 : s * 2 | 0;
+            for (let r = 0; r < rows; r++) {
+              for (let c = 0; c < cols; ) {
+                const shade = light[r * cols + c], from = c;
+                let run = "";
+                while (c < cols && light[r * cols + c] === shade) {
+                  run += words[(r * cols + c + r * 7 + shift) % words.length];
+                  c++;
+                }
+                if (shade < 0) continue;
+                g.fillStyle = shades[shade];
+                g.fillText(run, from * cw, r * ch);
+              }
+            }
+          };
+          const kick = () => {
+            if (!raf && depth2.length) raf = requestAnimationFrame(draw3);
+          };
+          const size2 = () => {
+            W = this.clientWidth;
+            H = this.clientHeight;
+            if (!W) return;
+            const q = Math.min(devicePixelRatio, 2), px = W < 420 ? 8 : 11;
+            canvas2.width = W * q;
+            canvas2.height = H * q;
+            g.setTransform(q, 0, 0, q, 0, 0);
+            g.font = `500 ${px}px "Geist Mono"`;
+            g.textBaseline = "top";
+            cw = g.measureText("0".repeat(50)).width / 50;
+            ch = px * 1.2;
+            cols = Math.ceil(W / cw);
+            rows = Math.ceil(H / ch);
+            depth2 = new Float32Array(cols * rows);
+            light = new Int8Array(cols * rows);
+            last2 = 0;
+            kick();
+          };
+          const look = (e) => {
+            tx = e.clientX / innerWidth * 2 - 1;
+            ty = e.clientY / innerHeight * 2 - 1;
+          };
+          const resized = new ResizeObserver(size2), shown = new IntersectionObserver(([e]) => {
+            seen = e.isIntersecting;
+            if (seen) kick();
+          });
+          resized.observe(this);
+          shown.observe(this);
+          if (!still) addEventListener("pointermove", look, { passive: true });
+          this.stop = () => {
+            resized.disconnect();
+            shown.disconnect();
+            cancelAnimationFrame(raf);
+            seen = false;
+            removeEventListener("pointermove", look);
+          };
+        }
+        disconnectedCallback() {
+          this.stop();
+        }
       }
-      disconnectedCallback() {
-        this.stop();
-      }
-    });
+    );
     measure();
   }
 
@@ -4399,7 +4791,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
   var Tracked = () => /* @__PURE__ */ jsx("p", { id: "tracked", hidden: () => !marked.value.steps.length, children: () => /* @__PURE__ */ jsx("a", { href: symbolURL(marked.value.name), children: marked.value.name }) });
   var Side = () => /* @__PURE__ */ jsxs(Fragment, { children: [
     /* @__PURE__ */ jsxs("form", { id: "top", role: "search", onSubmit: (e) => e.preventDefault(), children: [
-      /* @__PURE__ */ jsxs("svg", { viewBox: "0 0 16 16", children: [
+      /* @__PURE__ */ jsxs("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: [
         /* @__PURE__ */ jsx("circle", { cx: "7", cy: "7", r: "4.3" }),
         /* @__PURE__ */ jsx("path", { d: "m10.3 10.3 3.5 3.5" })
       ] }),
@@ -4409,9 +4801,9 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
     /* @__PURE__ */ jsx("div", { id: "tree", "aria-label": "Arquivos do V8" }),
     /* @__PURE__ */ jsxs("div", { id: "foot", children: [
       /* @__PURE__ */ jsx(Tracked, {}),
-      /* @__PURE__ */ jsx("span", { id: "head", children: () => head.value && "v8 @ " + head.value.slice(0, 12) }),
+      /* @__PURE__ */ jsx("span", { id: "head", children: () => head.value && `v8 @ ${head.value.slice(0, 12)}` }),
       /* @__PURE__ */ jsx("div", { id: "tree-order", children: /* @__PURE__ */ jsx(OrderSwitch, {}) }),
-      /* @__PURE__ */ jsx("button", { id: "help", title: "Atalhos (?)", "aria-label": "Atalhos do teclado", onClick: () => $("keys").showModal(), children: /* @__PURE__ */ jsx("kbd", { children: "?" }) })
+      /* @__PURE__ */ jsx("button", { type: "button", id: "help", title: "Atalhos (?)", "aria-label": "Atalhos do teclado", onClick: () => $("keys").showModal(), children: /* @__PURE__ */ jsx("kbd", { children: "?" }) })
     ] })
   ] });
   function mountSide() {

@@ -17,11 +17,20 @@ export function Excerpt({ file, line, most, end, title, note = '' }: Props) {
   const rest = to - from + 1 - most;
   return (
     <figure data-path={file.path} data-line={from}>
-      <figcaption><b>{title}</b><span>{note}</span></figcaption>
+      <figcaption>
+        <b>{title}</b>
+        <span>{note}</span>
+      </figcaption>
       <div class="panel">
-        <a class="source" href={urlOf(file.path, line)}>{file.path} <span>{line}</span></a>
+        <a class="source" href={urlOf(file.path, line)}>
+          {file.path} <span>{line}</span>
+        </a>
         <pre html={snippet(file, from, to, most)} />
-        {rest > 0 && <a class="more" href={urlOf(file.path, from)}>continua por mais {rest} {rest === 1 ? 'linha' : 'linhas'}</a>}
+        {rest > 0 && (
+          <a class="more" href={urlOf(file.path, from)}>
+            continua por mais {rest} {rest === 1 ? 'linha' : 'linhas'}
+          </a>
+        )}
       </div>
     </figure>
   );
