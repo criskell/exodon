@@ -9,7 +9,7 @@ import { type Child, mount, raw } from '../ui/jsx-runtime.ts';
 import { batch, signal } from '../ui/signal.ts';
 import { blaming, toggleBlame } from './blame.tsx';
 import { toggleLog } from './log.tsx';
-import { DEAD, LINE, scrolled, scrollToLine } from './code.ts';
+import { DEAD, LINE, scrolled, scrollToLine, torqueAt } from './code.ts';
 
 type Range = [number, number] | null;
 
@@ -106,6 +106,18 @@ const Log = () => (
   />
 );
 
+function openTorque(file: SourceFile) {
+  const line = view.range?.[0] ?? Math.max(1, Math.floor(scrolled() / LINE) + 1),
+    origin = torqueAt(file, line);
+  if (origin) visit(urlOf(origin[1], origin[2]));
+}
+
+const TorqueOpen = ({ file }: { file: SourceFile }) => (
+  <button type="button" id="torque-open" title="Este arquivo é gerado pelo Torque: abrir a origem da linha atual" onClick={() => openTorque(file)}>
+    Abrir no .tq
+  </button>
+);
+
 const AHEAD = 3;
 
 function nextDead(file: SourceFile) {
@@ -197,6 +209,7 @@ export function drawHeader(file: SourceFile) {
     tools: (
       <>
         {file.dead.length > 0 && <DeadLines file={file} />}
+        {file.torque.length > 0 && <TorqueOpen file={file} />}
         {!file.rev && <History />}
         <Log />
         <Copy />

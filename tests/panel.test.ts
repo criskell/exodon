@@ -43,3 +43,33 @@ test('a function has no hierarchy section', async t => {
   await page.waitForSelector('#page figure');
   assert.equal(await page.locator('#page .lineage-part').count(), 0);
 });
+
+test('the uses of a field split into writes and reads', async t => {
+  const HEAP = 'src/heap/heap.h';
+  const reader = await openReader(t, `/${HEAP}`);
+  const { page } = reader;
+  page.setDefaultTimeout(15000);
+  const line = await reader.lineOf('GCEpoch gc_count_ = ');
+  await reader.goto(`/${HEAP}#L${line}`);
+  const { x, y } = await reader.positionOf(line, 'gc_count_');
+  await page.keyboard.down('Shift');
+  await page.mouse.click(x, y);
+  await page.keyboard.up('Shift');
+  await page.waitForSelector('#refs:not([hidden]):not([aria-busy="true"]) .refs-list');
+  if (await page.isVisible('.refs-none')) return t.skip('this clone has no exact index');
+  await page.waitForSelector('.refs-how');
+  const all = await page.locator('.refs-use').count();
+  const writes = await page.locator('.refs-use[data-how="write"]').count();
+  assert.ok(writes > 0 && writes < all);
+  assert.match((await page.textContent('.refs-how [data-how="write"]')) ?? '', new RegExp(`Escritas\\s*${writes}`));
+  assert.equal(await page.locator('.refs-use[data-how="write"] .refs-write').count(), writes);
+  assert.equal(await page.locator('.refs-use[data-how="read"] .refs-write').count(), 0);
+
+  await page.click('.refs-how [data-how="write"]');
+  assert.equal(await page.locator('.refs-use:visible').count(), writes);
+  assert.equal(await page.locator('.refs-use[data-how="read"]:visible').count(), 0);
+  await page.click('.refs-how [data-how="read"]');
+  assert.equal(await page.locator('.refs-use[data-how="write"]:visible').count(), 0);
+  await page.click('.refs-how [data-how=""]');
+  assert.equal(await page.locator('.refs-use:visible').count(), all);
+});

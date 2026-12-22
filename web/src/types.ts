@@ -31,6 +31,7 @@ export interface SourceFile {
   shape?: Float32Array;
   dead: [from: number, to: number][];
   rev?: string;
+  torque: [line: number, path: string, tq: number][];
 }
 
 export interface Dir {
@@ -139,11 +140,13 @@ export interface Use {
   col: number;
   within: string;
   text: string;
+  how?: 'read' | 'write' | 'call';
 }
 
 export interface Refs {
   def: Use | null;
   total: number;
+  writes?: number;
   uses: Use[];
   overrides: Use[];
 }
@@ -167,6 +170,7 @@ export interface Def {
   arch: string;
   exact?: boolean;
   why?: 'uncompiled' | 'inactive';
+  tq?: [path: string, line: number];
 }
 
 export interface Step {

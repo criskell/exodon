@@ -1,7 +1,7 @@
 import { goLine } from '../router.tsx';
 import { reading, view } from '../state.ts';
 import type { SourceFile, Spot, Sym } from '../types.ts';
-import { $, closest, escapeHTML } from '../ui/dom.ts';
+import { $, baseName, closest, escapeHTML, urlOf } from '../ui/dom.ts';
 import { BLAME, blameHTML, wantBlame } from './blame.tsx';
 import { markPlace } from './Header.tsx';
 
@@ -57,8 +57,9 @@ export function comment(s: string) {
   let out = '',
     last = 0;
   for (const m of s.matchAll(/https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:)\]]|\bcrbug\.com\/[\w/]+|\bv8:\d{3,}/g)) {
-    const href = m[0].startsWith('v8:') ? `https://crbug.com/v8/${m[0].slice(3)}` : m[0].startsWith('http') ? m[0] : `https://${m[0]}`;
-    out += `${escapeHTML(s.slice(last, m.index!))}<a href="${escapeHTML(href)}" target="_blank" rel="noreferrer">${escapeHTML(m[0])}</a>`;
+    const href = m[0].startsWith('v8:') ? `https://crbug.com/v8/${m[0].slice(3)}` : m[0].startsWith('http') ? m[0] : `https://${m[0]}`,
+      inside = CRSRC.exec(href);
+    out += `${escapeHTML(s.slice(last, m.index!))}${inside ? `<a href="${urlOf(inside[1], +inside[2])}" title="Abrir ${escapeHTML(inside[1])}:${inside[2]}">` : `<a href="${escapeHTML(href)}" target="_blank" rel="noreferrer">`}${escapeHTML(m[0])}</a>`;
     last = m.index! + m[0].length;
   }
   return out + escapeHTML(s.slice(last));
@@ -158,6 +159,32 @@ export function deadIn(file: SourceFile, first: number, last: number) {
 
 export const isDead = (file: SourceFile, line: number) => file.dead.some(([a, b]) => line >= a && line <= b);
 
+const CRSRC = /^https:\/\/crsrc\.org\/c\/v8\/([^?#\s]+)\?l=(\d+)/;
+
+export function torqueAt(file: SourceFile, line: number) {
+  let lo = 0,
+    hi = file.torque.length - 1,
+    found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (file.torque[mid][0] <= line) {
+      found = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return file.torque[Math.max(0, found)] ?? null;
+}
+
+function torqueMarks(file: SourceFile, first: number, last: number) {
+  let html = '';
+  for (const [line, path, tq] of file.torque) {
+    if (line < first) continue;
+    if (line > last) break;
+    html += `<a class="tq-mark" href="${urlOf(path, tq)}" title="de ${baseName(path)}:${tq}" style="top:${(line - first) * LINE}px"></a>`;
+  }
+  return html;
+}
+
 export function makeBlock(b: number) {
   const file = reading(),
     first = b * BLOCK + 1,
@@ -169,7 +196,7 @@ export function makeBlock(b: number) {
   el.style.cssText = `top:${b * BLOCK * LINE}px;width:100%;height:${(last - first + 1) * LINE}px`;
   const side = view.blame && !file.rev ? BLAME : 0;
   const dead = deadIn(file, first, last);
-  el.innerHTML = `${side ? `<div class="blame" style="width:${side}px">${blameHTML(file, first, last)}</div>` : ''}<pre class="gut" style="width:${view.gutter - side}px;left:${side}px">${dead.map(([a, b]) => `<b class="dead-bar" title="${DEAD}" style="top:${(a - first) * LINE}px;height:${(b - a + 1) * LINE}px"></b>`).join('')}${numbers}</pre><div class="body"><div></div><pre>\n${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre>${dead.map(([a, b]) => `<s class="dead" style="top:${(a - first) * LINE}px;height:${(b - a + 1) * LINE}px"></s>`).join('')}</div>`;
+  el.innerHTML = `${side ? `<div class="blame" style="width:${side}px">${blameHTML(file, first, last)}</div>` : ''}<pre class="gut" style="width:${view.gutter - side}px;left:${side}px">${file.torque.length ? torqueMarks(file, first, last) : ''}${dead.map(([a, b]) => `<b class="dead-bar" title="${DEAD}" style="top:${(a - first) * LINE}px;height:${(b - a + 1) * LINE}px"></b>`).join('')}${numbers}</pre><div class="body"><div></div><pre>\n${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre>${dead.map(([a, b]) => `<s class="dead" style="top:${(a - first) * LINE}px;height:${(b - a + 1) * LINE}px"></s>`).join('')}</div>`;
   el.marks = el.lastElementChild!.firstElementChild as HTMLElement;
   paintMarks(b, el);
   return el;

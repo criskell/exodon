@@ -34,11 +34,18 @@ function Group({ path, uses, name, def }: { path: string; uses: Use[]; name: str
         <em>{uses.length}</em>
       </a>
       {uses.map(u => (
-        <a class="refs-use" href={`/${path}#L${u.line}`} data-path={path} data-line={u.line} data-col={u.col}>
+        <a class="refs-use" href={`/${path}#L${u.line}`} data-path={path} data-line={u.line} data-col={u.col} data-how={u.how}>
           <span class="refs-line">{u.line}</span>
           <span class="refs-body">
             <span class="refs-within">{same(def, u) ? 'definição' : u.within || 'fora de função'}</span>
-            <Snippet use={u} name={name} />
+            <span class="refs-code">
+              {u.how === 'write' && (
+                <i class="refs-write" title="escreve">
+                  ←
+                </i>
+              )}
+              <Snippet use={u} name={name} />
+            </span>
           </span>
         </a>
       ))}
@@ -46,7 +53,7 @@ function Group({ path, uses, name, def }: { path: string; uses: Use[]; name: str
   );
 }
 
-function Section({ title, uses, name, def }: { title: string; uses: Use[]; name: string; def: Use | null }) {
+function Section({ title, uses, name, def, cls = '' }: { title: string; uses: Use[]; name: string; def: Use | null; cls?: string }) {
   const files = new Map<string, Use[]>();
   for (const u of uses) {
     const list = files.get(u.path);
@@ -54,7 +61,7 @@ function Section({ title, uses, name, def }: { title: string; uses: Use[]; name:
     else files.set(u.path, [u]);
   }
   return (
-    <section class="refs-part">
+    <section class={`refs-part ${cls}`}>
       <h3>
         {title}
         <span>{uses.length}</span>
@@ -80,6 +87,46 @@ export const Head = ({ label, name }: { label: string; name: string }) => (
   </header>
 );
 
+const HOW = [
+  ['', 'Todos'],
+  ['write', 'Escritas'],
+  ['read', 'Leituras'],
+  ['call', 'Chamadas'],
+] as const;
+
+function Filters({ uses }: { uses: Use[] }) {
+  if (!uses.some(u => u.how)) return null;
+  const count = (how: string) => (how ? uses.filter(u => u.how === how).length : uses.length);
+  return (
+    <nav class="refs-how" aria-label="Filtrar usos">
+      {HOW.filter(([how]) => !how || how !== 'call' || count(how)).map(([how, label]) => (
+        <button type="button" data-how={how} aria-pressed={how ? 'false' : 'true'} disabled={!!how && !count(how)}>
+          {label}
+          <span>{count(how)}</span>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+function showOnly(host: HTMLElement, how: string) {
+  for (const b of host.querySelectorAll<HTMLElement>('.refs-how button')) b.setAttribute('aria-pressed', String(b.dataset.how === how));
+  for (const part of host.querySelectorAll<HTMLElement>('.refs-part:not(.refs-overrides)')) {
+    let shown = 0;
+    for (const file of part.querySelectorAll<HTMLElement>('.refs-file')) {
+      let here = 0;
+      for (const use of file.querySelectorAll<HTMLElement>('.refs-use')) {
+        use.hidden = !!how && use.dataset.how !== how;
+        if (!use.hidden) here++;
+      }
+      file.hidden = !here;
+      file.querySelector('.refs-path em')!.textContent = String(here);
+      shown += here;
+    }
+    part.querySelector('h3 span')!.textContent = String(shown);
+  }
+}
+
 function Panel({ name, refs }: { name: string; refs: Refs | null }) {
   const calls = refs?.uses ?? [];
   return (
@@ -90,8 +137,9 @@ function Panel({ name, refs }: { name: string; refs: Refs | null }) {
           <p class="refs-none">O índice exato não conhece este nome.</p>
         ) : (
           <>
-            {refs.overrides.length ? <Section title="Sobrescrito em" uses={refs.overrides} name={name} def={null} /> : null}
-            <Section title="Chamado em" uses={calls} name={name} def={refs.def} />
+            <Filters uses={calls} />
+            {refs.overrides.length ? <Section title="Sobrescrito em" uses={refs.overrides} name={name} def={null} cls="refs-overrides" /> : null}
+            <Section title={calls.some(u => u.how && u.how !== 'call') ? 'Usado em' : 'Chamado em'} uses={calls} name={name} def={refs.def} />
             {refs.total > calls.length ? (
               <p class="refs-more">
                 Mostrando {calls.length.toLocaleString('pt-BR')} de {refs.total.toLocaleString('pt-BR')} usos.
@@ -149,6 +197,8 @@ export const openLineage = (at: Named, from: string, known?: Lineage | null) =>
 
 export function listenToRefs() {
   $('refs').addEventListener('click', e => {
+    const how = (e.target as Element).closest<HTMLElement>('.refs-how button');
+    if (how) return showOnly($('refs'), how.dataset.how ?? '');
     const t = e.target as Element;
     if (t.closest('.refs-close')) return closeRefs();
     const a = t.closest<HTMLAnchorElement>('a[data-path]');

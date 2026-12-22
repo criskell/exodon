@@ -3955,3 +3955,86 @@ aside {
   flex: none;
   color: var(--accent);
 }
+.refs-how {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px 18px 4px;
+}
+.refs-how button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  font: 500 12.5px var(--sans);
+  color: var(--soft);
+}
+.refs-how button span {
+  font-weight: 400;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.refs-how button:hover:not(:disabled) {
+  border-color: var(--edge);
+  color: var(--head);
+}
+.refs-how button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--picked);
+  color: var(--head);
+}
+.refs-how button[aria-pressed='true'] span {
+  color: var(--accent);
+}
+.refs-how button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.refs-code {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.refs-code code {
+  min-width: 0;
+}
+.refs-write {
+  flex: none;
+  font: 600 12px var(--mono);
+  font-style: normal;
+  color: var(--string);
+  cursor: help;
+}
+.refs-file[hidden],
+.refs-use[hidden] {
+  display: none;
+}
+.gut a.tq-mark {
+  position: absolute;
+  left: 1px;
+  width: 5px;
+  height: 5px;
+  margin-top: 10px;
+  border-radius: 50%;
+  background: var(--edge);
+}
+.gut a.tq-mark:hover {
+  background: var(--accent);
+}
+#torque-open {
+  display: flex;
+  align-items: center;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font: 500 12.5px var(--sans);
+  color: var(--soft);
+}
+#torque-open:hover {
+  border-color: var(--accent);
+  color: var(--head);
+}

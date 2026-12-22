@@ -192,7 +192,7 @@
     const outline2 = meta.outline.map(([name, kind, scope, line, end, decl]) => ({ name, kind, scope, line, end, decl: !!decl }));
     if (text.includes("	")) widest *= 2;
     const names = new Set(outline2.map((s) => text.indexOf(s.name, lines[s.line - 1])));
-    return { ...meta, path, text, tokens, lines, widest, outline: outline2, names, dead: meta.dead ?? [] };
+    return { ...meta, path, text, tokens, lines, widest, outline: outline2, names, dead: meta.dead ?? [], torque: meta.torque ?? [] };
   }
   function load(path, response, rev) {
     const key = rev ? `${path}@${rev}` : path;
@@ -1346,7 +1346,7 @@ ${f.path}:${f.line}`, children: [
     const others = defs.filter((x) => x !== d && (x.path !== from || x.line !== at2.line));
     card.className = "";
     const guess = (x) => x.why ? `<span class="why why-${x.why}" title="${WHY[x.why][1]}">${WHY[x.why][0]}</span>` : "";
-    card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">${others.every((x) => x.exact) ? "Também chamado neste build:" : "Também pode ser"} ${others.map((x) => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split("::").pop() || baseName(x.path))}</a>${guess(x)}`).join("")}</p>` : ""}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a>${guess(d)}${/^(class|struct)$/.test(d.kind) ? '<a href="#" class="card-lineage">Hierarquia</a>' : ""}${/function|method/.test(d.kind) ? '<a href="#" class="card-calls">Chamadas</a>' : ""}${uses ? `<a href="#" class="card-refs">${uses.total.toLocaleString("pt-BR")} ${uses.total === 1 ? "uso" : "usos"}</a>` : `<a href="${symbolURL(at2.name, { qual: at2.qual, path: from, line: at2.line })}">Ver usos</a>`}</p>`;
+    card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">${others.every((x) => x.exact) ? "Também chamado neste build:" : "Também pode ser"} ${others.map((x) => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split("::").pop() || baseName(x.path))}</a>${guess(x)}`).join("")}</p>` : ""}<p>${d.tq ? `<a href="${urlOf(...d.tq)}">${escapeHTML(d.tq[0])}:${d.tq[1]}</a>` : `<a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a>`}${guess(d)}${d.tq ? `<a class="card-tq" href="${urlOf(d.path, d.line)}" title="${escapeHTML(d.path)}:${d.line}">ver C++ gerado</a>` : ""}${/^(class|struct)$/.test(d.kind) ? '<a href="#" class="card-lineage">Hierarquia</a>' : ""}${/function|method/.test(d.kind) ? '<a href="#" class="card-calls">Chamadas</a>' : ""}${uses ? `<a href="#" class="card-refs">${uses.total.toLocaleString("pt-BR")} ${uses.total === 1 ? "uso" : "usos"}</a>` : `<a href="${symbolURL(at2.name, { qual: at2.qual, path: from, line: at2.line })}">Ver usos</a>`}</p>`;
     card.querySelector(".card-calls")?.addEventListener("click", (e) => {
       e.preventDefault();
       hideCard();
@@ -1471,7 +1471,7 @@ ${f.path}:${f.line}`, children: [
       const here = defs.find((d) => d.path === from && d.line === at2.line);
       const there = defs.find((d) => d !== here), compiler = lessonFor(at2.name);
       if (!defs.length && compiler && view.file?.path === from) return pinLesson(compiler, at2.line, at2.col ?? 0);
-      target3 = there && (!here || here.decl && !there.decl) ? urlOf(there.path, there.line) : symbolURL(at2.name, where);
+      target3 = there && (!here || here.decl && !there.decl) ? there.tq ? urlOf(...there.tq) : urlOf(there.path, there.line) : symbolURL(at2.name, where);
     }
     if (apart) {
       open(target3, "_blank");
@@ -1545,23 +1545,26 @@ ${f.path}:${f.line}`, children: [
         /* @__PURE__ */ jsx("strong", { children: baseName(path) }),
         /* @__PURE__ */ jsx("em", { children: uses.length })
       ] }),
-      uses.map((u) => /* @__PURE__ */ jsxs("a", { class: "refs-use", href: `/${path}#L${u.line}`, "data-path": path, "data-line": u.line, "data-col": u.col, children: [
+      uses.map((u) => /* @__PURE__ */ jsxs("a", { class: "refs-use", href: `/${path}#L${u.line}`, "data-path": path, "data-line": u.line, "data-col": u.col, "data-how": u.how, children: [
         /* @__PURE__ */ jsx("span", { class: "refs-line", children: u.line }),
         /* @__PURE__ */ jsxs("span", { class: "refs-body", children: [
           /* @__PURE__ */ jsx("span", { class: "refs-within", children: same(def, u) ? "definição" : u.within || "fora de função" }),
-          /* @__PURE__ */ jsx(Snippet, { use: u, name })
+          /* @__PURE__ */ jsxs("span", { class: "refs-code", children: [
+            u.how === "write" && /* @__PURE__ */ jsx("i", { class: "refs-write", title: "escreve", children: "←" }),
+            /* @__PURE__ */ jsx(Snippet, { use: u, name })
+          ] })
         ] })
       ] }))
     ] });
   }
-  function Section({ title: title2, uses, name, def }) {
+  function Section({ title: title2, uses, name, def, cls = "" }) {
     const files = /* @__PURE__ */ new Map();
     for (const u of uses) {
       const list = files.get(u.path);
       if (list) list.push(u);
       else files.set(u.path, [u]);
     }
-    return /* @__PURE__ */ jsxs("section", { class: "refs-part", children: [
+    return /* @__PURE__ */ jsxs("section", { class: `refs-part ${cls}`, children: [
       /* @__PURE__ */ jsxs("h3", { children: [
         title2,
         /* @__PURE__ */ jsx("span", { children: uses.length })
@@ -1576,13 +1579,45 @@ ${f.path}:${f.line}`, children: [
     ] }),
     /* @__PURE__ */ jsx("button", { type: "button", class: "refs-close", title: "Fechar (Esc)", "aria-label": "Fechar referências", children: /* @__PURE__ */ jsx("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M4 4l8 8M12 4l-8 8" }) }) })
   ] });
+  var HOW2 = [
+    ["", "Todos"],
+    ["write", "Escritas"],
+    ["read", "Leituras"],
+    ["call", "Chamadas"]
+  ];
+  function Filters({ uses }) {
+    if (!uses.some((u) => u.how)) return null;
+    const count2 = (how) => how ? uses.filter((u) => u.how === how).length : uses.length;
+    return /* @__PURE__ */ jsx("nav", { class: "refs-how", "aria-label": "Filtrar usos", children: HOW2.filter(([how]) => !how || how !== "call" || count2(how)).map(([how, label]) => /* @__PURE__ */ jsxs("button", { type: "button", "data-how": how, "aria-pressed": how ? "false" : "true", disabled: !!how && !count2(how), children: [
+      label,
+      /* @__PURE__ */ jsx("span", { children: count2(how) })
+    ] })) });
+  }
+  function showOnly(host, how) {
+    for (const b of host.querySelectorAll(".refs-how button")) b.setAttribute("aria-pressed", String(b.dataset.how === how));
+    for (const part of host.querySelectorAll(".refs-part:not(.refs-overrides)")) {
+      let shown2 = 0;
+      for (const file of part.querySelectorAll(".refs-file")) {
+        let here = 0;
+        for (const use of file.querySelectorAll(".refs-use")) {
+          use.hidden = !!how && use.dataset.how !== how;
+          if (!use.hidden) here++;
+        }
+        file.hidden = !here;
+        file.querySelector(".refs-path em").textContent = String(here);
+        shown2 += here;
+      }
+      part.querySelector("h3 span").textContent = String(shown2);
+    }
+  }
   function Panel2({ name, refs }) {
     const calls = refs?.uses ?? [];
     return /* @__PURE__ */ jsxs(Fragment, { children: [
       /* @__PURE__ */ jsx(Head, { label: "Referências", name }),
       /* @__PURE__ */ jsx("div", { class: "refs-list", children: !refs ? /* @__PURE__ */ jsx("p", { class: "refs-none", children: "O índice exato não conhece este nome." }) : /* @__PURE__ */ jsxs(Fragment, { children: [
-        refs.overrides.length ? /* @__PURE__ */ jsx(Section, { title: "Sobrescrito em", uses: refs.overrides, name, def: null }) : null,
-        /* @__PURE__ */ jsx(Section, { title: "Chamado em", uses: calls, name, def: refs.def }),
+        /* @__PURE__ */ jsx(Filters, { uses: calls }),
+        refs.overrides.length ? /* @__PURE__ */ jsx(Section, { title: "Sobrescrito em", uses: refs.overrides, name, def: null, cls: "refs-overrides" }) : null,
+        /* @__PURE__ */ jsx(Section, { title: calls.some((u) => u.how && u.how !== "call") ? "Usado em" : "Chamado em", uses: calls, name, def: refs.def }),
         refs.total > calls.length ? /* @__PURE__ */ jsxs("p", { class: "refs-more", children: [
           "Mostrando ",
           calls.length.toLocaleString("pt-BR"),
@@ -1629,6 +1664,8 @@ ${f.path}:${f.line}`, children: [
   ] }));
   function listenToRefs() {
     $("refs").addEventListener("click", (e) => {
+      const how = e.target.closest(".refs-how button");
+      if (how) return showOnly($("refs"), how.dataset.how ?? "");
       const t = e.target;
       if (t.closest(".refs-close")) return closeRefs();
       const a = t.closest("a[data-path]");
@@ -2868,6 +2905,11 @@ ${essentialOf(x).what}` : "")
       html: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v4.3M8 10.2v4.3"/></svg>Commits'
     }
   );
+  function openTorque(file) {
+    const line = view.range?.[0] ?? Math.max(1, Math.floor(scrolled() / LINE) + 1), origin = torqueAt(file, line);
+    if (origin) visit(urlOf(origin[1], origin[2]));
+  }
+  var TorqueOpen = ({ file }) => /* @__PURE__ */ jsx("button", { type: "button", id: "torque-open", title: "Este arquivo é gerado pelo Torque: abrir a origem da linha atual", onClick: () => openTorque(file), children: "Abrir no .tq" });
   var AHEAD = 3;
   function nextDead(file) {
     const top = Math.floor(scrolled() / LINE) + 1 + AHEAD, range = file.dead.find(([a]) => a > top) ?? file.dead[0];
@@ -2921,6 +2963,7 @@ ${essentialOf(x).what}` : "")
       variants: /* @__PURE__ */ jsx(Variants, { file }),
       tools: /* @__PURE__ */ jsxs(Fragment, { children: [
         file.dead.length > 0 && /* @__PURE__ */ jsx(DeadLines, { file }),
+        file.torque.length > 0 && /* @__PURE__ */ jsx(TorqueOpen, { file }),
         !file.rev && /* @__PURE__ */ jsx(History, {}),
         /* @__PURE__ */ jsx(Log, {}),
         /* @__PURE__ */ jsx(Copy, {}),
@@ -3138,7 +3181,7 @@ ${essentialOf(x).what}` : "")
     return { q: words.join(" "), only, within: within2, typed: !!(only || within2) };
   }
   var chosenOnly = () => $("s-only")?.querySelector("[aria-pressed=true]")?.getAttribute("data-only") ?? "";
-  function showOnly(value) {
+  function showOnly2(value) {
     for (const b of $("s-only")?.querySelectorAll("button") ?? []) b.setAttribute("aria-pressed", String(b.dataset.only === value));
   }
   var searchAbort;
@@ -3169,7 +3212,7 @@ ${essentialOf(x).what}` : "")
           "data-only": value,
           "aria-pressed": !value,
           onClick: () => {
-            showOnly(value);
+            showOnly2(value);
             runSearch();
           },
           children: label
@@ -3190,7 +3233,7 @@ ${essentialOf(x).what}` : "")
     page(/* @__PURE__ */ jsx(SearchPage, {}), "Procurar");
     $("s-path").value = p.path || "";
     $("s-within").value = p.within || "";
-    showOnly(p.only || "");
+    showOnly2(p.only || "");
     for (const k of ["re", "case", "tests"]) $(`s-${k}`).checked = p[k] === "true";
   }
   async function openSearch(p, top) {
@@ -3302,7 +3345,7 @@ ${essentialOf(x).what}` : "")
     const found = () => $("found");
     const asked4 = searchParams(), typed = typedFilters(asked4.q.trim());
     const p = { ...asked4, q: typed.q, only: typed.only || asked4.only, within: typed.within || asked4.within }, q = p.q;
-    if (typed.only) showOnly(typed.only);
+    if (typed.only) showOnly2(typed.only);
     markSyntax(asked4.q);
     $("s-within")?.setAttribute("placeholder", typed.within ? `in:${typed.within}` : "Dentro de função…");
     tools.value = null;
@@ -4458,8 +4501,8 @@ print(add("a", 1));
     if (!/https?:|crbug|b\/\d|bugs?\.|v8:\d/.test(s)) return escapeHTML(s);
     let out = "", last2 = 0;
     for (const m of s.matchAll(/https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:)\]]|\bcrbug\.com\/[\w/]+|\bv8:\d{3,}/g)) {
-      const href = m[0].startsWith("v8:") ? `https://crbug.com/v8/${m[0].slice(3)}` : m[0].startsWith("http") ? m[0] : `https://${m[0]}`;
-      out += `${escapeHTML(s.slice(last2, m.index))}<a href="${escapeHTML(href)}" target="_blank" rel="noreferrer">${escapeHTML(m[0])}</a>`;
+      const href = m[0].startsWith("v8:") ? `https://crbug.com/v8/${m[0].slice(3)}` : m[0].startsWith("http") ? m[0] : `https://${m[0]}`, inside2 = CRSRC.exec(href);
+      out += `${escapeHTML(s.slice(last2, m.index))}${inside2 ? `<a href="${urlOf(inside2[1], +inside2[2])}" title="Abrir ${escapeHTML(inside2[1])}:${inside2[2]}">` : `<a href="${escapeHTML(href)}" target="_blank" rel="noreferrer">`}${escapeHTML(m[0])}</a>`;
       last2 = m.index + m[0].length;
     }
     return out + escapeHTML(s.slice(last2));
@@ -4541,6 +4584,27 @@ print(add("a", 1));
     return out;
   }
   var isDead = (file, line) => file.dead.some(([a, b]) => line >= a && line <= b);
+  var CRSRC = /^https:\/\/crsrc\.org\/c\/v8\/([^?#\s]+)\?l=(\d+)/;
+  function torqueAt(file, line) {
+    let lo = 0, hi = file.torque.length - 1, found = -1;
+    while (lo <= hi) {
+      const mid = lo + hi >> 1;
+      if (file.torque[mid][0] <= line) {
+        found = mid;
+        lo = mid + 1;
+      } else hi = mid - 1;
+    }
+    return file.torque[Math.max(0, found)] ?? null;
+  }
+  function torqueMarks(file, first, last2) {
+    let html = "";
+    for (const [line, path, tq] of file.torque) {
+      if (line < first) continue;
+      if (line > last2) break;
+      html += `<a class="tq-mark" href="${urlOf(path, tq)}" title="de ${baseName(path)}:${tq}" style="top:${(line - first) * LINE}px"></a>`;
+    }
+    return html;
+  }
   function makeBlock(b) {
     const file = reading(), first = b * BLOCK + 1, last2 = Math.min(file.lines.length, first + BLOCK - 1);
     let numbers = "";
@@ -4551,7 +4615,7 @@ print(add("a", 1));
     el.style.cssText = `top:${b * BLOCK * LINE}px;width:100%;height:${(last2 - first + 1) * LINE}px`;
     const side = view.blame && !file.rev ? BLAME : 0;
     const dead = deadIn(file, first, last2);
-    el.innerHTML = `${side ? `<div class="blame" style="width:${side}px">${blameHTML(file, first, last2)}</div>` : ""}<pre class="gut" style="width:${view.gutter - side}px;left:${side}px">${dead.map(([a, b2]) => `<b class="dead-bar" title="${DEAD}" style="top:${(a - first) * LINE}px;height:${(b2 - a + 1) * LINE}px"></b>`).join("")}${numbers}</pre><div class="body"><div></div><pre>
+    el.innerHTML = `${side ? `<div class="blame" style="width:${side}px">${blameHTML(file, first, last2)}</div>` : ""}<pre class="gut" style="width:${view.gutter - side}px;left:${side}px">${file.torque.length ? torqueMarks(file, first, last2) : ""}${dead.map(([a, b2]) => `<b class="dead-bar" title="${DEAD}" style="top:${(a - first) * LINE}px;height:${(b2 - a + 1) * LINE}px"></b>`).join("")}${numbers}</pre><div class="body"><div></div><pre>
 ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.map(([a, b2]) => `<s class="dead" style="top:${(a - first) * LINE}px;height:${(b2 - a + 1) * LINE}px"></s>`).join("")}</div>`;
     el.marks = el.lastElementChild.firstElementChild;
     paintMarks(b, el);

@@ -13,6 +13,7 @@ interface Meta {
   outline: [name: string, kind: string, scope: string, line: number, end: number, decl: number][];
   dead?: [number, number][];
   rev?: string;
+  torque?: [number, string, number][];
 }
 
 export const cache = new Map<string, Entry>();
@@ -32,7 +33,7 @@ export function decode(path: string, buffer: ArrayBuffer): SourceFile {
   const outline: Sym[] = meta.outline.map(([name, kind, scope, line, end, decl]) => ({ name, kind, scope, line, end, decl: !!decl }));
   if (text.includes('\t')) widest *= 2;
   const names = new Set(outline.map(s => text.indexOf(s.name, lines[s.line - 1])));
-  return { ...meta, path, text, tokens, lines, widest, outline, names, dead: meta.dead ?? [] };
+  return { ...meta, path, text, tokens, lines, widest, outline, names, dead: meta.dead ?? [], torque: meta.torque ?? [] };
 }
 
 export function load(path: string, response?: Promise<Response>, rev?: string): SourceFile | Promise<SourceFile> {

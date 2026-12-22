@@ -24,7 +24,7 @@ export async function follow(at: Named, from: string, apart: boolean) {
     const there = defs.find(d => d !== here),
       compiler = lessonFor(at.name);
     if (!defs.length && compiler && view.file?.path === from) return pinLesson(compiler, at.line, at.col ?? 0);
-    target = there && (!here || (here.decl && !there.decl)) ? urlOf(there.path, there.line) : symbolURL(at.name, where);
+    target = there && (!here || (here.decl && !there.decl)) ? (there.tq ? urlOf(...there.tq) : urlOf(there.path, there.line)) : symbolURL(at.name, where);
   }
   if (apart) {
     open(target, '_blank');
