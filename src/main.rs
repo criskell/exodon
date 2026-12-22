@@ -222,6 +222,7 @@ async fn def(State(app): State<App>, Query(w): Query<search::Where>) -> Response
     let mut defs: Vec<SymOut> = match search::click(&ix, &w) {
         Click::Known(places) => places.iter().map(|p| place_out(&ix, &w.name, p)).collect(),
         Click::Outside => vec![],
+        Click::Unknown if w.qual == "std" => search::std_places(&ix, &w.name).iter().map(|p| place_out(&ix, &w.name, p)).collect(),
         Click::Unknown => search::rank(&ix, &w).into_iter().take(2).map(|s| sym_out(&ix, s)).collect(),
     };
     let why = uncompiled(&ix, &w);

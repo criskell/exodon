@@ -80,6 +80,7 @@ struct Branch {
 struct Chain {
     branches: Vec<Branch>,
     seen: bool,
+    parent: Option<(usize, usize)>,
 }
 
 fn word(b: u8) -> bool {
@@ -111,7 +112,11 @@ fn names_code(line: &[u8]) -> bool {
                 i += 1;
             }
             let w = &t[s..i];
-            if !w[0].is_ascii_digit() && !KEYWORDS.contains(&w) && w != b"asm" && !std::str::from_utf8(w).is_ok_and(crate::search::is_builtin) {
+            if matches!(w, b"__attribute__" | b"__declspec" | b"_Pragma" | b"asm" | b"__asm__" | b"__asm" | b"alignas") {
+                i = skip_parens(t, i);
+                continue;
+            }
+            if !w[0].is_ascii_digit() && !KEYWORDS.contains(&w) && !std::str::from_utf8(w).is_ok_and(crate::search::is_builtin) {
                 return true;
             }
             continue;
@@ -119,6 +124,30 @@ fn names_code(line: &[u8]) -> bool {
         i += 1;
     }
     false
+}
+
+fn skip_parens(t: &[u8], mut i: usize) -> usize {
+    while i < t.len() && t[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if t.get(i) != Some(&b'(') {
+        return i;
+    }
+    let mut depth = 0;
+    while i < t.len() {
+        match t[i] {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    i
 }
 
 fn directive(line: &[u8]) -> Option<(&[u8], &[u8])> {
@@ -135,7 +164,7 @@ pub fn dead(src: &[u8], seen: impl Fn(usize, usize) -> bool) -> Vec<(u32, u32)> 
         at += l.len() + 1;
     }
     let mut chains: Vec<Chain> = vec![];
-    let mut out = vec![];
+    let mut open: Vec<usize> = vec![];
     let mut i = 0;
     while i < lines.len() {
         let (start, text) = lines[i];
@@ -145,40 +174,51 @@ pub fn dead(src: &[u8], seen: impl Fn(usize, usize) -> bool) -> Vec<(u32, u32)> 
         }
         let end = lines[i].0 + lines[i].1.len();
         let next = (i + 2) as u32;
-        let open = |chains: &mut Vec<Chain>, zero| chains.last_mut().unwrap().branches.push(Branch { from: end + 1, first: next, last: 0, to: 0, zero });
-        let close = |chains: &mut Vec<Chain>| {
-            let b = chains.last_mut().unwrap().branches.last_mut().unwrap();
+        let branch = |zero| Branch { from: end + 1, first: next, last: 0, to: 0, zero };
+        let close = |chain: &mut Chain| {
+            let b = chain.branches.last_mut().unwrap();
             (b.last, b.to) = (first as u32, start);
         };
         match directive(text) {
             Some((b"if" | b"ifdef" | b"ifndef", cond)) => {
-                chains.push(Chain { branches: vec![], seen: seen(start, end) });
-                open(&mut chains, cond == b"0");
+                let parent = open.last().map(|&c| (c, chains[c].branches.len() - 1));
+                chains.push(Chain { branches: vec![branch(cond == b"0")], seen: seen(start, end), parent });
+                open.push(chains.len() - 1);
             }
-            Some((b"elif" | b"elifdef" | b"elifndef", cond)) if !chains.is_empty() => {
-                close(&mut chains);
-                chains.last_mut().unwrap().seen |= seen(start, end);
-                open(&mut chains, cond == b"0");
+            Some((b"elif" | b"elifdef" | b"elifndef", cond)) if !open.is_empty() => {
+                let chain = &mut chains[*open.last().unwrap()];
+                close(chain);
+                chain.seen |= seen(start, end);
+                chain.branches.push(branch(cond == b"0"));
             }
-            Some((b"else", _)) if !chains.is_empty() => {
-                close(&mut chains);
-                open(&mut chains, false);
+            Some((b"else", _)) if !open.is_empty() => {
+                let chain = &mut chains[*open.last().unwrap()];
+                close(chain);
+                chain.branches.push(branch(false));
             }
-            Some((b"endif", _)) if !chains.is_empty() => {
-                close(&mut chains);
-                let chain = chains.pop().unwrap();
-                let live: Vec<bool> = chain.branches.iter().map(|b| b.to > b.from && seen(b.from, b.to)).collect();
-                let reached = chain.seen || live.iter().any(|&l| l);
-                for (b, live) in chain.branches.iter().zip(live) {
-                    let code = || (b.first..=b.last).any(|n| lines.get(n as usize - 1).is_some_and(|l| directive(l.1).is_none() && names_code(l.1)));
-                    if b.last >= b.first && !live && (b.zero || reached) && code() {
-                        out.push((b.first, b.last));
-                    }
-                }
-            }
+            Some((b"endif", _)) if !open.is_empty() => close(&mut chains[open.pop().unwrap()]),
             _ => {}
         }
         i += 1;
+    }
+    if !open.is_empty() {
+        return vec![];
+    }
+    let live = |b: &Branch| b.to > b.from && seen(b.from, b.to);
+    let reached_file = seen(0, src.len());
+    let mut out = vec![];
+    for chain in &chains {
+        let around = match chain.parent {
+            Some((c, b)) => live(&chains[c].branches[b]),
+            None => reached_file,
+        };
+        let reached = around || chain.seen || chain.branches.iter().any(live);
+        for b in &chain.branches {
+            let code = || (b.first..=b.last).any(|n| lines.get(n as usize - 1).is_some_and(|l| directive(l.1).is_none() && names_code(l.1)));
+            if b.last >= b.first && !live(b) && (b.zero || reached) && code() {
+                out.push((b.first, b.last));
+            }
+        }
     }
     out.sort_unstable();
     let mut merged: Vec<(u32, u32)> = vec![];
@@ -215,10 +255,25 @@ mod tests {
     }
 
     #[test]
+    fn a_lone_ifdef_inside_compiled_code_is_dead_without_references() {
+        let src = "Bar();\n#ifdef V8_IS_TSAN\nFoo();\n#endif\nBaz();\n";
+        assert_eq!(run(src, &["Bar"]), [(3, 3)]);
+        assert!(run(src, &["Bar", "Foo"]).is_empty());
+        let nested = "#if A\n#ifdef B\nFoo();\n#endif\n#else\nBar();\n#endif\n";
+        assert_eq!(run(nested, &["Bar"]), [(2, 4)]);
+    }
+
+    #[test]
     fn keywords_comments_and_continued_conditions_are_not_dimmed() {
         let src = "#if defined(A) && \\\n    defined(B)\nFoo();\n#else\n  return true;  // fine\n#endif\n";
         assert!(run(src, &["B)", "Foo"]).is_empty());
         assert!(run("#if A\n// only a note\n#else\nFoo();\n#endif\n", &["Foo"]).is_empty());
+    }
+
+    #[test]
+    fn attribute_arguments_are_not_code() {
+        assert!(run("Bar();\n#if defined(__clang__)\n__attribute__((warn_unused_result))\n#endif\n", &["Bar"]).is_empty());
+        assert_eq!(run("Bar();\n#if X\n__attribute__((unused)) Foo();\n#endif\n", &["Bar"]), [(3, 3)]);
     }
 
     #[test]
