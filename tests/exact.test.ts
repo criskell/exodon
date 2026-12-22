@@ -93,6 +93,14 @@ const CLICKS = [
     to: 'BUILD.gn',
     line: /defines \+= \[ "V8_ENABLE_WEBASSEMBLY" \]/,
   },
+  {
+    title: 'a class the build generates opens the generated header',
+    from: 'std::unique_ptr<V8RuntimeAgentImpl::CallFunctionOnCallback> callback',
+    file: 'src/inspector/v8-runtime-agent-impl.cc',
+    word: 'CallFunctionOnCallback',
+    to: 'out/x64.index/gen/src/inspector/protocol/Runtime.h',
+    line: /class .*CallFunctionOnCallback/,
+  },
 ];
 
 for (const { title, from, file, word, to, line } of CLICKS) {
