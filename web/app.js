@@ -840,11 +840,11 @@
         ],
         { duration }
       );
-      const a = was ? stages.indexOf(was) : -1, b = stages.indexOf(on), step = Math.sign(b - a);
+      const a = was ? stages.indexOf(was) : -1, b = stages.indexOf(on), step2 = Math.sign(b - a);
       if (a >= 0 && b >= 0)
-        for (let k = a + step, n = 1; k !== b; k += step, n++) {
+        for (let k = a + step2, n = 1; k !== b; k += step2, n++) {
           stages[k].firstElementChild?.animate(
-            { color: ["var(--soft)", "#fff", "var(--soft)"], transform: ["none", `translateY(${step * 3}px)`, "none"] },
+            { color: ["var(--soft)", "#fff", "var(--soft)"], transform: ["none", `translateY(${step2 * 3}px)`, "none"] },
             { duration: 260, delay: duration * 0.34 * n / Math.abs(b - a), easing: "ease-out" }
           );
         }
@@ -1443,6 +1443,61 @@ ${essentialOf(x).what}` : "")
       "Uma função sem nome escrita no lugar. Os colchetes dizem o que ela pega de fora: [&] tudo por referência, [=] tudo por cópia, [this] o objeto atual, [x, &y] só x por cópia e y por referência. Cuidado ao guardar uma lambda com [&] para depois: as referências podem apontar para variáveis que já deixaram de existir."
     )
   };
+  var outside = (title2, ref, text) => ({ title: title2, text, ref });
+  var BUILTIN = outside(
+    "__builtin_*",
+    "https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html",
+    "Funções embutidas no GCC e no Clang: o compilador as conhece e gera o código direto, sem chamar nada. __builtin_expect avisa qual resultado de uma condição é o mais provável, e é isso que está por trás do V8_LIKELY e do V8_UNLIKELY do V8. Outras comuns: __builtin_popcount, __builtin_unreachable e __builtin_offsetof."
+  );
+  var HAS = outside(
+    "__has_builtin, __has_attribute, __has_feature, __has_include",
+    "https://clang.llvm.org/docs/LanguageExtensions.html#feature-checking-macros",
+    'Perguntas que o código faz ao compilador dentro de um #if: este builtin, atributo, recurso ou header existe? Assim o mesmo código compila em compiladores diferentes. O v8config.h usa __has_attribute(always_inline) e __has_include("v8-gn.h"). __has_include é padrão desde o C++17; os outros são extensões do Clang que o GCC também aceita.'
+  );
+  var WHERE = lesson(
+    "__FILE__, __LINE__, __func__",
+    "preprocessor/replace",
+    "__FILE__ e __LINE__ são macros que viram o nome do arquivo e o número da linha onde aparecem; __func__ é o nome da função atual. Servem para mensagens de erro que dizem onde algo aconteceu: o V8_LOG_ARGS do logging.h passa __FILE__ e __LINE__ para as mensagens de CHECK."
+  );
+  var WHICH = outside(
+    "__clang__, __GNUC__, _MSC_VER",
+    "https://gcc.gnu.org/onlinedocs/cpp/Common-Predefined-Macros.html",
+    "Macros que cada compilador define sozinho para se identificar: __clang__ no Clang, __GNUC__ no GCC (e também no Clang, que imita o GCC) e _MSC_VER no compilador da Microsoft. O v8config.h testa defined(__clang__) para decidir quais recursos usar."
+  );
+  var COMPILER = {
+    __attribute__: outside(
+      "__attribute__",
+      "https://gcc.gnu.org/onlinedocs/gcc/Attribute-Syntax.html",
+      "Extensão do GCC e do Clang para dar instruções extras ao compilador sobre uma função, variável ou tipo, como unused (não avisar se não for usado), always_inline (sempre expandir no lugar da chamada) ou visibility (o que fica visível fora da biblioteca). O V8_ALLOW_UNUSED do V8 é __attribute__((unused)). No C++ padrão, a forma equivalente é [[...]]."
+    ),
+    __declspec: outside(
+      "__declspec",
+      "https://learn.microsoft.com/cpp/cpp/declspec",
+      "A versão do compilador da Microsoft para atributos como os do __attribute__. No V8 aparece no V8_EXPORT: __declspec(dllexport) marca o que a DLL do V8 exporta quando é compilada no Windows."
+    ),
+    __VA_ARGS__: lesson(
+      "__VA_ARGS__",
+      "preprocessor/replace",
+      "Dentro de uma macro declarada com ..., vira todos os argumentos que sobraram, separados por vírgula. É assim que macros como as de log do V8 repassam qualquer número de argumentos: #define V8_LOG_ARGS(...) __FILE__, __LINE__, __VA_ARGS__."
+    ),
+    __FILE__: WHERE,
+    __LINE__: WHERE,
+    __func__: WHERE,
+    __clang__: WHICH,
+    __GNUC__: WHICH,
+    _MSC_VER: WHICH,
+    _Pragma: lesson(
+      "_Pragma",
+      "preprocessor/impl",
+      'A forma de #pragma que pode ser usada dentro de uma macro, já que uma macro não pode conter uma linha com #. O V8 usa, por exemplo, _Pragma("GCC diagnostic push") em macros do src/base/macros.h para desligar um aviso só num trecho.'
+    )
+  };
+  function lessonFor(word) {
+    if (word.startsWith("__builtin_")) return BUILTIN;
+    if (word.startsWith("__has_")) return HAS;
+    return COMPILER[word];
+  }
+  var isCompilerName = (word) => lessonFor(word) !== void 0;
 
   // src/reader/blame.tsx
   var BLAME = 232;
@@ -1519,6 +1574,66 @@ ${essentialOf(x).what}` : "")
       commit.review && /* @__PURE__ */ jsx("a", { href: commit.review, target: "_blank", rel: "noreferrer", children: "Gerrit" }),
       /* @__PURE__ */ jsx("a", { href: `https://github.com/v8/v8/commit/${commit.hash}`, target: "_blank", rel: "noreferrer", children: "GitHub" })
     ] })
+  ] });
+
+  // src/reader/lesson.tsx
+  var KEYWORD = 1;
+  var STRING = 2;
+  var COMMENT = 3;
+  var PREPROC = 5;
+  var CPP_FILE = /\.(cc|cpp|cxx|c|h|hh|hpp|inc)$/;
+  var teaches = (path) => CPP_FILE.test(path) || path.startsWith("third_party/libc++/");
+  function tokenAt(file, offset) {
+    const t = firstToken(file, offset) * 2, start = file.tokens[t];
+    if (t >= file.tokens.length || start > offset) return null;
+    const end = start + (file.tokens[t + 1] >>> 4);
+    return offset < end ? { start, end, cls: file.tokens[t + 1] & 15 } : null;
+  }
+  var taught = (key, col, len) => LESSONS[key] ? { lesson: LESSONS[key], col, len } : null;
+  function lambdaAt(s, i) {
+    const open2 = s.lastIndexOf("[", s[i] === "[" ? i : i - 1), close = s.indexOf("]", open2);
+    if (open2 < 0 || close < i) return null;
+    if (!/^[\s\w&=,*.]*$/.test(s.slice(open2 + 1, close))) return null;
+    if (/[\w)\]>]\s*$/.test(s.slice(0, open2))) return null;
+    if (!/^\s*(\(|\{|mutable\b|->|noexcept\b|constexpr\b)/.test(s.slice(close + 1))) return null;
+    return taught("lambda", open2, close - open2 + 1);
+  }
+  function lessonAt(file, line, s, i) {
+    if (!teaches(file.path) || i >= s.length) return null;
+    const base = lineStart(file, line), token = tokenAt(file, base + i);
+    if (token?.cls === STRING || token?.cls === COMMENT) return null;
+    if (token?.cls === PREPROC) {
+      const text = file.text.slice(token.start, token.end).replace(/\s+/g, "");
+      return taught(text, token.start - base, token.end - token.start);
+    }
+    if (isWord(s[i])) {
+      let a = i, b = i;
+      while (isWord(s[a - 1])) a--;
+      while (isWord(s[b])) b++;
+      const word = s.slice(a, b), compiler = lessonFor(word);
+      if (compiler) return { lesson: compiler, col: a, len: b - a };
+      if (token?.cls === KEYWORD) {
+        if (word === "enum" && /^\s+(class|struct)\b/.test(s.slice(b))) return taught("enum class", a, b - a);
+        if ((word === "class" || word === "struct") && /\benum\s+$/.test(s.slice(0, a))) return taught("enum class", a, b - a);
+        return taught(word, a, b - a);
+      }
+      if ((word === "move" || word === "forward") && /(^|[^\w:])std::$/.test(s.slice(0, a))) return taught(`std::${word}`, a - 5, b - a + 5);
+      return null;
+    }
+    for (const op of ["::", "->", "&&"]) {
+      for (const at2 of [i, i - 1]) {
+        if (at2 >= 0 && s.startsWith(op, at2) && !(op === "&&" && (s[at2 - 1] === "&" || s[at2 + 2] === "&"))) return taught(op, at2, 2);
+      }
+    }
+    if (s[i] === "[" || s[i] === "]" || s[i] === "&" || s[i] === "=") return lambdaAt(s, i);
+    return null;
+  }
+  var CODE = /(\[\[[^\]]*\]\]|#\w+|\[[&=\w, *]*\]|\b\w+(?:::~?\w+)+(?:\(\))?|\b__\w+(?:\(\([^)]*\)\)|\(\))?|\b_[A-Z]\w*|\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b|\b\w+\(\))/;
+  var prose = (text) => text.split(CODE).map((part, i) => i % 2 ? /* @__PURE__ */ jsx("code", { children: part }) : part);
+  var LessonCard = ({ lesson: lesson2 }) => /* @__PURE__ */ jsxs("div", { class: "lesson", children: [
+    /* @__PURE__ */ jsx("p", { class: "lesson-head", children: /* @__PURE__ */ jsx("code", { children: lesson2.title }) }),
+    /* @__PURE__ */ jsx("p", { class: "lesson-text", children: prose(lesson2.text) }),
+    /* @__PURE__ */ jsx("p", { children: /* @__PURE__ */ jsx("a", { href: lesson2.ref, target: "_blank", rel: "noreferrer", children: "cppreference" }) })
   ] });
 
   // src/ui/lineage.tsx
@@ -1716,7 +1831,8 @@ ${essentialOf(x).what}` : "")
       const where = { qual: at2.qual, path: from, line: at2.line };
       const defs = await getJSON("def", { name: at2.name, ...where, ...columnOf(at2) }).catch(() => []);
       const here = defs.find((d) => d.path === from && d.line === at2.line);
-      const there = defs.find((d) => d !== here);
+      const there = defs.find((d) => d !== here), compiler = lessonFor(at2.name);
+      if (!defs.length && compiler && view.file?.path === from) return pinLesson(compiler, at2.line, at2.col ?? 0);
       target3 = there && (!here || here.decl && !there.decl) ? urlOf(there.path, there.line) : symbolURL(at2.name, where);
     }
     if (apart) {
@@ -1763,6 +1879,8 @@ ${essentialOf(x).what}` : "")
         return go(reading().path, Math.min(start, at2.line), { end: Math.max(start, at2.line), top: scrollY });
       }
       if (e.shiftKey && at2.link && at2.name !== void 0) return openRefs({ ...at2, name: at2.name }, reading().path);
+      const p = !at2.include ? pointAt(e) : null, taught2 = p && lessonAt(p.file, p.line, p.s, p.i);
+      if (p && taught2 && isCompilerName(p.s.slice(taught2.col, taught2.col + taught2.len))) return pinLesson(taught2.lesson, p.line, taught2.col);
       if ((at2.link || at2.include) && at2.name !== void 0) return follow({ ...at2, name: at2.name }, reading().path, e.ctrlKey || e.metaKey);
       view.word = at2.name || "";
       repaintMarks();
@@ -2128,66 +2246,6 @@ ${f.path}:${f.line}`, children: [
     $("calls").addEventListener("keydown", onKey);
   }
 
-  // src/reader/lesson.tsx
-  var KEYWORD = 1;
-  var STRING = 2;
-  var COMMENT = 3;
-  var PREPROC = 5;
-  var CPP_FILE = /\.(cc|cpp|cxx|c|h|hh|hpp|inc)$/;
-  var teaches = (path) => CPP_FILE.test(path) || path.startsWith("third_party/libc++/");
-  function tokenAt(file, offset) {
-    const t = firstToken(file, offset) * 2, start = file.tokens[t];
-    if (t >= file.tokens.length || start > offset) return null;
-    const end = start + (file.tokens[t + 1] >>> 4);
-    return offset < end ? { start, end, cls: file.tokens[t + 1] & 15 } : null;
-  }
-  var taught = (key, col, len) => LESSONS[key] ? { lesson: LESSONS[key], col, len } : null;
-  function lambdaAt(s, i) {
-    const open2 = s.lastIndexOf("[", s[i] === "[" ? i : i - 1), close = s.indexOf("]", open2);
-    if (open2 < 0 || close < i) return null;
-    if (!/^[\s\w&=,*.]*$/.test(s.slice(open2 + 1, close))) return null;
-    if (/[\w)\]>]\s*$/.test(s.slice(0, open2))) return null;
-    if (!/^\s*(\(|\{|mutable\b|->|noexcept\b|constexpr\b)/.test(s.slice(close + 1))) return null;
-    return taught("lambda", open2, close - open2 + 1);
-  }
-  function lessonAt(file, line, s, i) {
-    if (!teaches(file.path) || i >= s.length) return null;
-    const base = lineStart(file, line), token = tokenAt(file, base + i);
-    if (token?.cls === STRING || token?.cls === COMMENT) return null;
-    if (token?.cls === PREPROC) {
-      const text = file.text.slice(token.start, token.end).replace(/\s+/g, "");
-      return taught(text, token.start - base, token.end - token.start);
-    }
-    if (isWord(s[i])) {
-      let a = i, b = i;
-      while (isWord(s[a - 1])) a--;
-      while (isWord(s[b])) b++;
-      const word = s.slice(a, b);
-      if (token?.cls === KEYWORD) {
-        if (word === "enum" && /^\s+(class|struct)\b/.test(s.slice(b))) return taught("enum class", a, b - a);
-        if ((word === "class" || word === "struct") && /\benum\s+$/.test(s.slice(0, a))) return taught("enum class", a, b - a);
-        return taught(word, a, b - a);
-      }
-      if ((word === "move" || word === "forward") && /(^|[^\w:])std::$/.test(s.slice(0, a))) return taught(`std::${word}`, a - 5, b - a + 5);
-      return null;
-    }
-    for (const op of ["::", "->", "&&"]) {
-      for (const at2 of [i, i - 1]) {
-        if (at2 >= 0 && s.startsWith(op, at2) && !(op === "&&" && (s[at2 - 1] === "&" || s[at2 + 2] === "&"))) return taught(op, at2, 2);
-      }
-    }
-    if (s[i] === "[" || s[i] === "]" || s[i] === "&" || s[i] === "=") return lambdaAt(s, i);
-    return null;
-  }
-  var LessonCard = ({ lesson: lesson2 }) => /* @__PURE__ */ jsxs("div", { class: "lesson", children: [
-    /* @__PURE__ */ jsxs("p", { class: "lesson-head", children: [
-      /* @__PURE__ */ jsx("span", { children: "C++" }),
-      /* @__PURE__ */ jsx("code", { children: lesson2.title })
-    ] }),
-    /* @__PURE__ */ jsx("p", { class: "lesson-text", children: lesson2.text }),
-    /* @__PURE__ */ jsx("p", { children: /* @__PURE__ */ jsx("a", { href: lesson2.ref, target: "_blank", rel: "noreferrer", children: "cppreference" }) })
-  ] });
-
   // src/reader/card.tsx
   var WHY = {
     uncompiled: ["fora de todo build", "Nenhum dos builds compila este arquivo, então não há resposta do compilador aqui: o destino foi achado pelo nome."],
@@ -2197,13 +2255,17 @@ ${f.path}:${f.line}`, children: [
   var leaveTimer = 0;
   var hoverAt = "";
   var card = $("card");
+  var pinned = false;
   function hideCard() {
     clearTimeout(hoverTimer);
     clearTimeout(leaveTimer);
     hoverAt = "";
+    pinned = false;
     card.hidden = true;
+    card.classList.remove("pinned");
   }
   function leaveCard() {
+    if (pinned) return;
     clearTimeout(hoverTimer);
     clearTimeout(leaveTimer);
     leaveTimer = window.setTimeout(hideCard, 160);
@@ -2216,6 +2278,7 @@ ${f.path}:${f.line}`, children: [
     repaintMarks();
   }
   function hover(key, show2) {
+    if (pinned) return;
     if (key === hoverAt) return clearTimeout(leaveTimer);
     if (!key) {
       if (hoverAt) {
@@ -2285,6 +2348,13 @@ ${f.path}:${f.line}`, children: [
     card.replaceChildren(node);
     placeCard(r);
   }
+  function pinLesson(lesson2, line, col) {
+    hideCard();
+    hoverAt = `pin:${line}:${col}`;
+    showLesson(lesson2, hoverAt, columnRect(line, col));
+    pinned = true;
+    card.classList.add("pinned");
+  }
   function showLesson(lesson2, key, r) {
     if (hoverAt !== key) return;
     card.className = "teaching";
@@ -2302,6 +2372,9 @@ ${f.path}:${f.line}`, children: [
     return lesson2 ? { token, path, lesson: lesson2 } : null;
   };
   function listenForCards() {
+    document.addEventListener("pointerdown", (e) => {
+      if (pinned && !card.contains(e.target)) hideCard();
+    });
     card.addEventListener("pointerenter", () => clearTimeout(leaveTimer));
     card.addEventListener("pointerleave", leaveCard);
     code.addEventListener(
@@ -3433,7 +3506,7 @@ ${f.path}:${f.line}`, children: [
       canvas2.width = w * q;
       canvas2.height = h * q;
     }
-    const bars = Math.min(n, Math.floor(w / 3)), step = w / bars;
+    const bars = Math.min(n, Math.floor(w / 3)), step2 = w / bars;
     if (file.shape?.length !== bars) {
       file.shape = new Float32Array(bars);
       for (let i = 0; i < bars; i++) {
@@ -3460,7 +3533,7 @@ ${f.path}:${f.line}`, children: [
     for (let i = 0; i < bars; i++) {
       const line = i * n / bars, next = (i + 1) * n / bars, ease = Math.min(1, Math.max(0, (age - i / bars * 280) / 400)), tall = Math.max(1, file.shape[i] * (h - 2) * (1 - (1 - ease) ** 3));
       g.fillStyle = next > first && line < last2 ? seen : now && next >= now.line && line < now.end ? own : rest;
-      g.fillRect(i * step, h - tall, Math.max(1, step - 1), tall);
+      g.fillRect(i * step2, h - tall, Math.max(1, step2 - 1), tall);
     }
     g.fillStyle = name;
     if (now) g.fillRect((now.line - 1) / n * w, 0, 1.5, h);
@@ -3877,12 +3950,152 @@ print(add("a", 1));
     execute();
   }
 
+  // src/pages/uses.tsx
+  var LIMIT = 3e3;
+  function Group2({ file, i }) {
+    return /* @__PURE__ */ jsxs("details", { class: "hits use-group", open: true, id: `use-${i}`, "data-path": file.path, children: [
+      /* @__PURE__ */ jsxs("summary", { children: [
+        /* @__PURE__ */ jsx("a", { href: urlOf(file.path), children: baseName(file.path) }),
+        " ",
+        /* @__PURE__ */ jsx("span", { children: dirName(file.path).slice(0, -1) }),
+        /* @__PURE__ */ jsx("b", { children: file.hits.length })
+      ] }),
+      file.hits.map((hit) => /* @__PURE__ */ jsx(Hit, { path: file.path, hit }))
+    ] });
+  }
+  function Uses({ files }) {
+    const shown = [];
+    let n = 0;
+    for (const f of files) {
+      if (n >= LIMIT) break;
+      shown.push(f);
+      n += f.hits.length;
+    }
+    let layer = "";
+    const names = shown.map((f) => baseName(f.path));
+    const twins = new Set(names.filter((name, i) => names.indexOf(name) !== i));
+    return /* @__PURE__ */ jsxs("div", { class: "uses", children: [
+      /* @__PURE__ */ jsx("nav", { class: "uses-index", "aria-label": "Arquivos com usos", children: shown.map((f, i) => /* @__PURE__ */ jsxs("button", { type: "button", "data-group": `use-${i}`, title: f.path, children: [
+        /* @__PURE__ */ jsxs("span", { children: [
+          baseName(f.path),
+          twins.has(baseName(f.path)) && /* @__PURE__ */ jsx("small", { children: f.path.split("/").slice(-2, -1)[0] ?? "" })
+        ] }),
+        /* @__PURE__ */ jsx("b", { children: f.hits.length })
+      ] })) }),
+      /* @__PURE__ */ jsxs("div", { class: "uses-main", children: [
+        /* @__PURE__ */ jsxs("div", { class: "uses-bar", children: [
+          /* @__PURE__ */ jsx("input", { id: "uses-filter", placeholder: "Filtrar usos por texto ou caminho", "aria-label": "Filtrar usos", autocomplete: "off", spellcheck: false, onInput: filterUses }),
+          /* @__PURE__ */ jsx("button", { type: "button", id: "uses-fold", onClick: foldAll, children: "Recolher tudo" }),
+          /* @__PURE__ */ jsxs("span", { class: "uses-keys", children: [
+            /* @__PURE__ */ jsx("kbd", { children: "J" }),
+            /* @__PURE__ */ jsx("kbd", { children: "K" }),
+            " próximo e anterior"
+          ] })
+        ] }),
+        shown.map((f, i) => /* @__PURE__ */ jsxs(Fragment, { children: [
+          f.layer !== layer && /* @__PURE__ */ jsx("h3", { class: "use-layer", children: layer = f.layer }),
+          /* @__PURE__ */ jsx(Group2, { file: f, i })
+        ] })),
+        files.length > shown.length && /* @__PURE__ */ jsxs("p", { class: "uses-more", children: [
+          "Mostrando ",
+          shown.length.toLocaleString("pt-BR"),
+          " de ",
+          files.length.toLocaleString("pt-BR"),
+          " arquivos."
+        ] })
+      ] })
+    ] });
+  }
+  function filterUses(e) {
+    const q = e.currentTarget.value.trim().toLowerCase();
+    for (const g of document.querySelectorAll(".use-group")) {
+      const inPath = !!q && g.dataset.path.toLowerCase().includes(q);
+      let seen = 0;
+      for (const h of g.querySelectorAll(".hit")) {
+        const show2 = !q || inPath || h.textContent.toLowerCase().includes(q);
+        h.hidden = !show2;
+        seen += +show2;
+      }
+      g.hidden = !seen;
+      const link = document.querySelector(`.uses-index [data-group="${g.id}"]`);
+      if (link) {
+        link.hidden = !seen;
+        link.querySelector("b").textContent = String(seen);
+      }
+      if (q && seen) g.open = true;
+    }
+  }
+  function foldAll(e) {
+    const groups = [...document.querySelectorAll(".use-group")], open2 = groups.some((g) => g.open);
+    for (const g of groups) g.open = !open2;
+    e.currentTarget.textContent = open2 ? "Expandir tudo" : "Recolher tudo";
+  }
+  var visible2 = () => [...document.querySelectorAll(".use-group[open]:not([hidden]) .hit:not([hidden])")];
+  function step(by) {
+    const all = visible2();
+    if (!all.length) return;
+    const now = document.querySelector(".hit.current"), i = now ? all.indexOf(now) : -1, next = all[Math.max(0, Math.min(all.length - 1, i < 0 ? by > 0 ? 0 : all.length - 1 : i + by))];
+    now?.classList.remove("current");
+    next.classList.add("current");
+    next.scrollIntoView({ block: "center" });
+    const group = next.closest(".use-group");
+    for (const a of document.querySelectorAll(".uses-index .on")) a.classList.remove("on");
+    document.querySelector(`.uses-index [data-group="${group?.id}"]`)?.classList.add("on");
+  }
+  function listenToUses() {
+    addEventListener("keydown", (e) => {
+      if (!location.pathname.startsWith("/symbol/") || e.ctrlKey || e.metaKey || e.altKey) return;
+      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+      if (e.key === "Escape" && typing && e.target === $("uses-filter")) return e.target.blur();
+      if (typing) return;
+      if (e.key === "j" || e.key === "k") {
+        e.preventDefault();
+        return step(e.key === "j" ? 1 : -1);
+      }
+      if (e.key === "Enter") {
+        const now = document.querySelector(".hit.current");
+        if (now) {
+          e.preventDefault();
+          now.click();
+        }
+        return;
+      }
+      if (e.key === "Escape") {
+        const back2 = document.querySelector("#page .origin");
+        if (back2) {
+          e.preventDefault();
+          visit(back2.getAttribute("href"));
+        }
+      }
+    });
+    document.addEventListener("click", (e) => {
+      const b = e.target.closest?.(".uses-index [data-group]");
+      if (!b) return;
+      const g = document.getElementById(b.dataset.group);
+      if (!g) return;
+      g.open = true;
+      g.scrollIntoView({ block: "start" });
+    });
+  }
+
   // src/pages/symbol.tsx
   var scopeOf = (d) => d.scope.split("::").filter((x) => x && !x.startsWith("__anon") && x !== "v8" && x !== "internal").join("::");
-  var Lead = ({ found, files }) => /* @__PURE__ */ jsx("p", { class: "lead", children: found.trail ? `${found.trail.title}. Abaixo, o código de cada etapa por onde ele passa.` : found.defs.length ? `Definido em ${count(files, "arquivo", "arquivos")}.` : "Sem definição no índice, só usos." });
-  var SymbolPage = ({ name, found, all, steps, shown, others, layers, files, lineage }) => /* @__PURE__ */ jsxs(Fragment, { children: [
+  var Lead = ({ name, found, files }) => {
+    const builtin = !found.defs.length && lessonFor(name);
+    if (builtin)
+      return /* @__PURE__ */ jsx("div", { class: "lesson-lead", children: /* @__PURE__ */ jsx(LessonCard, { lesson: builtin }) });
+    return /* @__PURE__ */ jsx("p", { class: "lead", children: found.trail ? `${found.trail.title}. Abaixo, o código de cada etapa por onde ele passa.` : found.defs.length ? `Definido em ${count(files, "arquivo", "arquivos")}.` : "Sem definição no índice, só usos." });
+  };
+  var Origin = ({ from }) => typeof from.path === "string" && from.path && from.line ? /* @__PURE__ */ jsxs("a", { class: "origin", href: urlOf(from.path, +from.line), title: "Voltar (Esc)", children: [
+    "← ",
+    baseName(from.path),
+    ":",
+    from.line
+  ] }) : null;
+  var SymbolPage = ({ name, found, all, steps, shown, others, layers, files, lineage, from }) => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx(Origin, { from }),
     /* @__PURE__ */ jsx("h1", { class: "quiet", children: name }),
-    /* @__PURE__ */ jsx(Lead, { found, files }),
+    /* @__PURE__ */ jsx(Lead, { name, found, files }),
     steps.length > 0 && /* @__PURE__ */ jsx("div", { class: "steps", children: steps.map(([x, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: x.line, most: 28, title: x.label, note: TIERS[x.label] || x.note })) }),
     shown.map(([d, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: d.line, most: 28, end: d.end, title: scopeOf(d) || d.kind })),
     others.length > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [
@@ -3919,7 +4132,7 @@ print(add("a", 1));
       " ",
       "Incluir testes e outras arquiteturas"
     ] }),
-    /* @__PURE__ */ jsx(Hits, { files: layers, limit: 300, layered: true })
+    /* @__PURE__ */ jsx(Uses, { files: layers })
   ] });
   async function symbol(name, at2, top) {
     const visit2 = begin();
@@ -3929,6 +4142,7 @@ print(add("a", 1));
     if (!found || !found.defs.length && !found.refs.total)
       return page(
         /* @__PURE__ */ jsxs(Fragment, { children: [
+          /* @__PURE__ */ jsx(Origin, { from: at2 }),
           /* @__PURE__ */ jsx("h1", { children: name }),
           /* @__PURE__ */ jsx("p", { children: "Este nome não aparece no código do V8." })
         ] }),
@@ -3962,7 +4176,8 @@ print(add("a", 1));
             others,
             layers,
             files: new Set(found.defs.filter(mine).map((d) => d.path)).size,
-            lineage
+            lineage,
+            from: at2
           }
         ),
         name,
@@ -4485,11 +4700,11 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
   }
 
   // src/reader/find.ts
-  function updateFind(step = 0) {
+  function updateFind(step2 = 0) {
     const total = view.found.length;
     if (total) {
       const file = reading();
-      if (step) view.foundNow = (view.foundNow + step + total) % total;
+      if (step2) view.foundNow = (view.foundNow + step2 + total) % total;
       else {
         const from = lineStart(file, Math.min(file.lines.length, Math.max(1, Math.floor(scrolled() / LINE) + 1)));
         view.foundNow = Math.max(
@@ -4829,6 +5044,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
   startReader();
   listenToSearch();
   listenToLab();
+  listenToUses();
   listenToKeys();
   listenToNavigation();
   defineArt();

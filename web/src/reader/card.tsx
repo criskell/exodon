@@ -23,13 +23,17 @@ export let hoverTimer = 0,
   leaveTimer = 0,
   hoverAt = '';
 export const card = $('card');
+let pinned = false;
 export function hideCard() {
   clearTimeout(hoverTimer);
   clearTimeout(leaveTimer);
   hoverAt = '';
+  pinned = false;
   card.hidden = true;
+  card.classList.remove('pinned');
 }
 export function leaveCard() {
+  if (pinned) return;
   clearTimeout(hoverTimer);
   clearTimeout(leaveTimer);
   leaveTimer = window.setTimeout(hideCard, 160);
@@ -42,6 +46,7 @@ export function setLink(at: Spot | null) {
   repaintMarks();
 }
 export function hover(key: string, show?: () => void) {
+  if (pinned) return;
   if (key === hoverAt) return clearTimeout(leaveTimer);
   if (!key) {
     if (hoverAt) {
@@ -120,6 +125,14 @@ export function showNode(node: Node, key: string, r: Rect, cls: string) {
   placeCard(r);
 }
 
+export function pinLesson(lesson: Lesson, line: number, col: number) {
+  hideCard();
+  hoverAt = `pin:${line}:${col}`;
+  showLesson(lesson, hoverAt, columnRect(line, col));
+  pinned = true;
+  card.classList.add('pinned');
+}
+
 function showLesson(lesson: Lesson, key: string, r: Rect) {
   if (hoverAt !== key) return;
   card.className = 'teaching';
@@ -142,6 +155,9 @@ const lessonInExcerpt = (el: EventTarget | null) => {
 };
 
 export function listenForCards() {
+  document.addEventListener('pointerdown', e => {
+    if (pinned && !card.contains(e.target as Node)) hideCard();
+  });
   card.addEventListener('pointerenter', () => clearTimeout(leaveTimer));
   card.addEventListener('pointerleave', leaveCard);
   code.addEventListener(

@@ -1,11 +1,13 @@
+import { isCompilerName, lessonFor } from '../data/cpp.ts';
+import { lessonAt } from './lesson.tsx';
 import { getJSON } from '../model/api.ts';
 import { go, remember, route } from '../router.tsx';
 import { reading, repo, view } from '../state.ts';
 import type { Def, Named, Spot } from '../types.ts';
 import { closest, dirName, urlOf } from '../ui/dom.ts';
 import { symbolURL } from '../ui/format.ts';
-import { hideCard } from './card.tsx';
-import { code, locate, repaintMarks } from './code.ts';
+import { hideCard, pinLesson } from './card.tsx';
+import { code, locate, pointAt, repaintMarks } from './code.ts';
 import { openRefs } from './refs.tsx';
 
 export const columnOf = (at: Spot) => (at.col === undefined ? {} : { col: at.col });
@@ -19,7 +21,9 @@ export async function follow(at: Named, from: string, apart: boolean) {
     const where = { qual: at.qual, path: from, line: at.line };
     const defs = await getJSON<Def[]>('def', { name: at.name, ...where, ...columnOf(at) }).catch((): Def[] => []);
     const here = defs.find(d => d.path === from && d.line === at.line);
-    const there = defs.find(d => d !== here);
+    const there = defs.find(d => d !== here),
+      compiler = lessonFor(at.name);
+    if (!defs.length && compiler && view.file?.path === from) return pinLesson(compiler, at.line, at.col ?? 0);
     target = there && (!here || (here.decl && !there.decl)) ? urlOf(there.path, there.line) : symbolURL(at.name, where);
   }
   if (apart) {
@@ -68,6 +72,9 @@ export function listenForLinks() {
       return go(reading().path, Math.min(start, at.line), { end: Math.max(start, at.line), top: scrollY });
     }
     if (e.shiftKey && at.link && at.name !== undefined) return openRefs({ ...at, name: at.name }, reading().path);
+    const p = !at.include ? pointAt(e) : null,
+      taught = p && lessonAt(p.file, p.line, p.s, p.i);
+    if (p && taught && isCompilerName(p.s.slice(taught.col, taught.col + taught.len))) return pinLesson(taught.lesson, p.line, taught.col);
     if ((at.link || at.include) && at.name !== undefined) return follow({ ...at, name: at.name }, reading().path, e.ctrlKey || e.metaKey);
     view.word = at.name || '';
     repaintMarks();

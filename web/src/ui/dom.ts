@@ -65,6 +65,7 @@ interface Drawn {
   arch: HTMLSelectElement;
   's-path': HTMLInputElement;
   'lab-code': HTMLTextAreaElement;
+  'uses-filter': HTMLInputElement;
   'lab-out': HTMLDivElement;
   'lab-run': HTMLButtonElement;
   's-within': HTMLInputElement;

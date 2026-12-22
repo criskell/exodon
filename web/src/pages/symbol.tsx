@@ -6,9 +6,11 @@ import { route } from '../router.tsx';
 import { markTiers } from '../sidebar/tree.ts';
 import { begin, repo, stale } from '../state.ts';
 import type { Def, Symbol as Found, HitFile, Lineage, Params, SourceFile, Step } from '../types.ts';
-import { urlOf } from '../ui/dom.ts';
+import { baseName, urlOf } from '../ui/dom.ts';
 import { count, FOREIGN } from '../ui/format.ts';
-import { Hits } from '../ui/hits.tsx';
+import { Uses } from './uses.tsx';
+import { lessonFor } from '../data/cpp.ts';
+import { LessonCard } from '../reader/lesson.tsx';
 import { LineageView } from '../ui/lineage.tsx';
 import { page, swap } from '../ui/page.ts';
 
@@ -28,22 +30,40 @@ interface Props {
   layers: HitFile[];
   files: number;
   lineage: Lineage | null;
+  from: Params;
 }
 
-const Lead = ({ found, files }: Pick<Props, 'found' | 'files'>) => (
-  <p class="lead">
-    {found.trail
-      ? `${found.trail.title}. Abaixo, o código de cada etapa por onde ele passa.`
-      : found.defs.length
-        ? `Definido em ${count(files, 'arquivo', 'arquivos')}.`
-        : 'Sem definição no índice, só usos.'}
-  </p>
-);
+const Lead = ({ name, found, files }: Pick<Props, 'name' | 'found' | 'files'>) => {
+  const builtin = !found.defs.length && lessonFor(name);
+  if (builtin)
+    return (
+      <div class="lesson-lead">
+        <LessonCard lesson={builtin} />
+      </div>
+    );
+  return (
+    <p class="lead">
+      {found.trail
+        ? `${found.trail.title}. Abaixo, o código de cada etapa por onde ele passa.`
+        : found.defs.length
+          ? `Definido em ${count(files, 'arquivo', 'arquivos')}.`
+          : 'Sem definição no índice, só usos.'}
+    </p>
+  );
+};
 
-const SymbolPage = ({ name, found, all, steps, shown, others, layers, files, lineage }: Props) => (
+const Origin = ({ from }: { from: Params }) =>
+  typeof from.path === 'string' && from.path && from.line ? (
+    <a class="origin" href={urlOf(from.path, +from.line)} title="Voltar (Esc)">
+      ← {baseName(from.path)}:{from.line}
+    </a>
+  ) : null;
+
+const SymbolPage = ({ name, found, all, steps, shown, others, layers, files, lineage, from }: Props) => (
   <>
+    <Origin from={from} />
     <h1 class="quiet">{name}</h1>
-    <Lead found={found} files={files} />
+    <Lead name={name} found={found} files={files} />
     {steps.length > 0 && <div class="steps">{steps.map(([x, file]) => file && <Excerpt file={file} line={x.line} most={28} title={x.label} note={TIERS[x.label] || x.note} />)}</div>}
     {shown.map(([d, file]) => file && <Excerpt file={file} line={d.line} most={28} end={d.end} title={scopeOf(d) || d.kind} />)}
     {others.length > 0 && (
@@ -84,7 +104,7 @@ const SymbolPage = ({ name, found, all, steps, shown, others, layers, files, lin
       />{' '}
       Incluir testes e outras arquiteturas
     </label>
-    <Hits files={layers} limit={300} layered />
+    <Uses files={layers} />
   </>
 );
 
@@ -96,6 +116,7 @@ export async function symbol(name: string, at: Params, top?: number) {
   if (!found || (!found.defs.length && !found.refs.total))
     return page(
       <>
+        <Origin from={at} />
         <h1>{name}</h1>
         <p>Este nome não aparece no código do V8.</p>
       </>,
@@ -129,6 +150,7 @@ export async function symbol(name: string, at: Params, top?: number) {
         layers={layers}
         files={new Set(found.defs.filter(mine).map(d => d.path)).size}
         lineage={lineage}
+        from={at}
       />,
       name,
       top,

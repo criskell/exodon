@@ -1,4 +1,4 @@
-import { LESSONS, type Lesson } from '../data/cpp.ts';
+import { LESSONS, type Lesson, lessonFor } from '../data/cpp.ts';
 import type { SourceFile } from '../types.ts';
 import { firstToken, isWord, lineStart } from './code.ts';
 
@@ -50,7 +50,9 @@ export function lessonAt(file: SourceFile, line: number, s: string, i: number): 
       b = i;
     while (isWord(s[a - 1])) a--;
     while (isWord(s[b])) b++;
-    const word = s.slice(a, b);
+    const word = s.slice(a, b),
+      compiler = lessonFor(word);
+    if (compiler) return { lesson: compiler, col: a, len: b - a };
     if (token?.cls === KEYWORD) {
       if (word === 'enum' && /^\s+(class|struct)\b/.test(s.slice(b))) return taught('enum class', a, b - a);
       if ((word === 'class' || word === 'struct') && /\benum\s+$/.test(s.slice(0, a))) return taught('enum class', a, b - a);
@@ -68,13 +70,16 @@ export function lessonAt(file: SourceFile, line: number, s: string, i: number): 
   return null;
 }
 
+const CODE = /(\[\[[^\]]*\]\]|#\w+|\[[&=\w, *]*\]|\b\w+(?:::~?\w+)+(?:\(\))?|\b__\w+(?:\(\([^)]*\)\)|\(\))?|\b_[A-Z]\w*|\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b|\b\w+\(\))/;
+
+const prose = (text: string) => text.split(CODE).map((part, i) => (i % 2 ? <code>{part}</code> : part));
+
 export const LessonCard = ({ lesson }: { lesson: Lesson }) => (
   <div class="lesson">
     <p class="lesson-head">
-      <span>C++</span>
       <code>{lesson.title}</code>
     </p>
-    <p class="lesson-text">{lesson.text}</p>
+    <p class="lesson-text">{prose(lesson.text)}</p>
     <p>
       <a href={lesson.ref} target="_blank" rel="noreferrer">
         cppreference

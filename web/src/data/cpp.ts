@@ -266,3 +266,66 @@ export const LESSONS: Record<string, Lesson> = {
     'Uma função sem nome escrita no lugar. Os colchetes dizem o que ela pega de fora: [&] tudo por referência, [=] tudo por cópia, [this] o objeto atual, [x, &y] só x por cópia e y por referência. Cuidado ao guardar uma lambda com [&] para depois: as referências podem apontar para variáveis que já deixaram de existir.',
   ),
 };
+
+const outside = (title: string, ref: string, text: string): Lesson => ({ title, text, ref });
+
+const BUILTIN = outside(
+  '__builtin_*',
+  'https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html',
+  'Funções embutidas no GCC e no Clang: o compilador as conhece e gera o código direto, sem chamar nada. __builtin_expect avisa qual resultado de uma condição é o mais provável, e é isso que está por trás do V8_LIKELY e do V8_UNLIKELY do V8. Outras comuns: __builtin_popcount, __builtin_unreachable e __builtin_offsetof.',
+);
+
+const HAS = outside(
+  '__has_builtin, __has_attribute, __has_feature, __has_include',
+  'https://clang.llvm.org/docs/LanguageExtensions.html#feature-checking-macros',
+  'Perguntas que o código faz ao compilador dentro de um #if: este builtin, atributo, recurso ou header existe? Assim o mesmo código compila em compiladores diferentes. O v8config.h usa __has_attribute(always_inline) e __has_include("v8-gn.h"). __has_include é padrão desde o C++17; os outros são extensões do Clang que o GCC também aceita.',
+);
+
+const WHERE = lesson(
+  '__FILE__, __LINE__, __func__',
+  'preprocessor/replace',
+  '__FILE__ e __LINE__ são macros que viram o nome do arquivo e o número da linha onde aparecem; __func__ é o nome da função atual. Servem para mensagens de erro que dizem onde algo aconteceu: o V8_LOG_ARGS do logging.h passa __FILE__ e __LINE__ para as mensagens de CHECK.',
+);
+
+const WHICH = outside(
+  '__clang__, __GNUC__, _MSC_VER',
+  'https://gcc.gnu.org/onlinedocs/cpp/Common-Predefined-Macros.html',
+  'Macros que cada compilador define sozinho para se identificar: __clang__ no Clang, __GNUC__ no GCC (e também no Clang, que imita o GCC) e _MSC_VER no compilador da Microsoft. O v8config.h testa defined(__clang__) para decidir quais recursos usar.',
+);
+
+const COMPILER: Record<string, Lesson> = {
+  __attribute__: outside(
+    '__attribute__',
+    'https://gcc.gnu.org/onlinedocs/gcc/Attribute-Syntax.html',
+    'Extensão do GCC e do Clang para dar instruções extras ao compilador sobre uma função, variável ou tipo, como unused (não avisar se não for usado), always_inline (sempre expandir no lugar da chamada) ou visibility (o que fica visível fora da biblioteca). O V8_ALLOW_UNUSED do V8 é __attribute__((unused)). No C++ padrão, a forma equivalente é [[...]].',
+  ),
+  __declspec: outside(
+    '__declspec',
+    'https://learn.microsoft.com/cpp/cpp/declspec',
+    'A versão do compilador da Microsoft para atributos como os do __attribute__. No V8 aparece no V8_EXPORT: __declspec(dllexport) marca o que a DLL do V8 exporta quando é compilada no Windows.',
+  ),
+  __VA_ARGS__: lesson(
+    '__VA_ARGS__',
+    'preprocessor/replace',
+    'Dentro de uma macro declarada com ..., vira todos os argumentos que sobraram, separados por vírgula. É assim que macros como as de log do V8 repassam qualquer número de argumentos: #define V8_LOG_ARGS(...) __FILE__, __LINE__, __VA_ARGS__.',
+  ),
+  __FILE__: WHERE,
+  __LINE__: WHERE,
+  __func__: WHERE,
+  __clang__: WHICH,
+  __GNUC__: WHICH,
+  _MSC_VER: WHICH,
+  _Pragma: lesson(
+    '_Pragma',
+    'preprocessor/impl',
+    'A forma de #pragma que pode ser usada dentro de uma macro, já que uma macro não pode conter uma linha com #. O V8 usa, por exemplo, _Pragma("GCC diagnostic push") em macros do src/base/macros.h para desligar um aviso só num trecho.',
+  ),
+};
+
+export function lessonFor(word: string): Lesson | undefined {
+  if (word.startsWith('__builtin_')) return BUILTIN;
+  if (word.startsWith('__has_')) return HAS;
+  return COMPILER[word];
+}
+
+export const isCompilerName = (word: string) => lessonFor(word) !== undefined;
