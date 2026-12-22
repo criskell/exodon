@@ -1,3 +1,5 @@
+import { toggleLog } from './reader/log.tsx';
+import { openCalls } from './reader/calls.tsx';
 import { toggleBlame } from './reader/blame.tsx';
 import { closeRefs, openRefs, refsOpen } from './reader/refs.tsx';
 import { hideCard } from './reader/card.tsx';
@@ -12,7 +14,7 @@ import { $, urlOf } from './ui/dom.ts';
 
 export const KEYS: [title: string, rows: [keys: string, what: string][]][] = [
   ['Ir para', [['/', 'Buscar arquivo, símbolo ou texto'], [':', 'Linha deste arquivo'], ['@', 'Função deste arquivo']]],
-  ['Lendo um arquivo', [['[ ]', 'Função anterior e próxima'], ['O', 'Trocar entre .cc e .h'], ['Ctrl F', 'Buscar neste arquivo'], ['Y', 'Copiar caminho e linha'], ['H', 'Mostrar o histórico de cada linha'], ['R', 'Referências do nome sob o mouse'], ['Shift Clique', 'Referências de um nome'], ['Esc', 'Limpar as marcações']]],
+  ['Lendo um arquivo', [['[ ]', 'Função anterior e próxima'], ['O', 'Trocar entre .cc e .h'], ['Ctrl F', 'Buscar neste arquivo'], ['Y', 'Copiar caminho e linha'], ['H', 'Mostrar o histórico de cada linha'], ['L', 'Commits deste arquivo'], ['R', 'Referências do nome sob o mouse'], ['C', 'Quem chama e o que chama a função sob o mouse'], ['Shift Clique', 'Referências de um nome'], ['Esc', 'Limpar as marcações']]],
   ['Tela', [['Ctrl B', 'Mostrar ou esconder a árvore'], ['?', 'Estes atalhos']]],
 ];
 
@@ -41,6 +43,11 @@ export function listenToKeys() {
     if (mod && key === 'f' && view.file) return act(openFind);
     if (mod && key === 'a' && view.file && !typing) return act(() => { view.all = true; getSelection()?.selectAllChildren(canvas); });
     if (key === 'h' && !mod && !e.altKey && !typing && view.file) return act(toggleBlame);
+    if (key === 'l' && !mod && !e.altKey && !typing && view.file) return act(toggleLog);
+    if (key === 'c' && !mod && !e.altKey && !typing && view.file && view.link) {
+      const at = view.link;
+      return act(() => { hideCard(); openCalls(at, reading().path); });
+    }
     if (key === 'r' && !mod && !e.altKey && !typing && view.file && view.link) {
       const at = view.link;
       return act(() => { hideCard(); openRefs(at, reading().path); });

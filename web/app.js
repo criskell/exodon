@@ -306,10 +306,10 @@
     return k;
   };
   var commitAt = (path, line) => known.get(path)?.lines.get(line);
-  function blameHTML(file, first, last) {
+  function blameHTML(file, first, last2) {
     const lines = known.get(file.path)?.lines, now = Date.now() / 1e3;
     let html = "";
-    for (let n = first; n <= last; n++) {
+    for (let n = first; n <= last2; n++) {
       const c = lines?.get(n);
       if (!c) {
         html += '<i class="wait"></i>';
@@ -324,10 +324,10 @@
     const file = view.file;
     if (!file || file.path !== path || !view.blame) return;
     for (const [b, el] of blocks) {
-      const first = b * BLOCK + 1, last = Math.min(file.lines.length, first + BLOCK - 1);
-      if (last < from || first > to + 1) continue;
+      const first = b * BLOCK + 1, last2 = Math.min(file.lines.length, first + BLOCK - 1);
+      if (last2 < from || first > to + 1) continue;
       const column = el.querySelector(".blame");
-      if (column) column.innerHTML = blameHTML(file, first, last);
+      if (column) column.innerHTML = blameHTML(file, first, last2);
     }
   }
   async function ask(file, chunk) {
@@ -344,8 +344,8 @@
   function wantBlame(file, fromBlock, toBlock) {
     const k = knownOf(file.path);
     const first = Math.max(0, Math.floor(fromBlock * BLOCK / CHUNK) - 1);
-    const last = Math.min(Math.floor((file.lines.length - 1) / CHUNK), Math.floor((toBlock + 1) * BLOCK / CHUNK) + 1);
-    for (let c = first; c <= last; c++) if (!k.asked.has(c)) ask(file, c);
+    const last2 = Math.min(Math.floor((file.lines.length - 1) / CHUNK), Math.floor((toBlock + 1) * BLOCK / CHUNK) + 1);
+    for (let c = first; c <= last2; c++) if (!k.asked.has(c)) ask(file, c);
   }
   function toggleBlame() {
     blaming.value = !blaming.peek();
@@ -365,6 +365,560 @@
       /* @__PURE__ */ jsx("a", { href: `https://github.com/v8/v8/commit/${commit.hash}`, target: "_blank", rel: "noreferrer", children: "GitHub" })
     ] })
   ] });
+
+  // src/data/stages.ts
+  var STAGES = [
+    ["Parsing", "Do texto à AST e aos escopos", ["src/parsing/scanner.h", "src/parsing/preparser.h", "src/parsing/parser-base.h", "src/parsing/parser.cc", "src/ast/ast.h", "src/ast/scopes.cc"]],
+    ["Ignition", "Gera e interpreta bytecode", ["src/interpreter/bytecodes.h", "src/interpreter/bytecode-generator.cc", "src/interpreter/bytecode-array-builder.cc", "src/interpreter/interpreter-generator.cc"]],
+    ["Sparkplug", "Código nativo direto do bytecode", ["src/baseline/baseline-compiler.cc", "src/baseline/baseline-batch-compiler.cc", "src/baseline/baseline.cc", "src/baseline/bytecode-offset-iterator.cc"]],
+    ["Maglev", "SSA rápido, guiado por feedback", ["src/maglev/maglev-graph-builder.cc", "src/maglev/maglev-ir.h", "src/maglev/maglev-ir.cc", "src/maglev/maglev-compiler.cc", "src/maglev/maglev-regalloc.cc", "src/maglev/maglev-code-generator.cc"]],
+    ["TurboFan", "Otimização pesada, com Turboshaft", ["src/compiler/pipeline.cc", "src/compiler/js-call-reducer.cc", "src/compiler/js-native-context-specialization.cc", "src/compiler/turboshaft/operations.h", "src/compiler/turboshaft/assembler.h", "src/compiler/turboshaft/turbolev-graph-builder.cc"]],
+    ["Objetos", "Maps, propriedades e elementos", ["src/objects/map.h", "src/objects/js-objects.h", "src/objects/js-function.h", "src/objects/shared-function-info.h", "src/objects/elements.cc"]],
+    ["Feedback e ICs", "O que o código aprende rodando", ["src/objects/feedback-vector.h", "src/ic/ic.cc", "src/ic/accessor-assembler.cc", "src/execution/tiering-manager.cc"]],
+    ["Builtins", "Torque, CSA e runtime em C++", ["src/builtins/base.tq", "src/builtins/builtins-definitions.h", "src/builtins/array-map.tq", "src/codegen/code-stub-assembler.cc", "src/runtime/runtime.h"]],
+    ["Heap", "Alocação e coleta de lixo", ["src/heap/heap.cc", "src/heap/scavenger.cc", "src/heap/mark-compact.cc", "src/heap/concurrent-marking.cc"]],
+    ["Deoptimizer", "A volta para o bytecode", ["src/deoptimizer/deoptimizer.cc", "src/deoptimizer/translated-state.cc", "src/deoptimizer/deoptimize-reason.h"]]
+  ];
+  var FAMILIES = [
+    ["Saltos e controle", /^(Jump|Switch|Return|Throw|ReThrow|Suspend|Resume|Abort|ForIn|ForOf|SetPendingMessage|GetIterator)/],
+    ["Chamadas", /^(Call|Construct|Invoke|TailCall|FindNonDefault|GetSuper)/],
+    ["Criação", /^(Create|Clone|GetTemplate|PushContext|PopContext)/],
+    ["Propriedades", /Property|Keyed|Named|Global|Lookup|InArrayLiteral|Element/],
+    ["Carregar e guardar", /^(Lda|Sta|Ldar|Star|Mov|LdaModule|StaModule)/],
+    ["Testes e conversões", /^(Test|To[A-Z]|TypeOf|LogicalNot)/],
+    ["Aritmética e bits", /^(Add|Sub|Mul|Div|Mod|Exp|Bitwise|Shift|Inc|Dec|Negate)/],
+    ["Outros", /./]
+  ];
+  var KNOWN_AS = { "src/interpreter": "Ignition", "src/baseline": "Sparkplug", "src/compiler": "TurboFan", "src/ic": "inline caches", "src/heap": "coleta de lixo" };
+  var JOURNEYS = [
+    ["pessoa.nome", "GetNamedProperty"],
+    ["lista[i]", "GetKeyedProperty"],
+    ["a + b", "Add"],
+    ["a === b", "TestEqualStrict"],
+    ["fn(x)", "CallUndefinedReceiver1"],
+    ["{ x: 1 }", "CreateObjectLiteral"]
+  ];
+  var TIERS = {
+    "Declaração": "O bytecode e os operandos que ele recebe.",
+    "Emissão": "Onde a árvore de sintaxe vira este bytecode.",
+    Ignition: "O interpretador, a primeira vez que o código roda.",
+    Sparkplug: "Traduz o bytecode direto para código de máquina, sem otimizar.",
+    Maglev: "Otimiza rápido, usando os tipos já observados.",
+    TurboFan: "Otimiza a fundo o código mais quente."
+  };
+  var SECTIONS = [
+    ["Compilação", ["parsing", "ast", "interpreter", "baseline", "maglev", "compiler", "compiler/turboshaft", "codegen", "compiler-dispatcher", "deoptimizer"]],
+    ["Execução e memória", ["execution", "objects", "ic", "builtins", "runtime", "heap", "handles", "roots", "snapshot"]],
+    ["Recursos da linguagem", ["regexp", "strings", "numbers", "bigint", "date", "json", "wasm", "torque"]]
+  ];
+  var RAIL = [["scan", "Parsing", "src/parsing"], ["flame", "Ignition", "src/interpreter"], ["plug", "Sparkplug", "src/baseline"], ["train", "Maglev", "src/maglev"], ["fan", "TurboFan", "src/compiler"], ["shaft", "Turboshaft", "src/compiler/turboshaft"], ["back", "Deoptimizer", "src/deoptimizer"], ["cube", "Objetos", "src/objects"], ["slots", "Inline caches", "src/ic"], ["nut", "Builtins", "src/builtins"], ["heap", "Heap", "src/heap"]];
+
+  // src/data/essentials.ts
+  var ESSENTIALS = {
+    "src/parsing": [
+      ["parser.cc", "Monta a AST a partir dos tokens"],
+      ["parser-base.h", "A gramática, comum ao parser e ao preparser"],
+      ["scanner.cc", "Transforma o texto em tokens"],
+      ["preparser.cc", "Passa rápido pelas funções que ainda não rodaram"],
+      ["parsing.cc", "Ponto de entrada da análise"]
+    ],
+    "src/ast": [
+      ["ast.h", "Todos os nós da árvore sintática"],
+      ["scopes.cc", "Resolve variáveis e decide onde cada uma vive"],
+      ["ast-value-factory.h", "Strings e constantes usadas pela AST"],
+      ["variables.h", "O que o V8 sabe sobre cada variável"]
+    ],
+    "src/interpreter": [
+      ["bytecode-generator.cc", "Percorre a AST e gera o bytecode"],
+      ["bytecodes.h", "A lista de todos os bytecodes"],
+      ["interpreter-generator.cc", "O que cada bytecode faz ao rodar"],
+      ["bytecode-array-builder.cc", "Escreve as instruções uma a uma"],
+      ["interpreter-assembler.cc", "As peças usadas pelos handlers"],
+      ["interpreter.cc", "Liga a geração de bytecode ao resto do V8"]
+    ],
+    "src/baseline": [
+      ["baseline-compiler.cc", "Traduz cada bytecode para código nativo"],
+      ["baseline-batch-compiler.cc", "Junta funções para compilar em lote"],
+      ["baseline.cc", "Ponto de entrada do Sparkplug"]
+    ],
+    "src/maglev": [
+      ["maglev-graph-builder.cc", "Lê o bytecode e o feedback e monta o grafo"],
+      ["maglev-ir.h", "Todos os nós do grafo"],
+      ["maglev-ir.cc", "O código de máquina que cada nó gera"],
+      ["maglev-compiler.cc", "Coordena as fases da compilação"],
+      ["maglev-graph-optimizer.cc", "Simplifica o grafo já montado"],
+      ["maglev-regalloc.cc", "Escolhe os registradores"],
+      ["maglev-code-generator.cc", "Emite o código final"]
+    ],
+    "src/compiler": [
+      ["pipeline.cc", "A sequência de fases do TurboFan"],
+      ["js-native-context-specialization.cc", "Usa o feedback para especializar acessos a propriedades"],
+      ["js-call-reducer.cc", "Substitui chamadas a builtins conhecidos"],
+      ["js-inlining.cc", "Coloca o corpo de uma função dentro de outra"],
+      ["bytecode-graph-builder.cc", "Monta o grafo a partir do bytecode"],
+      ["js-heap-broker.cc", "Leitura segura do heap durante a compilação"],
+      ["simplified-lowering.cc", "Escolhe a representação de cada valor"]
+    ],
+    "src/compiler/turboshaft": [
+      ["operations.h", "Todas as operações do grafo"],
+      ["assembler.h", "Como as fases escrevem novas operações"],
+      ["turbolev-graph-builder.cc", "Converte o grafo do Maglev para o Turboshaft"],
+      ["graph.h", "A estrutura do grafo"],
+      ["copying-phase.h", "A base das fases que reescrevem o grafo"],
+      ["machine-optimization-reducer.h", "Simplificações no nível da máquina"]
+    ],
+    "src/codegen": [
+      ["code-stub-assembler.cc", "A biblioteca usada para escrever builtins"],
+      ["compiler.cc", "Decide quando e como compilar uma função"],
+      ["macro-assembler.h", "Instruções de máquina em alto nível"],
+      ["interface-descriptors.h", "Como os argumentos chegam a cada builtin"],
+      ["assembler.h", "A base dos emissores de instruções"]
+    ],
+    "src/deoptimizer": [
+      ["deoptimizer.cc", "Volta do código otimizado para o bytecode"],
+      ["translated-state.cc", "Reconstrói os valores que o otimizador eliminou"],
+      ["deoptimize-reason.h", "Todos os motivos para desotimizar"],
+      ["frame-translation-builder.cc", "Grava como refazer cada frame"]
+    ],
+    "src/execution": [
+      ["isolate.cc", "O estado de uma instância do V8"],
+      ["tiering-manager.cc", "Decide quando uma função sobe de compilador"],
+      ["frames.cc", "Percorre a pilha de chamadas"],
+      ["execution.cc", "Entra em código JavaScript a partir do C++"],
+      ["messages.cc", "Mensagens e pilhas de erro"],
+      ["stack-guard.cc", "Interrupções e limite da pilha"]
+    ],
+    "src/objects": [
+      ["map.h", "A forma de cada objeto (hidden class)"],
+      ["js-objects.cc", "Propriedades e protótipos dos objetos JavaScript"],
+      ["objects.cc", "Operações comuns a todos os objetos"],
+      ["elements.cc", "Como os elementos de arrays são guardados"],
+      ["lookup.cc", "Procura uma propriedade pela cadeia de protótipos"],
+      ["feedback-vector.h", "O que o código aprende enquanto roda"],
+      ["shared-function-info.h", "O que é comum a todas as closures de uma função"],
+      ["js-function.h", "As funções JavaScript"]
+    ],
+    "src/ic": [
+      ["ic.cc", "Aprende com cada acesso e instala o atalho"],
+      ["accessor-assembler.cc", "O caminho rápido de leitura e escrita"],
+      ["handler-configuration.h", "Como um atalho descreve onde está o valor"],
+      ["stub-cache.cc", "Cache global para acessos muito variados"]
+    ],
+    "src/builtins": [
+      ["builtins-definitions.h", "A lista de todos os builtins"],
+      ["base.tq", "Tipos e funções básicas do Torque"],
+      ["builtins-array-gen.cc", "Métodos de Array em CSA"],
+      ["builtins-call-gen.cc", "Como as chamadas são feitas"],
+      ["promise-abstract-operations.tq", "A base das promises"],
+      ["setup-builtins-internal.cc", "Gera todos os builtins"]
+    ],
+    "src/runtime": [
+      ["runtime.h", "A lista de funções do runtime"],
+      ["runtime-compiler.cc", "Pedidos de compilação e desotimização"],
+      ["runtime-object.cc", "Caminho lento das propriedades"],
+      ["runtime-test.cc", "As funções % usadas nos testes"]
+    ],
+    "src/heap": [
+      ["heap.cc", "Coordena a memória e as coletas"],
+      ["scavenger.cc", "Coleta rápida dos objetos novos"],
+      ["mark-compact.cc", "Coleta completa, com compactação"],
+      ["incremental-marking.cc", "Divide a marcação em passos curtos"],
+      ["concurrent-marking.cc", "Marca objetos em outras threads"],
+      ["factory.cc", "Cria os objetos do heap"],
+      ["heap-write-barrier.cc", "Avisa o coletor quando um ponteiro muda"]
+    ],
+    "src/handles": [
+      ["handles.h", "Ponteiros seguros enquanto o coletor move objetos"],
+      ["global-handles.cc", "Referências que sobrevivem ao escopo"]
+    ],
+    "src/snapshot": [
+      ["snapshot.cc", "Carrega o heap inicial já pronto"],
+      ["serializer.cc", "Transforma objetos em bytes"],
+      ["deserializer.cc", "Refaz os objetos a partir dos bytes"],
+      ["code-serializer.cc", "O cache de código"]
+    ],
+    "src/regexp": [
+      ["regexp.cc", "Escolhe como executar cada expressão"],
+      ["regexp-parser.cc", "Lê o padrão"],
+      ["regexp-compiler.cc", "Transforma o padrão em código"],
+      ["regexp-interpreter.cc", "Executa sem gerar código nativo"]
+    ],
+    "src/json": [
+      ["json-parser.cc", "JSON.parse"],
+      ["json-stringifier.cc", "JSON.stringify"]
+    ],
+    "src/wasm": [
+      ["function-body-decoder-impl.h", "Valida e decodifica as funções"],
+      ["module-decoder.cc", "Lê o arquivo .wasm"],
+      ["wasm-engine.cc", "O estado global do WebAssembly"],
+      ["module-compiler.cc", "Organiza a compilação dos módulos"],
+      ["turboshaft-graph-interface.cc", "Leva o WebAssembly ao Turboshaft"],
+      ["module-instantiate.cc", "Cria a instância com seus imports"]
+    ],
+    "src/torque": [
+      ["torque-parser.cc", "A gramática do Torque"],
+      ["implementation-visitor.cc", "Gera o C++ a partir do Torque"],
+      ["torque-compiler.cc", "Ponto de entrada do compilador"]
+    ],
+    "src/api": [
+      ["api.cc", "A implementação da API pública"],
+      ["api-natives.cc", "Cria objetos a partir de templates"]
+    ],
+    "src/d8": [
+      ["d8.cc", "O shell de linha de comando"]
+    ],
+    "src/debug": [
+      ["debug.cc", "Breakpoints e execução passo a passo"],
+      ["debug-interface.cc", "A API usada pelo DevTools"]
+    ],
+    "src/flags": [
+      ["flag-definitions.h", "A lista de todas as flags"]
+    ],
+    "src/sandbox": [
+      ["sandbox.cc", "Reserva a região isolada de memória"],
+      ["external-pointer-table.h", "Ponteiros para fora da sandbox"],
+      ["js-dispatch-table.h", "O código atual de cada função JavaScript"]
+    ],
+    "src/profiler": [
+      ["cpu-profiler.cc", "O perfil de CPU"],
+      ["heap-snapshot-generator.cc", "A foto do heap que o DevTools mostra"]
+    ],
+    "src/init": [
+      ["bootstrapper.cc", "Cria os objetos globais do JavaScript"],
+      ["v8.cc", "Liga e desliga o V8"]
+    ],
+    "src/numbers": [
+      ["conversions.cc", "Converte entre números e texto"],
+      ["math-random.cc", "Math.random"]
+    ],
+    "src/strings": [
+      ["string-builder.cc", "Monta strings longas"],
+      ["unicode.cc", "Codificação de texto"]
+    ],
+    "src/inspector": [
+      ["v8-debugger-agent-impl.cc", "O depurador do DevTools"],
+      ["v8-runtime-agent-impl.cc", "Avalia expressões pelo DevTools"],
+      ["v8-inspector-impl.cc", "Ponto de entrada do inspector"]
+    ],
+    "include": [
+      ["v8-isolate.h", "A instância do V8 vista por quem a usa"],
+      ["v8-local-handle.h", "As referências Local"],
+      ["v8-object.h", "Objetos JavaScript em C++"],
+      ["v8-template.h", "Expõe funções C++ ao JavaScript"],
+      ["v8-script.h", "Compila e roda scripts"]
+    ]
+  };
+
+  // src/ui/format.ts
+  var FOREIGN = /^(arm|arm64|ia32|riscv|loong64|mips64|ppc|s390)$/;
+  var symbolURL = (name, at2) => "/symbol/" + encodeURIComponent(name) + (at2 ? "?" + query(at2) : "");
+  var count = (n, one, many) => `${n.toLocaleString("pt-BR")} ${n === 1 ? one : many}`;
+  var crumbs = (path) => {
+    const parts = path.split("/").filter(Boolean);
+    return ["v8", ...parts.slice(0, -1)].map((p, i) => `<a href="/${i ? escapeHTML(parts.slice(0, i).join("/")) + "/" : ""}">${escapeHTML(p)}</a>`).join("<s>/</s>");
+  };
+
+  // src/ui/icons.tsx
+  var ICONS = {
+    shaft: '<path d="M2.8 2.6 11 5v6l-8.2 2.4zM5.6 3.500v9M8.3 4.3v7.4M11 8h3.7M14.7 6.3v3.4"/>',
+    anchor: '<circle cx="8" cy="3.4" r="1.8"/><path d="M8 5.2v9M5.4 7.8h5.2M2 9.6c.3 2.8 2.7 4.6 6 4.6s5.7-1.8 6-4.6"/>',
+    scan: '<path d="M1.8 5V3.3A1.5 1.5 0 0 1 3.3 1.8H5M11 1.8h1.7a1.5 1.5 0 0 1 1.5 1.5V5M14.2 11v1.7a1.5 1.5 0 0 1-1.5 1.5H11M5 14.2H3.3a1.5 1.5 0 0 1-1.5-1.5V11"/><path d="M4.8 6.4h6.4M4.8 9.6h3.6"/>',
+    folder: '<path d="M1.8 4.2a1.5 1.5 0 0 1 1.5-1.5h2.5a1.5 1.5 0 0 1 1.1.5l.9 1h4.9a1.5 1.5 0 0 1 1.5 1.5v6.1a1.5 1.5 0 0 1-1.5 1.5H3.3a1.5 1.5 0 0 1-1.5-1.5z"/>',
+    unfolded: '<path d="M1.8 11.8V4.2a1.5 1.5 0 0 1 1.5-1.5h2.5a1.5 1.5 0 0 1 1.1.5l.9 1h3.9a1.5 1.5 0 0 1 1.5 1.5V7"/><path d="M4.6 7h9.2a1 1 0 0 1 1 1.3l-1.1 3.9a1.5 1.5 0 0 1-1.4 1.1H2.8a1 1 0 0 1-1-1.3l1.4-4A1.5 1.5 0 0 1 4.6 7z"/>',
+    tree: '<path d="M8 5.2V8M3.8 10.6V8h8.4v2.6"/><circle cx="8" cy="3.4" r="1.9"/><circle cx="3.8" cy="12.5" r="1.9"/><circle cx="12.2" cy="12.5" r="1.9"/>',
+    flame: '<path d="M8.3 1.5c.4 2.6 4.5 4.1 4.5 7.9a4.8 4.8 0 0 1-9.6 0c0-1.8.9-3.2 2-4.1.2 1 .7 1.7 1.4 2 0-2.3.4-4.3 1.7-5.8zM8 14.2a2.2 2.2 0 0 1-2.2-2.2c0-1.2 1.3-1.9 2-3 1.2.9 2.4 1.8 2.4 3A2.2 2.2 0 0 1 8 14.2z"/>',
+    plug: '<path d="M8 1.3v2.5M6.1 3.8h3.8l.7 3.8H5.4zM4 7.6h8v2.7H4zM8 10.3v2.2M10.8 10.3v4.2H7.6"/>',
+    train: '<path d="M4.9 1.7h6.2a1.6 1.6 0 0 1 1.6 1.3l1.2 5.7a2 2 0 0 1-2 2.4H4.1a2 2 0 0 1-2-2.4L3.3 3a1.6 1.6 0 0 1 1.6-1.3z"/><path d="M2.9 6.5h10.2M2.5 14.3h11"/><path class="dot" d="M5 8.8h.01M11 8.8h.01"/>',
+    fan: '<circle cx="8" cy="8" r="6.5"/><g class="spin"><path transform="rotate(0 8 8)" d="M8 6.6C6.9 5.3 7.2 3.5 8.9 2.6"/><path transform="rotate(60 8 8)" d="M8 6.6C6.9 5.3 7.2 3.5 8.9 2.6"/><path transform="rotate(120 8 8)" d="M8 6.6C6.9 5.3 7.2 3.5 8.9 2.6"/><path transform="rotate(180 8 8)" d="M8 6.6C6.9 5.3 7.2 3.5 8.9 2.6"/><path transform="rotate(240 8 8)" d="M8 6.6C6.9 5.3 7.2 3.5 8.9 2.6"/><path transform="rotate(3 8 8)" d="M8 6.6C6.9 5.3 7.2 3.5 8.9 2.6"/></g><circle class="solid" cx="8" cy="8" r="1.3"/>',
+    cube: '<path d="M8 1.5 13.8 4.7v6.6L8 14.5l-5.8-3.2V4.7z"/><path d="M2.4 4.8 8 8l5.6-3.2M8 8v6.3"/>',
+    slots: '<rect class="solid" x="2" y="2" width="5" height="5" rx="1.3"/><rect x="9" y="2" width="5" height="5" rx="1.3"/><rect x="2" y="9" width="5" height="5" rx="1.3"/><rect x="9" y="9" width="5" height="5" rx="1.3"/>',
+    nut: '<path d="M4.9 2.5h6.2L14.3 8l-3.2 5.5H4.9L1.7 8z"/><circle cx="8" cy="8" r="2.3"/>',
+    heap: '<rect x="1.8" y="8.8" width="5.7" height="5.2" rx="1.2"/><rect x="8.5" y="8.8" width="5.7" height="5.2" rx="1.2"/><rect x="5.2" y="2.4" width="5.7" height="5.2" rx="1.2"/>',
+    back: '<path d="M5.8 2.8 2.5 6.1l3.3 3.3M2.8 6.1h6.9a3.7 3.7 0 0 1 0 7.4H5.5"/>',
+    flask: '<path d="M6.3 1.8v4.4l-3.7 6a1.4 1.4 0 0 0 1.2 2.1h8.4a1.4 1.4 0 0 0 1.2-2.1l-3.7-6V1.8"/><path d="M5 1.8h6M4.3 10h7.4"/>',
+    star: '<path d="M10 2.5v6.5M7.2 4.1l5.6 3.3M12.8 4.1 7.2 7.4"/><circle cx="3.8" cy="12.3" r="1.3"/>',
+    tq: '<path d="M8 1.3 13.8 4.6v6.8L8 14.7 2.2 11.4V4.6z"/><path d="M5.8 6h4.4M8 6v4.6"/>',
+    md: '<path d="M1.8 11.5v-7L4.5 8l2.7-3.5v7M11.8 4.5v6.3M9.5 8.7l2.3 2.5 2.3-2.5"/>',
+    json: '<path d="M6 2.5c-2 0-2 1.2-2 2.7S3.5 8 2 8c1.5 0 2 1.2 2 2.8s0 2.7 2 2.7M10 2.5c2 0 2 1.2 2 2.7S12.5 8 14 8c-1.5 0-2 1.2-2 2.8s0 2.7-2 2.7"/>',
+    sh: '<path d="M2.5 4 6.5 8l-4 4M8.5 12.5h5"/>',
+    wasm: '<path d="M2 2h3.9a2.1 2.1 0 0 0 4.2 0H14v12H2z"/><path d="M4.2 8l.9 3.6L6.2 8.5l1.1 3.1.9-3.6M9.8 11.6 11 8l1.2 3.6"/>',
+    play: '<circle cx="8" cy="8" r="6.3"/><path class="solid" d="M6.7 5.3v5.4L11 8z"/>',
+    gear: '<circle cx="8" cy="8" r="4.3"/><circle cx="8" cy="8" r="1.5"/><path d="M8 1.5v2.2M8 12.3v2.2M1.5 8h2.2M12.3 8h2.2M3.4 3.4 5 5M11 11l1.6 1.6M12.6 3.4 11 5M5 11l-1.6 1.6"/>',
+    code: '<path d="M4.6 4.2 1.7 8l2.9 3.8M11.4 4.2 14.3 8l-2.9 3.8"/><path d="M9.2 3 6.8 13"/>',
+    split: '<path d="M5 8h1.5l4-4M6.5 8l4 4"/><circle cx="3.2" cy="8" r="1.7"/><circle cx="12" cy="3.5" r="1.7"/><circle cx="12" cy="12.5" r="1.7"/>',
+    chain: '<path d="M7 4.7l1.5-1.5a3 3 0 0 1 4.3 4.3L11.3 9"/><path d="M9 11.3l-1.5 1.5a3 3 0 0 1-4.3-4.3L4.7 7"/><path d="M6.3 9.7l3.4-3.4"/>',
+    quote: '<path d="M6.3 3.7C3.8 4.7 2.3 6.5 2.3 9.3v2.9h4V8.6H2.4M13.7 3.7c-2.5 1-4 2.8-4 5.6v2.9h4V8.6H9.8"/>',
+    hash: '<path d="M6.3 2 4.7 14M11.3 2 9.7 14"/><path d="M2.5 5.7h11.5M2 10.3h11.5"/>',
+    date: '<rect x="1.9" y="3" width="12.2" height="11.2" rx="1.8"/><path d="M1.9 6.7h12.2M5 1.5v3M11 1.5v3"/>',
+    photo: '<path d="M5.4 2.7h5.2l1 1.7h1.2a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H3.2a1.5 1.5 0 0 1-1.5-1.5v-6a1.5 1.5 0 0 1 1.5-1.5h1.2z"/><circle cx="8" cy="8.7" r="2.5"/>',
+    shield: '<path d="M8 1.5 13.5 3.6v3.9c0 3.4-2.2 5.8-5.5 7-3.3-1.2-5.5-3.6-5.5-7V3.6z"/><path d="M5.6 7.9l1.7 1.7 3.1-3.3"/>',
+    bug: '<path d="M5 6.3h6v4a3 3 0 0 1-6 0zM5.7 6.3V5.2a2.3 2.3 0 0 1 4.6 0v1.1M5 7.7 2.3 6.2M11 7.7l2.7-1.5M5 10H2M11 10h3M5.6 12.2l-2.3 1.7M10.4 12.2l2.3 1.7"/>',
+    lens: '<circle cx="7" cy="7" r="4.7"/><path d="M10.5 10.5l3.7 3.7"/>',
+    pulse: '<path d="M1.2 8.5h2.6L6 3l3.5 10 2-4.5h3.3"/>',
+    chart: '<path d="M3 13.5V8.5M8 13.5v-11M13 13.5v-7"/>',
+    flag: '<path d="M3.3 14.5v-12h9.4l-2 3.2 2 3.2H3.3"/>',
+    zone: '<path d="M2.3 5V2.3H5M11 2.3h2.7V5M13.7 11v2.7H11M5 13.7H2.3V11M5.8 5.8h4.4v4.4H5.8z"/>',
+    door: '<path d="M8 2h4.5a1.3 1.3 0 0 1 1.3 1.3v9.4a1.3 1.3 0 0 1-1.3 1.3H8M2 8h7.5M6.5 5l3 3-3 3"/>',
+    bytes: '<path d="M2 3.5h3.5M9 3.5h5M2 8h7M12.5 8H14M2 12.5h2M7.5 12.5H14"/>',
+    up: '<path d="M13 13H8.5a3 3 0 0 1-3-3V3.3M2.3 6.5l3.2-3.2 3.2 3.2"/>',
+    pair: '<path d="M10.3 1.5H7a1.3 1.3 0 0 0-1.3 1.3v7a1.3 1.3 0 0 0 1.3 1.3h5.4a1.3 1.3 0 0 0 1.3-1.3V4.9zM10.3 1.5v3.4h3.4M5.7 4.8H3.9a1.3 1.3 0 0 0-1.3 1.3v7.1a1.3 1.3 0 0 0 1.3 1.3h5.4a1.3 1.3 0 0 0 1.3-1.3v-2.1"/>',
+    cols: '<path d="M2 3.5h4.5M9.5 3.5H14M2 8h4.5M9.5 8H14M2 12.5h4.5M9.5 12.5H14"/>',
+    files: '<path d="M2 3h5M9.5 8H14M9.5 13H14"/><path d="M4 5.5V13h3M4 8h3"/>',
+    page: '<path d="M9.2 1.8H4.6a1.3 1.3 0 0 0-1.3 1.3v9.8a1.3 1.3 0 0 0 1.3 1.3h6.8a1.3 1.3 0 0 0 1.3-1.3V5.3zM9.2 1.8v3.5h3.5"/>',
+    rows: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>',
+    text: '<path d="M2.5 4h11M2.5 8h7M2.5 12h9"/>'
+  };
+  var FOLDER_ICONS = { "src/parsing": "scan", "src/ast": "tree", "src/interpreter": "flame", "src/baseline": "plug", "src/maglev": "train", "src/compiler": "fan", "src/compiler/turboshaft": "shaft", "src/objects": "cube", "src/ic": "slots", "src/builtins": "nut", "src/heap": "heap", "src/deoptimizer": "back", "src/torque": "tq", "src/wasm": "wasm", "src/regexp": "star", test: "flask", testing: "flask", "src/execution": "play", "src/runtime": "gear", "src/codegen": "code", "src/compiler-dispatcher": "split", "src/tasks": "split", "src/handles": "chain", "src/strings": "quote", "src/numbers": "hash", "src/bigint": "hash", "src/date": "date", "src/json": "json", "src/snapshot": "photo", "src/sandbox": "shield", "src/trap-handler": "shield", "src/debug": "bug", "src/inspector": "lens", "src/tracing": "pulse", "src/diagnostics": "pulse", "src/profiler": "chart", "src/libsampler": "chart", "src/logging": "text", "src/flags": "flag", "src/zone": "zone", "src/api": "door", include: "door", "src/d8": "sh", "src/roots": "anchor", "src/init": "play", tools: "gear", docs: "md" };
+  var FILE_ICONS = { md: "md", json: "json", yaml: "json", yml: "json", sh: "sh", gn: "gear", gni: "gear", bazel: "gear", wasm: "wasm" };
+  var icon = (name) => `<svg class="icon i-${name}" viewBox="0 0 16 16">${ICONS[name]}</svg>`;
+  var fileIcon = (path) => icon(FILE_ICONS[/\.(\w+)$/.exec(path)?.[1].toLowerCase() ?? ""] || "page");
+  var Icon = ({ name }) => raw(icon(name));
+  var FileIcon = ({ path }) => raw(fileIcon(path));
+  var placeIcon = (path) => {
+    for (let p = path; p; p = p.slice(0, Math.max(0, p.lastIndexOf("/")))) if (FOLDER_ICONS[p]) return icon(FOLDER_ICONS[p]);
+    return icon("folder");
+  };
+
+  // src/ui/names.tsx
+  var TINTS = { cc: "cc", cpp: "cc", c: "cc", h: "h", tq: "tq" };
+  var tintOf = (name) => TINTS[name.slice(name.lastIndexOf(".") + 1)] || "other";
+  var extLinks = (files, but = "") => files.filter((f) => f[1] !== but).map(([ext, p]) => `<a class="ext-${tintOf(p)}" href="${urlOf(p)}">${ext}</a>`).join("");
+  var tinted = (name) => {
+    const dot = name.lastIndexOf(".");
+    return dot > 0 ? `${escapeHTML(name.slice(0, dot))}<i class="ext-${tintOf(name)}">${escapeHTML(name.slice(dot))}</i>` : escapeHTML(name);
+  };
+  var prefixed = (label, path) => {
+    const prefix = baseName(dirName(path).slice(0, -1)) + "-";
+    return label.startsWith(prefix) ? `<em>${escapeHTML(prefix)}</em>${tinted(label.slice(prefix.length))}` : tinted(label);
+  };
+  var Tinted = ({ name }) => {
+    const dot = name.lastIndexOf(".");
+    return dot > 0 ? /* @__PURE__ */ jsxs(Fragment, { children: [
+      name.slice(0, dot),
+      /* @__PURE__ */ jsx("i", { class: `ext-${tintOf(name)}`, children: name.slice(dot) })
+    ] }) : /* @__PURE__ */ jsx(Fragment, { children: name });
+  };
+  var ExtLinks = ({ files, but = "" }) => /* @__PURE__ */ jsx(Fragment, { children: files.filter((f) => f[1] !== but).map(([ext, p]) => /* @__PURE__ */ jsx("a", { class: `ext-${tintOf(p)}`, href: urlOf(p), children: ext })) });
+
+  // src/model/match.ts
+  function scoreFile(q, i) {
+    const path = repo.files[i], low = repo.lower[i];
+    if (q.length > low.length) return -1;
+    const at2 = low.lastIndexOf(q), base = low.lastIndexOf("/") + 1;
+    let n = -path.length / 4 + (low.startsWith("src/") || low.startsWith("include/") ? 60 : 0) - (low.startsWith("test/") ? 60 : 0);
+    if (/(^|[/_.-])(arm|arm64|ia32|riscv|riscv32|riscv64|loong64|mips64|ppc|s390)([/_.-]|$)/.test(low)) n -= 30;
+    if (at2 >= 0) return n + 400 + (at2 === base ? 200 : at2 > base ? 100 : 0);
+    let j = q.length - 1, last2 = -2;
+    for (let k = low.length - 1; k >= 0 && j >= 0; k--) {
+      if (low[k] !== q[j]) continue;
+      n += k === base || /[/_.-]/.test(low[k - 1]) ? 14 : last2 === k + 1 ? 8 : -4;
+      last2 = k;
+      j--;
+    }
+    return j >= 0 || n < 40 ? -1 : n + 100;
+  }
+  function rankFiles(q) {
+    const hits = [], loose = [];
+    q = q.toLowerCase().replace(/\s+/g, "");
+    for (let i = 0; i < repo.files.length; i++) {
+      const n = scoreFile(q, i);
+      if (n >= 0) (repo.lower[i].includes(q) ? hits : loose).push([n, repo.files[i]]);
+    }
+    return [q, (hits.length ? hits : loose).sort((a, b) => b[0] - a[0])];
+  }
+  async function matchFiles(name) {
+    const [q, hits] = rankFiles(name), asked4 = $("q").value.trim();
+    const work = Promise.all([...new Set(hits.slice(0, 300).map(([, path]) => dirName(path).slice(0, -1)))].slice(0, 8).map(weigh));
+    if (!await soon(work, 150)) work.then(() => {
+      if (location.pathname === "/search" && $("q").value.trim() === asked4) runSearch(results.chosen);
+    });
+    const full = ([n, path]) => n + (stemOf(path).toLowerCase() === q || baseName(path).toLowerCase() === q ? 400 : 0) + (essentials.has(path) ? 160 : Math.max(-2, weights.get(path) ?? 0) * 8);
+    return hits.map((x) => [full(x), x[1]]).sort((a, b) => b[0] - a[0]).map(([, path]) => path);
+  }
+  var subsystem = (q) => {
+    const low = q.toLowerCase().replace(/^src\/|\/$/g, "");
+    if (low.length < 3) return "";
+    const names = (dir) => [baseName(dir), KNOWN_AS[dir] || ""].map((x) => x.toLowerCase());
+    return Object.keys(ESSENTIALS).find((dir) => names(dir).includes(low)) || Object.keys(ESSENTIALS).find((dir) => names(dir).some((x) => x.startsWith(low) && low.length > x.length * 0.6)) || "";
+  };
+
+  // src/ui/list.ts
+  var List = class {
+    constructor(host, height, draw3, pick2) {
+      this.host = host;
+      this.height = height;
+      this.draw = draw3;
+      this.pick = pick2;
+      host.classList.add("list");
+      host.tabIndex = 0;
+      this.inner = host.appendChild(document.createElement("div"));
+      host.addEventListener("scroll", () => this.render(), { passive: true });
+      new ResizeObserver(() => this.render(true)).observe(host);
+      host.addEventListener("click", (e) => {
+        const i = this.indexOf(e.target);
+        if (i >= 0) this.pick(this.items[i], e, i);
+      });
+      host.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          this.move(e.key === "ArrowDown" ? 1 : -1);
+        } else if (e.key === "Enter" && this.items[this.active]) {
+          this.pick(this.items[this.active], e, this.active);
+        }
+      });
+    }
+    host;
+    height;
+    draw;
+    pick;
+    items = [];
+    active = -1;
+    from = 0;
+    to = 0;
+    inner;
+    pad;
+    indexOf(el) {
+      const row = closest(el instanceof Element ? el : null, ".row");
+      return row ? +row.dataset.i : -1;
+    }
+    set(items, active = -1, keepScroll = false) {
+      this.items = items;
+      this.active = active;
+      this.inner.style.height = items.length * this.height + "px";
+      if (!keepScroll) this.host.scrollTop = 0;
+      this.render(true);
+    }
+    render(force = false) {
+      const h = this.host.clientHeight;
+      if (!h) return;
+      const from = Math.max(0, Math.floor(this.host.scrollTop / this.height) - 8);
+      const to = Math.min(this.items.length, Math.ceil((this.host.scrollTop + h) / this.height) + 8);
+      if (!force && from === this.from && to === this.to) return;
+      this.from = from;
+      this.to = to;
+      let html = "";
+      for (let i = from; i < to; i++) {
+        const [cls, body, title2] = this.draw(this.items[i], i);
+        html += `<div class="row ${cls}${i === this.active ? " on" : ""}" data-i="${i}" title="${escapeHTML(title2 || "")}" style="top:${i * this.height}px;height:${this.height}px">${body}</div>`;
+      }
+      this.inner.innerHTML = html;
+    }
+    move(d) {
+      const i = this.active + d;
+      if (!this.items[i]) return;
+      this.activate(i);
+    }
+    activate(i, center = false) {
+      this.active = i;
+      const top = i * this.height, h = this.host.clientHeight, at2 = this.host.scrollTop, pad = this.pad?.(i) || 0;
+      if (top < at2 + pad || top + this.height > at2 + h) {
+        this.host.scrollTop = center ? top - h / 2 : top < at2 + pad ? top - pad : top + this.height - h;
+      }
+      this.render(true);
+    }
+  };
+
+  // src/reader/outline.ts
+  var outline = new List($("outline"), 28, (s) => [
+    s.decl ? "decl" : /^(class|struct|torque (class|struct|shape))$/.test(s.kind) ? "type" : "",
+    `<span style="padding-left:${s.depth * 12}px">${escapeHTML(s.name)}</span>` + (s.end > s.line ? `<em style="width:${Math.min(56, Math.round(Math.sqrt(s.end - s.line) * 4))}px"></em>` : ""),
+    `${s.scope ? s.scope + "::" : ""}${s.name}, linha ${s.line}${s.end > s.line ? `, ${s.end - s.line + 1} linhas` : ""}`
+  ], (s) => goLine(s.line));
+  function entriesOf(file) {
+    if (file.entries) return file.entries;
+    const open2 = [];
+    return file.entries = file.outline.filter((s) => s.kind !== "namespace").map((s) => {
+      while (open2.length && open2[open2.length - 1].end < s.line) open2.pop();
+      const last2 = s.scope.split("::").pop() ?? "";
+      const entry = { ...s, depth: Math.min(open2.length, 4), owner: !open2.length && /^[A-Z]/.test(last2) ? last2 : "" };
+      if (s.end > s.line) open2.push(s);
+      return entry;
+    });
+  }
+  function drawOutline() {
+    const { file } = view;
+    if (!file) return;
+    const q = $("outline-filter").value.toLowerCase();
+    const entries = entriesOf(file);
+    outline.set(q ? entries.filter((s) => `${s.owner}::${s.name}`.toLowerCase().includes(q)).map((s) => ({ ...s, depth: 0 })) : entries);
+    followOutline();
+  }
+  function followOutline() {
+    if (!view.file || $("outline-filter").value) return;
+    const top = (scrolled() + (innerHeight - HEAD) * 0.3) / LINE + 2, items = outline.items;
+    let lo = 0, hi = items.length;
+    while (lo < hi) {
+      const mid = lo + hi >> 1;
+      if (items[mid].line <= top) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo - 1 !== outline.active && lo) outline.activate(lo - 1, true);
+    const s = items[lo - 1];
+    enclosing.value = s;
+    markTiers(s && /^Visit[A-Z]/.test(s.name) ? s.name.slice(5) : s?.kind === "handler" ? s.name : "");
+  }
+  function listenToOutline() {
+    $("outline-filter").addEventListener("input", drawOutline);
+  }
+
+  // src/search/locator.ts
+  var CITED = /([\w./+-]+\.(?:cc|cpp|c|h|tq|js|mjs|py|gn|gni|md))(?::|#L|\(|\s+(?:linha\s+|line\s+|L)?)(\d+)(?:-L?(\d+))?/;
+  function locator(q) {
+    const inner = /^([^\s@]*)@([\w~:$]*)$/.exec(q);
+    if (inner) return { name: inner[1], inner: inner[2] };
+    let m = /^([^\s:#@()]*)(?::|#L?)(\d*)(?:-L?(\d*)|:\d*)?:?$/.exec(q);
+    if (m && !m[2] && m[1] && !m[1].includes(".")) m = null;
+    m ||= CITED.exec(q);
+    return m && { name: m[1], line: +m[2] || 0, end: +m[3] || 0 };
+  }
+  var lastFile = () => recent().find((p) => repo.set.has(p));
+  async function filesNamed(name) {
+    if (!name) {
+      const last2 = lastFile();
+      return last2 ? [last2] : [];
+    }
+    const parts = name.split("/").filter((x) => x && x !== "." && x !== "..");
+    if (parts.length > 1) for (let i = 0; i < parts.length; i++) {
+      const path = parts.slice(i).join("/");
+      if (repo.set.has(path)) return [path];
+    }
+    return (await matchFiles(parts.join("/"))).slice(0, 10);
+  }
+  function foldersNamed(name, limit) {
+    const q = name.toLowerCase().replace(/^\/|\/$/g, "");
+    return q.length < 2 ? [] : [...dirs().keys()].filter((d) => d && (q.includes("/") ? `/${d}`.includes("/" + q) : baseName(d).startsWith(q))).sort((a, b) => +b.startsWith("src") - +a.startsWith("src") || a.length - b.length).slice(0, limit).map((d) => ({ icon: icon(FOLDER_ICONS[d] || "folder"), href: `/${d}/`, name: baseName(d) + "/", note: dirName(d).slice(0, -1) }));
+  }
+  function innerChoices(file, q) {
+    const low = q.toLowerCase(), full = (s) => `${s.scope}::${s.name}`.toLowerCase();
+    const list = entriesOf(file).filter((s) => full(s).includes(low));
+    if (low) list.sort((a, b) => +b.name.toLowerCase().startsWith(low) - +a.name.toLowerCase().startsWith(low));
+    return list.slice(0, 200).map((s) => ({ icon: symbolIcon(s.kind), href: urlOf(file.path, s.line), name: s.name, note: `${s.owner ? s.owner + ", " : ""}linha ${s.line}` }));
+  }
+
+  // src/search/peek.ts
+  var peeked = 0;
+  async function peek(a) {
+    const host = $("peek"), turn = ++peeked;
+    if (!host) return;
+    if (!a) return host.replaceChildren();
+    const path = decodeURIComponent(a.pathname).slice(1), range = /^#L(\d+)(?:-L(\d+))?/.exec(a.hash);
+    if (path.endsWith("/")) {
+      const d = dirs().get(path.slice(0, -1));
+      if (!d) return host.replaceChildren();
+      host.innerHTML = `<p><b>${escapeHTML(path.slice(0, -1))}</b><span>${count(sizeOf(path.slice(0, -1)), "arquivo", "arquivos")}</span></p><ul>${d.dirs.map((x) => `<li><a href="/${escapeHTML(x)}/">${icon(FOLDER_ICONS[x] || "folder")}${escapeHTML(baseName(x))}</a></li>`).join("")}${familiesOf(d.files).map((x) => `<li><a href="${urlOf(x.path)}">${x.files.length > 1 ? icon("pair") : fileIcon(x.path)}${escapeHTML(x.label)}</a></li>`).slice(0, 60).join("")}</ul>`;
+      return;
+    }
+    const file = await loaded(path).catch(() => null);
+    if (!file || turn !== peeked || !host.isConnected) return;
+    const total = file.lines.length, line = Math.min(+(range?.[1] ?? 1) || 1, total), end = Math.min(+(range?.[2] ?? line) || line, total);
+    const start = range ? line - 8 : (entriesOf(file).find((s) => s.kind !== "macro")?.line || 1) - 3;
+    const from = Math.max(1, Math.min(start, total - 26)), to = Math.min(total, from + 26);
+    const at2 = range && entriesOf(file).findLast((s) => s.line <= line && s.end >= line && s.end > s.line);
+    host.innerHTML = `<p><b>${escapeHTML(at2?.name || baseName(path))}</b><span>${!range ? count(total, "linha", "linhas") : `${+range[1] > total ? "o arquivo termina na linha" : "linha"} ${line.toLocaleString("pt-BR")} de ${total.toLocaleString("pt-BR")}`}</span></p><pre>${Array.from({ length: to - from + 1 }, (_, i) => {
+      const n = from + i, start2 = lineStart(file, n);
+      return `<a href="${urlOf(path, n)}"${range && n >= line && n <= end ? ' class="aim"' : ""}><span>${n}</span>${paint(file, start2, start2 + lineText(file, n).length)}</a>`;
+    }).join("")}</pre>`;
+  }
 
   // src/data/cpp.ts
   var CPP = "https://en.cppreference.com/w/cpp/";
@@ -735,558 +1289,750 @@
     /* @__PURE__ */ jsx("p", { children: /* @__PURE__ */ jsx("a", { href: lesson2.ref, target: "_blank", rel: "noreferrer", children: "cppreference" }) })
   ] });
 
-  // src/data/stages.ts
-  var STAGES = [
-    ["Parsing", "Do texto à AST e aos escopos", ["src/parsing/scanner.h", "src/parsing/preparser.h", "src/parsing/parser-base.h", "src/parsing/parser.cc", "src/ast/ast.h", "src/ast/scopes.cc"]],
-    ["Ignition", "Gera e interpreta bytecode", ["src/interpreter/bytecodes.h", "src/interpreter/bytecode-generator.cc", "src/interpreter/bytecode-array-builder.cc", "src/interpreter/interpreter-generator.cc"]],
-    ["Sparkplug", "Código nativo direto do bytecode", ["src/baseline/baseline-compiler.cc", "src/baseline/baseline-batch-compiler.cc", "src/baseline/baseline.cc", "src/baseline/bytecode-offset-iterator.cc"]],
-    ["Maglev", "SSA rápido, guiado por feedback", ["src/maglev/maglev-graph-builder.cc", "src/maglev/maglev-ir.h", "src/maglev/maglev-ir.cc", "src/maglev/maglev-compiler.cc", "src/maglev/maglev-regalloc.cc", "src/maglev/maglev-code-generator.cc"]],
-    ["TurboFan", "Otimização pesada, com Turboshaft", ["src/compiler/pipeline.cc", "src/compiler/js-call-reducer.cc", "src/compiler/js-native-context-specialization.cc", "src/compiler/turboshaft/operations.h", "src/compiler/turboshaft/assembler.h", "src/compiler/turboshaft/turbolev-graph-builder.cc"]],
-    ["Objetos", "Maps, propriedades e elementos", ["src/objects/map.h", "src/objects/js-objects.h", "src/objects/js-function.h", "src/objects/shared-function-info.h", "src/objects/elements.cc"]],
-    ["Feedback e ICs", "O que o código aprende rodando", ["src/objects/feedback-vector.h", "src/ic/ic.cc", "src/ic/accessor-assembler.cc", "src/execution/tiering-manager.cc"]],
-    ["Builtins", "Torque, CSA e runtime em C++", ["src/builtins/base.tq", "src/builtins/builtins-definitions.h", "src/builtins/array-map.tq", "src/codegen/code-stub-assembler.cc", "src/runtime/runtime.h"]],
-    ["Heap", "Alocação e coleta de lixo", ["src/heap/heap.cc", "src/heap/scavenger.cc", "src/heap/mark-compact.cc", "src/heap/concurrent-marking.cc"]],
-    ["Deoptimizer", "A volta para o bytecode", ["src/deoptimizer/deoptimizer.cc", "src/deoptimizer/translated-state.cc", "src/deoptimizer/deoptimize-reason.h"]]
-  ];
-  var FAMILIES = [
-    ["Saltos e controle", /^(Jump|Switch|Return|Throw|ReThrow|Suspend|Resume|Abort|ForIn|ForOf|SetPendingMessage|GetIterator)/],
-    ["Chamadas", /^(Call|Construct|Invoke|TailCall|FindNonDefault|GetSuper)/],
-    ["Criação", /^(Create|Clone|GetTemplate|PushContext|PopContext)/],
-    ["Propriedades", /Property|Keyed|Named|Global|Lookup|InArrayLiteral|Element/],
-    ["Carregar e guardar", /^(Lda|Sta|Ldar|Star|Mov|LdaModule|StaModule)/],
-    ["Testes e conversões", /^(Test|To[A-Z]|TypeOf|LogicalNot)/],
-    ["Aritmética e bits", /^(Add|Sub|Mul|Div|Mod|Exp|Bitwise|Shift|Inc|Dec|Negate)/],
-    ["Outros", /./]
-  ];
-  var KNOWN_AS = { "src/interpreter": "Ignition", "src/baseline": "Sparkplug", "src/compiler": "TurboFan", "src/ic": "inline caches", "src/heap": "coleta de lixo" };
-  var JOURNEYS = [
-    ["pessoa.nome", "GetNamedProperty"],
-    ["lista[i]", "GetKeyedProperty"],
-    ["a + b", "Add"],
-    ["a === b", "TestEqualStrict"],
-    ["fn(x)", "CallUndefinedReceiver1"],
-    ["{ x: 1 }", "CreateObjectLiteral"]
-  ];
-  var TIERS = {
-    "Declaração": "O bytecode e os operandos que ele recebe.",
-    "Emissão": "Onde a árvore de sintaxe vira este bytecode.",
-    Ignition: "O interpretador, a primeira vez que o código roda.",
-    Sparkplug: "Traduz o bytecode direto para código de máquina, sem otimizar.",
-    Maglev: "Otimiza rápido, usando os tipos já observados.",
-    TurboFan: "Otimiza a fundo o código mais quente."
-  };
-  var SECTIONS = [
-    ["Compilação", ["parsing", "ast", "interpreter", "baseline", "maglev", "compiler", "compiler/turboshaft", "codegen", "compiler-dispatcher", "deoptimizer"]],
-    ["Execução e memória", ["execution", "objects", "ic", "builtins", "runtime", "heap", "handles", "roots", "snapshot"]],
-    ["Recursos da linguagem", ["regexp", "strings", "numbers", "bigint", "date", "json", "wasm", "torque"]]
-  ];
-  var RAIL = [["scan", "Parsing", "src/parsing"], ["flame", "Ignition", "src/interpreter"], ["plug", "Sparkplug", "src/baseline"], ["train", "Maglev", "src/maglev"], ["fan", "TurboFan", "src/compiler"], ["shaft", "Turboshaft", "src/compiler/turboshaft"], ["back", "Deoptimizer", "src/deoptimizer"], ["cube", "Objetos", "src/objects"], ["slots", "Inline caches", "src/ic"], ["nut", "Builtins", "src/builtins"], ["heap", "Heap", "src/heap"]];
-
-  // src/data/essentials.ts
-  var ESSENTIALS = {
-    "src/parsing": [
-      ["parser.cc", "Monta a AST a partir dos tokens"],
-      ["parser-base.h", "A gramática, comum ao parser e ao preparser"],
-      ["scanner.cc", "Transforma o texto em tokens"],
-      ["preparser.cc", "Passa rápido pelas funções que ainda não rodaram"],
-      ["parsing.cc", "Ponto de entrada da análise"]
-    ],
-    "src/ast": [
-      ["ast.h", "Todos os nós da árvore sintática"],
-      ["scopes.cc", "Resolve variáveis e decide onde cada uma vive"],
-      ["ast-value-factory.h", "Strings e constantes usadas pela AST"],
-      ["variables.h", "O que o V8 sabe sobre cada variável"]
-    ],
-    "src/interpreter": [
-      ["bytecode-generator.cc", "Percorre a AST e gera o bytecode"],
-      ["bytecodes.h", "A lista de todos os bytecodes"],
-      ["interpreter-generator.cc", "O que cada bytecode faz ao rodar"],
-      ["bytecode-array-builder.cc", "Escreve as instruções uma a uma"],
-      ["interpreter-assembler.cc", "As peças usadas pelos handlers"],
-      ["interpreter.cc", "Liga a geração de bytecode ao resto do V8"]
-    ],
-    "src/baseline": [
-      ["baseline-compiler.cc", "Traduz cada bytecode para código nativo"],
-      ["baseline-batch-compiler.cc", "Junta funções para compilar em lote"],
-      ["baseline.cc", "Ponto de entrada do Sparkplug"]
-    ],
-    "src/maglev": [
-      ["maglev-graph-builder.cc", "Lê o bytecode e o feedback e monta o grafo"],
-      ["maglev-ir.h", "Todos os nós do grafo"],
-      ["maglev-ir.cc", "O código de máquina que cada nó gera"],
-      ["maglev-compiler.cc", "Coordena as fases da compilação"],
-      ["maglev-graph-optimizer.cc", "Simplifica o grafo já montado"],
-      ["maglev-regalloc.cc", "Escolhe os registradores"],
-      ["maglev-code-generator.cc", "Emite o código final"]
-    ],
-    "src/compiler": [
-      ["pipeline.cc", "A sequência de fases do TurboFan"],
-      ["js-native-context-specialization.cc", "Usa o feedback para especializar acessos a propriedades"],
-      ["js-call-reducer.cc", "Substitui chamadas a builtins conhecidos"],
-      ["js-inlining.cc", "Coloca o corpo de uma função dentro de outra"],
-      ["bytecode-graph-builder.cc", "Monta o grafo a partir do bytecode"],
-      ["js-heap-broker.cc", "Leitura segura do heap durante a compilação"],
-      ["simplified-lowering.cc", "Escolhe a representação de cada valor"]
-    ],
-    "src/compiler/turboshaft": [
-      ["operations.h", "Todas as operações do grafo"],
-      ["assembler.h", "Como as fases escrevem novas operações"],
-      ["turbolev-graph-builder.cc", "Converte o grafo do Maglev para o Turboshaft"],
-      ["graph.h", "A estrutura do grafo"],
-      ["copying-phase.h", "A base das fases que reescrevem o grafo"],
-      ["machine-optimization-reducer.h", "Simplificações no nível da máquina"]
-    ],
-    "src/codegen": [
-      ["code-stub-assembler.cc", "A biblioteca usada para escrever builtins"],
-      ["compiler.cc", "Decide quando e como compilar uma função"],
-      ["macro-assembler.h", "Instruções de máquina em alto nível"],
-      ["interface-descriptors.h", "Como os argumentos chegam a cada builtin"],
-      ["assembler.h", "A base dos emissores de instruções"]
-    ],
-    "src/deoptimizer": [
-      ["deoptimizer.cc", "Volta do código otimizado para o bytecode"],
-      ["translated-state.cc", "Reconstrói os valores que o otimizador eliminou"],
-      ["deoptimize-reason.h", "Todos os motivos para desotimizar"],
-      ["frame-translation-builder.cc", "Grava como refazer cada frame"]
-    ],
-    "src/execution": [
-      ["isolate.cc", "O estado de uma instância do V8"],
-      ["tiering-manager.cc", "Decide quando uma função sobe de compilador"],
-      ["frames.cc", "Percorre a pilha de chamadas"],
-      ["execution.cc", "Entra em código JavaScript a partir do C++"],
-      ["messages.cc", "Mensagens e pilhas de erro"],
-      ["stack-guard.cc", "Interrupções e limite da pilha"]
-    ],
-    "src/objects": [
-      ["map.h", "A forma de cada objeto (hidden class)"],
-      ["js-objects.cc", "Propriedades e protótipos dos objetos JavaScript"],
-      ["objects.cc", "Operações comuns a todos os objetos"],
-      ["elements.cc", "Como os elementos de arrays são guardados"],
-      ["lookup.cc", "Procura uma propriedade pela cadeia de protótipos"],
-      ["feedback-vector.h", "O que o código aprende enquanto roda"],
-      ["shared-function-info.h", "O que é comum a todas as closures de uma função"],
-      ["js-function.h", "As funções JavaScript"]
-    ],
-    "src/ic": [
-      ["ic.cc", "Aprende com cada acesso e instala o atalho"],
-      ["accessor-assembler.cc", "O caminho rápido de leitura e escrita"],
-      ["handler-configuration.h", "Como um atalho descreve onde está o valor"],
-      ["stub-cache.cc", "Cache global para acessos muito variados"]
-    ],
-    "src/builtins": [
-      ["builtins-definitions.h", "A lista de todos os builtins"],
-      ["base.tq", "Tipos e funções básicas do Torque"],
-      ["builtins-array-gen.cc", "Métodos de Array em CSA"],
-      ["builtins-call-gen.cc", "Como as chamadas são feitas"],
-      ["promise-abstract-operations.tq", "A base das promises"],
-      ["setup-builtins-internal.cc", "Gera todos os builtins"]
-    ],
-    "src/runtime": [
-      ["runtime.h", "A lista de funções do runtime"],
-      ["runtime-compiler.cc", "Pedidos de compilação e desotimização"],
-      ["runtime-object.cc", "Caminho lento das propriedades"],
-      ["runtime-test.cc", "As funções % usadas nos testes"]
-    ],
-    "src/heap": [
-      ["heap.cc", "Coordena a memória e as coletas"],
-      ["scavenger.cc", "Coleta rápida dos objetos novos"],
-      ["mark-compact.cc", "Coleta completa, com compactação"],
-      ["incremental-marking.cc", "Divide a marcação em passos curtos"],
-      ["concurrent-marking.cc", "Marca objetos em outras threads"],
-      ["factory.cc", "Cria os objetos do heap"],
-      ["heap-write-barrier.cc", "Avisa o coletor quando um ponteiro muda"]
-    ],
-    "src/handles": [
-      ["handles.h", "Ponteiros seguros enquanto o coletor move objetos"],
-      ["global-handles.cc", "Referências que sobrevivem ao escopo"]
-    ],
-    "src/snapshot": [
-      ["snapshot.cc", "Carrega o heap inicial já pronto"],
-      ["serializer.cc", "Transforma objetos em bytes"],
-      ["deserializer.cc", "Refaz os objetos a partir dos bytes"],
-      ["code-serializer.cc", "O cache de código"]
-    ],
-    "src/regexp": [
-      ["regexp.cc", "Escolhe como executar cada expressão"],
-      ["regexp-parser.cc", "Lê o padrão"],
-      ["regexp-compiler.cc", "Transforma o padrão em código"],
-      ["regexp-interpreter.cc", "Executa sem gerar código nativo"]
-    ],
-    "src/json": [
-      ["json-parser.cc", "JSON.parse"],
-      ["json-stringifier.cc", "JSON.stringify"]
-    ],
-    "src/wasm": [
-      ["function-body-decoder-impl.h", "Valida e decodifica as funções"],
-      ["module-decoder.cc", "Lê o arquivo .wasm"],
-      ["wasm-engine.cc", "O estado global do WebAssembly"],
-      ["module-compiler.cc", "Organiza a compilação dos módulos"],
-      ["turboshaft-graph-interface.cc", "Leva o WebAssembly ao Turboshaft"],
-      ["module-instantiate.cc", "Cria a instância com seus imports"]
-    ],
-    "src/torque": [
-      ["torque-parser.cc", "A gramática do Torque"],
-      ["implementation-visitor.cc", "Gera o C++ a partir do Torque"],
-      ["torque-compiler.cc", "Ponto de entrada do compilador"]
-    ],
-    "src/api": [
-      ["api.cc", "A implementação da API pública"],
-      ["api-natives.cc", "Cria objetos a partir de templates"]
-    ],
-    "src/d8": [
-      ["d8.cc", "O shell de linha de comando"]
-    ],
-    "src/debug": [
-      ["debug.cc", "Breakpoints e execução passo a passo"],
-      ["debug-interface.cc", "A API usada pelo DevTools"]
-    ],
-    "src/flags": [
-      ["flag-definitions.h", "A lista de todas as flags"]
-    ],
-    "src/sandbox": [
-      ["sandbox.cc", "Reserva a região isolada de memória"],
-      ["external-pointer-table.h", "Ponteiros para fora da sandbox"],
-      ["js-dispatch-table.h", "O código atual de cada função JavaScript"]
-    ],
-    "src/profiler": [
-      ["cpu-profiler.cc", "O perfil de CPU"],
-      ["heap-snapshot-generator.cc", "A foto do heap que o DevTools mostra"]
-    ],
-    "src/init": [
-      ["bootstrapper.cc", "Cria os objetos globais do JavaScript"],
-      ["v8.cc", "Liga e desliga o V8"]
-    ],
-    "src/numbers": [
-      ["conversions.cc", "Converte entre números e texto"],
-      ["math-random.cc", "Math.random"]
-    ],
-    "src/strings": [
-      ["string-builder.cc", "Monta strings longas"],
-      ["unicode.cc", "Codificação de texto"]
-    ],
-    "src/inspector": [
-      ["v8-debugger-agent-impl.cc", "O depurador do DevTools"],
-      ["v8-runtime-agent-impl.cc", "Avalia expressões pelo DevTools"],
-      ["v8-inspector-impl.cc", "Ponto de entrada do inspector"]
-    ],
-    "include": [
-      ["v8-isolate.h", "A instância do V8 vista por quem a usa"],
-      ["v8-local-handle.h", "As referências Local"],
-      ["v8-object.h", "Objetos JavaScript em C++"],
-      ["v8-template.h", "Expõe funções C++ ao JavaScript"],
-      ["v8-script.h", "Compila e roda scripts"]
-    ]
-  };
-
-  // src/ui/format.ts
-  var FOREIGN = /^(arm|arm64|ia32|riscv|loong64|mips64|ppc|s390)$/;
-  var symbolURL = (name, at2) => "/symbol/" + encodeURIComponent(name) + (at2 ? "?" + query(at2) : "");
-  var count = (n, one, many) => `${n.toLocaleString("pt-BR")} ${n === 1 ? one : many}`;
-  var crumbs = (path) => {
-    const parts = path.split("/").filter(Boolean);
-    return ["v8", ...parts.slice(0, -1)].map((p, i) => `<a href="/${i ? escapeHTML(parts.slice(0, i).join("/")) + "/" : ""}">${escapeHTML(p)}</a>`).join("<s>/</s>");
-  };
-
-  // src/ui/icons.tsx
-  var ICONS = {
-    shaft: '<path d="M2.8 2.6 11 5v6l-8.2 2.4zM5.6 3.500v9M8.3 4.3v7.4M11 8h3.7M14.7 6.3v3.4"/>',
-    anchor: '<circle cx="8" cy="3.4" r="1.8"/><path d="M8 5.2v9M5.4 7.8h5.2M2 9.6c.3 2.8 2.7 4.6 6 4.6s5.7-1.8 6-4.6"/>',
-    scan: '<path d="M1.8 5V3.3A1.5 1.5 0 0 1 3.3 1.8H5M11 1.8h1.7a1.5 1.5 0 0 1 1.5 1.5V5M14.2 11v1.7a1.5 1.5 0 0 1-1.5 1.5H11M5 14.2H3.3a1.5 1.5 0 0 1-1.5-1.5V11"/><path d="M4.8 6.4h6.4M4.8 9.6h3.6"/>',
-    folder: '<path d="M1.8 4.2a1.5 1.5 0 0 1 1.5-1.5h2.5a1.5 1.5 0 0 1 1.1.5l.9 1h4.9a1.5 1.5 0 0 1 1.5 1.5v6.1a1.5 1.5 0 0 1-1.5 1.5H3.3a1.5 1.5 0 0 1-1.5-1.5z"/>',
-    unfolded: '<path d="M1.8 11.8V4.2a1.5 1.5 0 0 1 1.5-1.5h2.5a1.5 1.5 0 0 1 1.1.5l.9 1h3.9a1.5 1.5 0 0 1 1.5 1.5V7"/><path d="M4.6 7h9.2a1 1 0 0 1 1 1.3l-1.1 3.9a1.5 1.5 0 0 1-1.4 1.1H2.8a1 1 0 0 1-1-1.3l1.4-4A1.5 1.5 0 0 1 4.6 7z"/>',
-    tree: '<path d="M8 5.2V8M3.8 10.6V8h8.4v2.6"/><circle cx="8" cy="3.4" r="1.9"/><circle cx="3.8" cy="12.5" r="1.9"/><circle cx="12.2" cy="12.5" r="1.9"/>',
-    flame: '<path d="M8.3 1.5c.4 2.6 4.5 4.1 4.5 7.9a4.8 4.8 0 0 1-9.6 0c0-1.8.9-3.2 2-4.1.2 1 .7 1.7 1.4 2 0-2.3.4-4.3 1.7-5.8zM8 14.2a2.2 2.2 0 0 1-2.2-2.2c0-1.2 1.3-1.9 2-3 1.2.9 2.4 1.8 2.4 3A2.2 2.2 0 0 1 8 14.2z"/>',
-    plug: '<path d="M8 1.3v2.5M6.1 3.8h3.8l.7 3.8H5.4zM4 7.6h8v2.7H4zM8 10.3v2.2M10.8 10.3v4.2H7.6"/>',
-    train: '<path d="M4.9 1.7h6.2a1.6 1.6 0 0 1 1.6 1.3l1.2 5.7a2 2 0 0 1-2 2.4H4.1a2 2 0 0 1-2-2.4L3.3 3a1.6 1.6 0 0 1 1.6-1.3z"/><path d="M2.9 6.5h10.2M2.5 14.3h11"/><path class="dot" d="M5 8.8h.01M11 8.8h.01"/>',
-    fan: '<circle cx="8" cy="8" r="6.5"/><g class="spin"><path transform="rotate(0 8 8)" d="M8 6.6C6.9 5.3 7.2 3.5 8.9 2.6"/><path transform="rotate(60 8 8)" d="M8 6.6C6.9 5.3 7.2 3.5 8.9 2.6"/><path transform="rotate(120 8 8)" d="M8 6.6C6.9 5.3 7.2 3.5 8.9 2.6"/><path transform="rotate(180 8 8)" d="M8 6.6C6.9 5.3 7.2 3.5 8.9 2.6"/><path transform="rotate(240 8 8)" d="M8 6.6C6.9 5.3 7.2 3.5 8.9 2.6"/><path transform="rotate(3 8 8)" d="M8 6.6C6.9 5.3 7.2 3.5 8.9 2.6"/></g><circle class="solid" cx="8" cy="8" r="1.3"/>',
-    cube: '<path d="M8 1.5 13.8 4.7v6.6L8 14.5l-5.8-3.2V4.7z"/><path d="M2.4 4.8 8 8l5.6-3.2M8 8v6.3"/>',
-    slots: '<rect class="solid" x="2" y="2" width="5" height="5" rx="1.3"/><rect x="9" y="2" width="5" height="5" rx="1.3"/><rect x="2" y="9" width="5" height="5" rx="1.3"/><rect x="9" y="9" width="5" height="5" rx="1.3"/>',
-    nut: '<path d="M4.9 2.5h6.2L14.3 8l-3.2 5.5H4.9L1.7 8z"/><circle cx="8" cy="8" r="2.3"/>',
-    heap: '<rect x="1.8" y="8.8" width="5.7" height="5.2" rx="1.2"/><rect x="8.5" y="8.8" width="5.7" height="5.2" rx="1.2"/><rect x="5.2" y="2.4" width="5.7" height="5.2" rx="1.2"/>',
-    back: '<path d="M5.8 2.8 2.5 6.1l3.3 3.3M2.8 6.1h6.9a3.7 3.7 0 0 1 0 7.4H5.5"/>',
-    flask: '<path d="M6.3 1.8v4.4l-3.7 6a1.4 1.4 0 0 0 1.2 2.1h8.4a1.4 1.4 0 0 0 1.2-2.1l-3.7-6V1.8"/><path d="M5 1.8h6M4.3 10h7.4"/>',
-    star: '<path d="M10 2.5v6.5M7.2 4.1l5.6 3.3M12.8 4.1 7.2 7.4"/><circle cx="3.8" cy="12.3" r="1.3"/>',
-    tq: '<path d="M8 1.3 13.8 4.6v6.8L8 14.7 2.2 11.4V4.6z"/><path d="M5.8 6h4.4M8 6v4.6"/>',
-    md: '<path d="M1.8 11.5v-7L4.5 8l2.7-3.5v7M11.8 4.5v6.3M9.5 8.7l2.3 2.5 2.3-2.5"/>',
-    json: '<path d="M6 2.5c-2 0-2 1.2-2 2.7S3.5 8 2 8c1.5 0 2 1.2 2 2.8s0 2.7 2 2.7M10 2.5c2 0 2 1.2 2 2.7S12.5 8 14 8c-1.5 0-2 1.2-2 2.8s0 2.7-2 2.7"/>',
-    sh: '<path d="M2.5 4 6.5 8l-4 4M8.5 12.5h5"/>',
-    wasm: '<path d="M2 2h3.9a2.1 2.1 0 0 0 4.2 0H14v12H2z"/><path d="M4.2 8l.9 3.6L6.2 8.5l1.1 3.1.9-3.6M9.8 11.6 11 8l1.2 3.6"/>',
-    play: '<circle cx="8" cy="8" r="6.3"/><path class="solid" d="M6.7 5.3v5.4L11 8z"/>',
-    gear: '<circle cx="8" cy="8" r="4.3"/><circle cx="8" cy="8" r="1.5"/><path d="M8 1.5v2.2M8 12.3v2.2M1.5 8h2.2M12.3 8h2.2M3.4 3.4 5 5M11 11l1.6 1.6M12.6 3.4 11 5M5 11l-1.6 1.6"/>',
-    code: '<path d="M4.6 4.2 1.7 8l2.9 3.8M11.4 4.2 14.3 8l-2.9 3.8"/><path d="M9.2 3 6.8 13"/>',
-    split: '<path d="M5 8h1.5l4-4M6.5 8l4 4"/><circle cx="3.2" cy="8" r="1.7"/><circle cx="12" cy="3.5" r="1.7"/><circle cx="12" cy="12.5" r="1.7"/>',
-    chain: '<path d="M7 4.7l1.5-1.5a3 3 0 0 1 4.3 4.3L11.3 9"/><path d="M9 11.3l-1.5 1.5a3 3 0 0 1-4.3-4.3L4.7 7"/><path d="M6.3 9.7l3.4-3.4"/>',
-    quote: '<path d="M6.3 3.7C3.8 4.7 2.3 6.5 2.3 9.3v2.9h4V8.6H2.4M13.7 3.7c-2.5 1-4 2.8-4 5.6v2.9h4V8.6H9.8"/>',
-    hash: '<path d="M6.3 2 4.7 14M11.3 2 9.7 14"/><path d="M2.5 5.7h11.5M2 10.3h11.5"/>',
-    date: '<rect x="1.9" y="3" width="12.2" height="11.2" rx="1.8"/><path d="M1.9 6.7h12.2M5 1.5v3M11 1.5v3"/>',
-    photo: '<path d="M5.4 2.7h5.2l1 1.7h1.2a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H3.2a1.5 1.5 0 0 1-1.5-1.5v-6a1.5 1.5 0 0 1 1.5-1.5h1.2z"/><circle cx="8" cy="8.7" r="2.5"/>',
-    shield: '<path d="M8 1.5 13.5 3.6v3.9c0 3.4-2.2 5.8-5.5 7-3.3-1.2-5.5-3.6-5.5-7V3.6z"/><path d="M5.6 7.9l1.7 1.7 3.1-3.3"/>',
-    bug: '<path d="M5 6.3h6v4a3 3 0 0 1-6 0zM5.7 6.3V5.2a2.3 2.3 0 0 1 4.6 0v1.1M5 7.7 2.3 6.2M11 7.7l2.7-1.5M5 10H2M11 10h3M5.6 12.2l-2.3 1.7M10.4 12.2l2.3 1.7"/>',
-    lens: '<circle cx="7" cy="7" r="4.7"/><path d="M10.5 10.5l3.7 3.7"/>',
-    pulse: '<path d="M1.2 8.5h2.6L6 3l3.5 10 2-4.5h3.3"/>',
-    chart: '<path d="M3 13.5V8.5M8 13.5v-11M13 13.5v-7"/>',
-    flag: '<path d="M3.3 14.5v-12h9.4l-2 3.2 2 3.2H3.3"/>',
-    zone: '<path d="M2.3 5V2.3H5M11 2.3h2.7V5M13.7 11v2.7H11M5 13.7H2.3V11M5.8 5.8h4.4v4.4H5.8z"/>',
-    door: '<path d="M8 2h4.5a1.3 1.3 0 0 1 1.3 1.3v9.4a1.3 1.3 0 0 1-1.3 1.3H8M2 8h7.5M6.5 5l3 3-3 3"/>',
-    bytes: '<path d="M2 3.5h3.5M9 3.5h5M2 8h7M12.5 8H14M2 12.5h2M7.5 12.5H14"/>',
-    up: '<path d="M13 13H8.5a3 3 0 0 1-3-3V3.3M2.3 6.5l3.2-3.2 3.2 3.2"/>',
-    pair: '<path d="M10.3 1.5H7a1.3 1.3 0 0 0-1.3 1.3v7a1.3 1.3 0 0 0 1.3 1.3h5.4a1.3 1.3 0 0 0 1.3-1.3V4.9zM10.3 1.5v3.4h3.4M5.7 4.8H3.9a1.3 1.3 0 0 0-1.3 1.3v7.1a1.3 1.3 0 0 0 1.3 1.3h5.4a1.3 1.3 0 0 0 1.3-1.3v-2.1"/>',
-    cols: '<path d="M2 3.5h4.5M9.5 3.5H14M2 8h4.5M9.5 8H14M2 12.5h4.5M9.5 12.5H14"/>',
-    files: '<path d="M2 3h5M9.5 8H14M9.5 13H14"/><path d="M4 5.5V13h3M4 8h3"/>',
-    page: '<path d="M9.2 1.8H4.6a1.3 1.3 0 0 0-1.3 1.3v9.8a1.3 1.3 0 0 0 1.3 1.3h6.8a1.3 1.3 0 0 0 1.3-1.3V5.3zM9.2 1.8v3.5h3.5"/>',
-    rows: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>',
-    text: '<path d="M2.5 4h11M2.5 8h7M2.5 12h9"/>'
-  };
-  var FOLDER_ICONS = { "src/parsing": "scan", "src/ast": "tree", "src/interpreter": "flame", "src/baseline": "plug", "src/maglev": "train", "src/compiler": "fan", "src/compiler/turboshaft": "shaft", "src/objects": "cube", "src/ic": "slots", "src/builtins": "nut", "src/heap": "heap", "src/deoptimizer": "back", "src/torque": "tq", "src/wasm": "wasm", "src/regexp": "star", test: "flask", testing: "flask", "src/execution": "play", "src/runtime": "gear", "src/codegen": "code", "src/compiler-dispatcher": "split", "src/tasks": "split", "src/handles": "chain", "src/strings": "quote", "src/numbers": "hash", "src/bigint": "hash", "src/date": "date", "src/json": "json", "src/snapshot": "photo", "src/sandbox": "shield", "src/trap-handler": "shield", "src/debug": "bug", "src/inspector": "lens", "src/tracing": "pulse", "src/diagnostics": "pulse", "src/profiler": "chart", "src/libsampler": "chart", "src/logging": "text", "src/flags": "flag", "src/zone": "zone", "src/api": "door", include: "door", "src/d8": "sh", "src/roots": "anchor", "src/init": "play", tools: "gear", docs: "md" };
-  var FILE_ICONS = { md: "md", json: "json", yaml: "json", yml: "json", sh: "sh", gn: "gear", gni: "gear", bazel: "gear", wasm: "wasm" };
-  var icon = (name) => `<svg class="icon i-${name}" viewBox="0 0 16 16">${ICONS[name]}</svg>`;
-  var fileIcon = (path) => icon(FILE_ICONS[/\.(\w+)$/.exec(path)?.[1].toLowerCase() ?? ""] || "page");
-  var Icon = ({ name }) => raw(icon(name));
-  var FileIcon = ({ path }) => raw(fileIcon(path));
-  var placeIcon = (path) => {
-    for (let p = path; p; p = p.slice(0, Math.max(0, p.lastIndexOf("/")))) if (FOLDER_ICONS[p]) return icon(FOLDER_ICONS[p]);
-    return icon("folder");
-  };
-
-  // src/ui/names.tsx
-  var TINTS = { cc: "cc", cpp: "cc", c: "cc", h: "h", tq: "tq" };
-  var tintOf = (name) => TINTS[name.slice(name.lastIndexOf(".") + 1)] || "other";
-  var extLinks = (files, but = "") => files.filter((f) => f[1] !== but).map(([ext, p]) => `<a class="ext-${tintOf(p)}" href="${urlOf(p)}">${ext}</a>`).join("");
-  var tinted = (name) => {
-    const dot = name.lastIndexOf(".");
-    return dot > 0 ? `${escapeHTML(name.slice(0, dot))}<i class="ext-${tintOf(name)}">${escapeHTML(name.slice(dot))}</i>` : escapeHTML(name);
-  };
-  var prefixed = (label, path) => {
-    const prefix = baseName(dirName(path).slice(0, -1)) + "-";
-    return label.startsWith(prefix) ? `<em>${escapeHTML(prefix)}</em>${tinted(label.slice(prefix.length))}` : tinted(label);
-  };
-  var Tinted = ({ name }) => {
-    const dot = name.lastIndexOf(".");
-    return dot > 0 ? /* @__PURE__ */ jsxs(Fragment, { children: [
-      name.slice(0, dot),
-      /* @__PURE__ */ jsx("i", { class: `ext-${tintOf(name)}`, children: name.slice(dot) })
-    ] }) : /* @__PURE__ */ jsx(Fragment, { children: name });
-  };
-  var ExtLinks = ({ files, but = "" }) => /* @__PURE__ */ jsx(Fragment, { children: files.filter((f) => f[1] !== but).map(([ext, p]) => /* @__PURE__ */ jsx("a", { class: `ext-${tintOf(p)}`, href: urlOf(p), children: ext })) });
-
-  // src/model/match.ts
-  function scoreFile(q, i) {
-    const path = repo.files[i], low = repo.lower[i];
-    if (q.length > low.length) return -1;
-    const at2 = low.lastIndexOf(q), base = low.lastIndexOf("/") + 1;
-    let n = -path.length / 4 + (low.startsWith("src/") || low.startsWith("include/") ? 60 : 0) - (low.startsWith("test/") ? 60 : 0);
-    if (/(^|[/_.-])(arm|arm64|ia32|riscv|riscv32|riscv64|loong64|mips64|ppc|s390)([/_.-]|$)/.test(low)) n -= 30;
-    if (at2 >= 0) return n + 400 + (at2 === base ? 200 : at2 > base ? 100 : 0);
-    let j = q.length - 1, last = -2;
-    for (let k = low.length - 1; k >= 0 && j >= 0; k--) {
-      if (low[k] !== q[j]) continue;
-      n += k === base || /[/_.-]/.test(low[k - 1]) ? 14 : last === k + 1 ? 8 : -4;
-      last = k;
-      j--;
+  // src/ui/lineage.tsx
+  function treeOf(derived) {
+    const roots = [], path = [];
+    for (const { depth: depth2, class: def } of derived) {
+      const node = { def, kids: [] };
+      path.length = depth2 - 1;
+      (path[depth2 - 2]?.kids ?? roots).push(node);
+      path[depth2 - 1] = node;
     }
-    return j >= 0 || n < 40 ? -1 : n + 100;
+    return sorted(roots);
   }
-  function rankFiles(q) {
-    const hits = [], loose = [];
-    q = q.toLowerCase().replace(/\s+/g, "");
-    for (let i = 0; i < repo.files.length; i++) {
-      const n = scoreFile(q, i);
-      if (n >= 0) (repo.lower[i].includes(q) ? hits : loose).push([n, repo.files[i]]);
-    }
-    return [q, (hits.length ? hits : loose).sort((a, b) => b[0] - a[0])];
+  var size = (n) => n.kids.reduce((s, k) => s + 1 + size(k), 0);
+  function sorted(nodes) {
+    const sizes = new Map(nodes.map((n) => [n, size(n)]));
+    for (const n of nodes) sorted(n.kids);
+    return nodes.sort((a, b) => sizes.get(b) - sizes.get(a) || a.def.name.localeCompare(b.def.name));
   }
-  async function matchFiles(name) {
-    const [q, hits] = rankFiles(name), asked2 = $("q").value.trim();
-    const work = Promise.all([...new Set(hits.slice(0, 300).map(([, path]) => dirName(path).slice(0, -1)))].slice(0, 8).map(weigh));
-    if (!await soon(work, 150)) work.then(() => {
-      if (location.pathname === "/search" && $("q").value.trim() === asked2) runSearch(results.chosen);
-    });
-    const full = ([n, path]) => n + (stemOf(path).toLowerCase() === q || baseName(path).toLowerCase() === q ? 400 : 0) + (essentials.has(path) ? 160 : Math.max(-2, weights.get(path) ?? 0) * 8);
-    return hits.map((x) => [full(x), x[1]]).sort((a, b) => b[0] - a[0]).map(([, path]) => path);
+  var ClassLink = ({ def }) => /* @__PURE__ */ jsx("a", { href: urlOf(def.path, def.line), title: def.path, children: def.name });
+  function Branch({ node }) {
+    if (!node.kids.length) return /* @__PURE__ */ jsx("li", { class: "leaf", children: /* @__PURE__ */ jsx(ClassLink, { def: node.def }) });
+    return /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("details", { children: [
+      /* @__PURE__ */ jsxs("summary", { children: [
+        /* @__PURE__ */ jsx(ClassLink, { def: node.def }),
+        /* @__PURE__ */ jsx("span", { children: size(node) })
+      ] }),
+      /* @__PURE__ */ jsx("ul", { children: node.kids.map((k) => /* @__PURE__ */ jsx(Branch, { node: k })) })
+    ] }) });
   }
-  var subsystem = (q) => {
-    const low = q.toLowerCase().replace(/^src\/|\/$/g, "");
-    if (low.length < 3) return "";
-    const names = (dir) => [baseName(dir), KNOWN_AS[dir] || ""].map((x) => x.toLowerCase());
-    return Object.keys(ESSENTIALS).find((dir) => names(dir).includes(low)) || Object.keys(ESSENTIALS).find((dir) => names(dir).some((x) => x.startsWith(low) && low.length > x.length * 0.6)) || "";
-  };
-
-  // src/ui/list.ts
-  var List = class {
-    constructor(host, height, draw2, pick2) {
-      this.host = host;
-      this.height = height;
-      this.draw = draw2;
-      this.pick = pick2;
-      host.classList.add("list");
-      host.tabIndex = 0;
-      this.inner = host.appendChild(document.createElement("div"));
-      host.addEventListener("scroll", () => this.render(), { passive: true });
-      new ResizeObserver(() => this.render(true)).observe(host);
-      host.addEventListener("click", (e) => {
-        const i = this.indexOf(e.target);
-        if (i >= 0) this.pick(this.items[i], e, i);
-      });
-      host.addEventListener("keydown", (e) => {
-        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-          e.preventDefault();
-          this.move(e.key === "ArrowDown" ? 1 : -1);
-        } else if (e.key === "Enter" && this.items[this.active]) {
-          this.pick(this.items[this.active], e, this.active);
-        }
-      });
-    }
-    host;
-    height;
-    draw;
-    pick;
-    items = [];
-    active = -1;
-    from = 0;
-    to = 0;
-    inner;
-    pad;
-    indexOf(el) {
-      const row = closest(el instanceof Element ? el : null, ".row");
-      return row ? +row.dataset.i : -1;
-    }
-    set(items, active = -1, keepScroll = false) {
-      this.items = items;
-      this.active = active;
-      this.inner.style.height = items.length * this.height + "px";
-      if (!keepScroll) this.host.scrollTop = 0;
-      this.render(true);
-    }
-    render(force = false) {
-      const h = this.host.clientHeight;
-      if (!h) return;
-      const from = Math.max(0, Math.floor(this.host.scrollTop / this.height) - 8);
-      const to = Math.min(this.items.length, Math.ceil((this.host.scrollTop + h) / this.height) + 8);
-      if (!force && from === this.from && to === this.to) return;
-      this.from = from;
-      this.to = to;
-      let html = "";
-      for (let i = from; i < to; i++) {
-        const [cls, body, title2] = this.draw(this.items[i], i);
-        html += `<div class="row ${cls}${i === this.active ? " on" : ""}" data-i="${i}" title="${escapeHTML(title2 || "")}" style="top:${i * this.height}px;height:${this.height}px">${body}</div>`;
-      }
-      this.inner.innerHTML = html;
-    }
-    move(d) {
-      const i = this.active + d;
-      if (!this.items[i]) return;
-      this.activate(i);
-    }
-    activate(i, center = false) {
-      this.active = i;
-      const top = i * this.height, h = this.host.clientHeight, at2 = this.host.scrollTop, pad = this.pad?.(i) || 0;
-      if (top < at2 + pad || top + this.height > at2 + h) {
-        this.host.scrollTop = center ? top - h / 2 : top < at2 + pad ? top - pad : top + this.height - h;
-      }
-      this.render(true);
-    }
-  };
-
-  // src/reader/outline.ts
-  var outline = new List($("outline"), 28, (s) => [
-    s.decl ? "decl" : /^(class|struct|torque (class|struct|shape))$/.test(s.kind) ? "type" : "",
-    `<span style="padding-left:${s.depth * 12}px">${escapeHTML(s.name)}</span>` + (s.end > s.line ? `<em style="width:${Math.min(56, Math.round(Math.sqrt(s.end - s.line) * 4))}px"></em>` : ""),
-    `${s.scope ? s.scope + "::" : ""}${s.name}, linha ${s.line}${s.end > s.line ? `, ${s.end - s.line + 1} linhas` : ""}`
-  ], (s) => goLine(s.line));
-  function entriesOf(file) {
-    if (file.entries) return file.entries;
-    const open2 = [];
-    return file.entries = file.outline.filter((s) => s.kind !== "namespace").map((s) => {
-      while (open2.length && open2[open2.length - 1].end < s.line) open2.pop();
-      const last = s.scope.split("::").pop() ?? "";
-      const entry = { ...s, depth: Math.min(open2.length, 4), owner: !open2.length && /^[A-Z]/.test(last) ? last : "" };
-      if (s.end > s.line) open2.push(s);
-      return entry;
-    });
-  }
-  function drawOutline() {
-    const { file } = view;
-    if (!file) return;
-    const q = $("outline-filter").value.toLowerCase();
-    const entries = entriesOf(file);
-    outline.set(q ? entries.filter((s) => `${s.owner}::${s.name}`.toLowerCase().includes(q)).map((s) => ({ ...s, depth: 0 })) : entries);
-    followOutline();
-  }
-  function followOutline() {
-    if (!view.file || $("outline-filter").value) return;
-    const top = (scrolled() + (innerHeight - HEAD) * 0.3) / LINE + 2, items = outline.items;
-    let lo = 0, hi = items.length;
-    while (lo < hi) {
-      const mid = lo + hi >> 1;
-      if (items[mid].line <= top) lo = mid + 1;
-      else hi = mid;
-    }
-    if (lo - 1 !== outline.active && lo) outline.activate(lo - 1, true);
-    const s = items[lo - 1];
-    enclosing.value = s;
-    markTiers(s && /^Visit[A-Z]/.test(s.name) ? s.name.slice(5) : s?.kind === "handler" ? s.name : "");
-  }
-  function listenToOutline() {
-    $("outline-filter").addEventListener("input", drawOutline);
+  function LineageView({ lineage }) {
+    const roots = treeOf(lineage.derived), chain = [...lineage.bases].reverse();
+    return /* @__PURE__ */ jsxs("div", { class: "lineage", children: [
+      /* @__PURE__ */ jsx("h3", { children: "Herda de" }),
+      chain.length ? /* @__PURE__ */ jsxs("p", { class: "lineage-chain", children: [
+        chain.map((d) => /* @__PURE__ */ jsxs(Fragment, { children: [
+          /* @__PURE__ */ jsx(ClassLink, { def: d }),
+          /* @__PURE__ */ jsx("i", { children: "›" })
+        ] })),
+        /* @__PURE__ */ jsx("strong", { children: lineage.class.name })
+      ] }) : /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
+        "Nenhuma classe acima de ",
+        lineage.class.name,
+        "."
+      ] }),
+      /* @__PURE__ */ jsxs("h3", { children: [
+        "Herdada por",
+        /* @__PURE__ */ jsx("span", { children: lineage.derived.length + lineage.more || "" })
+      ] }),
+      roots.length ? /* @__PURE__ */ jsx("ul", { class: "lineage-tree", children: roots.map((n) => /* @__PURE__ */ jsx(Branch, { node: n })) }) : /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
+        "Nenhuma classe herda de ",
+        lineage.class.name,
+        "."
+      ] }),
+      lineage.more > 0 && /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
+        "Mais ",
+        count(lineage.more, "classe", "classes"),
+        " não mostradas."
+      ] })
+    ] });
   }
 
-  // src/search/locator.ts
-  var CITED = /([\w./+-]+\.(?:cc|cpp|c|h|tq|js|mjs|py|gn|gni|md))(?::|#L|\(|\s+(?:linha\s+|line\s+|L)?)(\d+)(?:-L?(\d+))?/;
-  function locator(q) {
-    const inner = /^([^\s@]*)@([\w~:$]*)$/.exec(q);
-    if (inner) return { name: inner[1], inner: inner[2] };
-    let m = /^([^\s:#@()]*)(?::|#L?)(\d*)(?:-L?(\d*)|:\d*)?:?$/.exec(q);
-    if (m && !m[2] && m[1] && !m[1].includes(".")) m = null;
-    m ||= CITED.exec(q);
-    return m && { name: m[1], line: +m[2] || 0, end: +m[3] || 0 };
-  }
-  var lastFile = () => recent().find((p) => repo.set.has(p));
-  async function filesNamed(name) {
-    if (!name) {
-      const last = lastFile();
-      return last ? [last] : [];
+  // src/reader/follow.ts
+  var columnOf = (at2) => at2.col === void 0 ? {} : { col: at2.col };
+  async function follow(at2, from, apart) {
+    let target3;
+    if (at2.include) {
+      const path = [at2.name, "include/" + at2.name, dirName(from) + at2.name, "src/" + at2.name, "third_party/libc++/src/include/" + at2.name].find((p) => repo.set.has(p));
+      if (!path) return;
+      target3 = urlOf(path);
+    } else {
+      const where = { qual: at2.qual, path: from, line: at2.line };
+      const defs = await getJSON("def", { name: at2.name, ...where, ...columnOf(at2) }).catch(() => []);
+      const here = defs.find((d) => d.path === from && d.line === at2.line);
+      const there = defs.find((d) => d !== here);
+      target3 = there && (!here || here.decl && !there.decl) ? urlOf(there.path, there.line) : symbolURL(at2.name, where);
     }
-    const parts = name.split("/").filter((x) => x && x !== "." && x !== "..");
-    if (parts.length > 1) for (let i = 0; i < parts.length; i++) {
-      const path = parts.slice(i).join("/");
-      if (repo.set.has(path)) return [path];
-    }
-    return (await matchFiles(parts.join("/"))).slice(0, 10);
-  }
-  function foldersNamed(name, limit) {
-    const q = name.toLowerCase().replace(/^\/|\/$/g, "");
-    return q.length < 2 ? [] : [...dirs().keys()].filter((d) => d && (q.includes("/") ? `/${d}`.includes("/" + q) : baseName(d).startsWith(q))).sort((a, b) => +b.startsWith("src") - +a.startsWith("src") || a.length - b.length).slice(0, limit).map((d) => ({ icon: icon(FOLDER_ICONS[d] || "folder"), href: `/${d}/`, name: baseName(d) + "/", note: dirName(d).slice(0, -1) }));
-  }
-  function innerChoices(file, q) {
-    const low = q.toLowerCase(), full = (s) => `${s.scope}::${s.name}`.toLowerCase();
-    const list = entriesOf(file).filter((s) => full(s).includes(low));
-    if (low) list.sort((a, b) => +b.name.toLowerCase().startsWith(low) - +a.name.toLowerCase().startsWith(low));
-    return list.slice(0, 200).map((s) => ({ icon: symbolIcon(s.kind), href: urlOf(file.path, s.line), name: s.name, note: `${s.owner ? s.owner + ", " : ""}linha ${s.line}` }));
-  }
-
-  // src/search/peek.ts
-  var peeked = 0;
-  async function peek(a) {
-    const host = $("peek"), turn = ++peeked;
-    if (!host) return;
-    if (!a) return host.replaceChildren();
-    const path = decodeURIComponent(a.pathname).slice(1), range = /^#L(\d+)(?:-L(\d+))?/.exec(a.hash);
-    if (path.endsWith("/")) {
-      const d = dirs().get(path.slice(0, -1));
-      if (!d) return host.replaceChildren();
-      host.innerHTML = `<p><b>${escapeHTML(path.slice(0, -1))}</b><span>${count(sizeOf(path.slice(0, -1)), "arquivo", "arquivos")}</span></p><ul>${d.dirs.map((x) => `<li><a href="/${escapeHTML(x)}/">${icon(FOLDER_ICONS[x] || "folder")}${escapeHTML(baseName(x))}</a></li>`).join("")}${familiesOf(d.files).map((x) => `<li><a href="${urlOf(x.path)}">${x.files.length > 1 ? icon("pair") : fileIcon(x.path)}${escapeHTML(x.label)}</a></li>`).slice(0, 60).join("")}</ul>`;
+    if (apart) {
+      open(target3, "_blank");
       return;
     }
-    const file = await loaded(path).catch(() => null);
-    if (!file || turn !== peeked || !host.isConnected) return;
-    const total = file.lines.length, line = Math.min(+(range?.[1] ?? 1) || 1, total), end = Math.min(+(range?.[2] ?? line) || line, total);
-    const start = range ? line - 8 : (entriesOf(file).find((s) => s.kind !== "macro")?.line || 1) - 3;
-    const from = Math.max(1, Math.min(start, total - 26)), to = Math.min(total, from + 26);
-    const at2 = range && entriesOf(file).findLast((s) => s.line <= line && s.end >= line && s.end > s.line);
-    host.innerHTML = `<p><b>${escapeHTML(at2?.name || baseName(path))}</b><span>${!range ? count(total, "linha", "linhas") : `${+range[1] > total ? "o arquivo termina na linha" : "linha"} ${line.toLocaleString("pt-BR")} de ${total.toLocaleString("pt-BR")}`}</span></p><pre>${Array.from({ length: to - from + 1 }, (_, i) => {
-      const n = from + i, start2 = lineStart(file, n);
-      return `<a href="${urlOf(path, n)}"${range && n >= line && n <= end ? ' class="aim"' : ""}><span>${n}</span>${paint(file, start2, start2 + lineText(file, n).length)}</a>`;
-    }).join("")}</pre>`;
+    remember();
+    history.pushState(null, "", target3);
+    await route();
+    if (!view.file || at2.include) return;
+    view.word = at2.name;
+    repaintMarks();
+  }
+  var press = null;
+  function listenForLinks() {
+    code.addEventListener("pointerdown", (e) => {
+      if (e.button || closest(e, ".blame")) return;
+      view.all = false;
+      press = { x: e.clientX, y: e.clientY };
+      view.selecting = true;
+      hideCard();
+    });
+    code.addEventListener("mousedown", (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
+    code.addEventListener("auxclick", (e) => {
+      if (e.button !== 1) return;
+      const at2 = locate(e);
+      if (!at2?.link || at2.name === void 0) return;
+      e.preventDefault();
+      hideCard();
+      openRefs({ ...at2, name: at2.name }, reading().path);
+    });
+    addEventListener("pointerup", (e) => {
+      view.selecting = false;
+      if (!press) return;
+      const moved = Math.abs(e.clientX - press.x) + Math.abs(e.clientY - press.y) > 4;
+      press = null;
+      if (moved || !(e.target instanceof Node) || !code.contains(e.target) || closest(e, "a") || getSelection()?.isCollapsed === false) return;
+      const at2 = locate(e);
+      if (!at2) return;
+      if (at2.gutter) {
+        const start = e.shiftKey && view.range ? view.range[0] : at2.line;
+        return go(reading().path, Math.min(start, at2.line), { end: Math.max(start, at2.line), top: scrollY });
+      }
+      if (e.shiftKey && at2.link && at2.name !== void 0) return openRefs({ ...at2, name: at2.name }, reading().path);
+      if ((at2.link || at2.include) && at2.name !== void 0) return follow({ ...at2, name: at2.name }, reading().path, e.ctrlKey || e.metaKey);
+      view.word = at2.name || "";
+      repaintMarks();
+    });
+  }
+
+  // src/reader/refs.tsx
+  var refsOf = (at2, from) => getJSON("refs", { name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) }).catch(() => null);
+  var same = (a, b) => !!a && a.path === b.path && a.line === b.line;
+  function Snippet({ use, name }) {
+    const m = new RegExp(`\\b${name.replace(/\W/g, "\\$&")}\\b`).exec(use.text);
+    if (!m) return /* @__PURE__ */ jsx("code", { children: use.text });
+    return /* @__PURE__ */ jsxs("code", { children: [
+      use.text.slice(0, m.index),
+      /* @__PURE__ */ jsx("b", { children: name }),
+      use.text.slice(m.index + name.length)
+    ] });
+  }
+  function Group({ path, uses, name, def }) {
+    return /* @__PURE__ */ jsxs("div", { class: "refs-file", children: [
+      /* @__PURE__ */ jsxs("a", { class: "refs-path", href: "/" + path, "data-path": path, "data-line": "0", title: path, children: [
+        /* @__PURE__ */ jsx(FileIcon, { path }),
+        /* @__PURE__ */ jsx("span", { children: dirName(path).slice(0, -1) }),
+        /* @__PURE__ */ jsx("strong", { children: baseName(path) }),
+        /* @__PURE__ */ jsx("em", { children: uses.length })
+      ] }),
+      uses.map((u) => /* @__PURE__ */ jsxs("a", { class: "refs-use", href: `/${path}#L${u.line}`, "data-path": path, "data-line": u.line, "data-col": u.col, children: [
+        /* @__PURE__ */ jsx("span", { class: "refs-line", children: u.line }),
+        /* @__PURE__ */ jsxs("span", { class: "refs-body", children: [
+          /* @__PURE__ */ jsx("span", { class: "refs-within", children: same(def, u) ? "definição" : u.within || "fora de função" }),
+          /* @__PURE__ */ jsx(Snippet, { use: u, name })
+        ] })
+      ] }))
+    ] });
+  }
+  function Section({ title: title2, uses, name, def }) {
+    const files = /* @__PURE__ */ new Map();
+    for (const u of uses) {
+      const list = files.get(u.path);
+      if (list) list.push(u);
+      else files.set(u.path, [u]);
+    }
+    return /* @__PURE__ */ jsxs("section", { class: "refs-part", children: [
+      /* @__PURE__ */ jsxs("h3", { children: [
+        title2,
+        /* @__PURE__ */ jsx("span", { children: uses.length })
+      ] }),
+      [...files].map(([path, list]) => /* @__PURE__ */ jsx(Group, { path, uses: list, name, def }))
+    ] });
+  }
+  var Head = ({ label, name }) => /* @__PURE__ */ jsxs("header", { class: "refs-head", children: [
+    /* @__PURE__ */ jsxs("div", { children: [
+      /* @__PURE__ */ jsx("small", { children: label }),
+      /* @__PURE__ */ jsx("code", { children: name })
+    ] }),
+    /* @__PURE__ */ jsx("button", { type: "button", class: "refs-close", title: "Fechar (Esc)", "aria-label": "Fechar referências", children: /* @__PURE__ */ jsx("svg", { viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M4 4l8 8M12 4l-8 8" }) }) })
+  ] });
+  function Panel({ name, refs }) {
+    const calls = refs?.uses ?? [];
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx(Head, { label: "Referências", name }),
+      /* @__PURE__ */ jsx("div", { class: "refs-list", children: !refs ? /* @__PURE__ */ jsx("p", { class: "refs-none", children: "O índice exato não conhece este nome." }) : /* @__PURE__ */ jsxs(Fragment, { children: [
+        refs.overrides.length ? /* @__PURE__ */ jsx(Section, { title: "Sobrescrito em", uses: refs.overrides, name, def: null }) : null,
+        /* @__PURE__ */ jsx(Section, { title: "Chamado em", uses: calls, name, def: refs.def }),
+        refs.total > calls.length ? /* @__PURE__ */ jsxs("p", { class: "refs-more", children: [
+          "Mostrando ",
+          calls.length.toLocaleString("pt-BR"),
+          " de ",
+          refs.total.toLocaleString("pt-BR"),
+          " usos."
+        ] }) : null
+      ] }) })
+    ] });
+  }
+  var asked = 0;
+  var SIDES = ["refs", "calls", "log"];
+  var refsOpen = () => SIDES.some((id) => !$(id).hidden);
+  function closeRefs() {
+    asked++;
+    for (const id of SIDES) $(id).hidden = true;
+    $("file").classList.remove("referring", "wide");
+  }
+  function openSide(which) {
+    asked++;
+    for (const id of SIDES) $(id).hidden = id !== which;
+    $("file").classList.add("referring");
+    $("file").classList.remove("wide");
+  }
+  async function openPanel(asking3, draw3) {
+    openSide("refs");
+    const n = asked, host = $("refs");
+    host.setAttribute("aria-busy", "true");
+    const data = await asking3;
+    if (n !== asked) return;
+    host.removeAttribute("aria-busy");
+    host.replaceChildren(draw3(data));
+    host.querySelector(".refs-list").scrollTop = 0;
+  }
+  var openRefs = (at2, from, known3) => openPanel(known3 !== void 0 ? known3 : refsOf(at2, from), (refs) => /* @__PURE__ */ jsx(Panel, { name: at2.name, refs }));
+  var lineageOf = (at2, from) => getJSON("family", { name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) }).catch(() => null);
+  var openLineage = (at2, from, known3) => openPanel(known3 !== void 0 ? known3 : lineageOf(at2, from), (lineage) => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx(Head, { label: "Hierarquia", name: lineage?.class.name ?? at2.name }),
+    /* @__PURE__ */ jsx("div", { class: "refs-list", children: lineage ? /* @__PURE__ */ jsx(LineageView, { lineage }) : /* @__PURE__ */ jsxs("p", { class: "refs-none", children: [
+      "Não achei a classe ",
+      at2.name,
+      "."
+    ] }) })
+  ] }));
+  function listenToRefs() {
+    $("refs").addEventListener("click", (e) => {
+      const t = e.target;
+      if (t.closest(".refs-close")) return closeRefs();
+      const a = t.closest("a[data-path]");
+      if (t.closest("summary") && !t.closest("a")) return;
+      if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+      e.preventDefault();
+      $("refs").querySelector(".on")?.classList.remove("on");
+      a.classList.add("on");
+      const line = +a.dataset.line;
+      const name = $("refs").querySelector(".refs-head code")?.textContent ?? "";
+      go(a.dataset.path, line, a.dataset.col ? { col: +a.dataset.col } : {}).then(() => {
+        if (!line || !view.file) return;
+        view.word = name;
+        repaintMarks();
+      });
+    });
+  }
+
+  // src/reader/calls.tsx
+  var HOW = { direct: "", template: "template", virtual: "virtual", value: "valor" };
+  var SITES = 6;
+  var state = null;
+  var asked2 = 0;
+  var known2 = /* @__PURE__ */ new Map();
+  var callsOf = (where) => {
+    const key = JSON.stringify(where);
+    let got = known2.get(key);
+    if (!got) {
+      got = getJSON("calls", where).catch(() => null);
+      known2.set(key, got);
+      got.then((c) => {
+        if (!c) known2.delete(key);
+      });
+    }
+    return got;
+  };
+  var funWhere = (f) => ({ path: f.path, line: f.line, name: f.name });
+  var shortScope = (scope) => scope.split("::").filter((x) => x && x !== "v8" && x !== "internal" && x !== "compiler" && x !== "maglev" && x !== "turboshaft").pop() ?? "";
+  var rowsOf = (edges, parent) => edges.map((edge, i) => ({ key: `${parent?.key ?? "r"}.${i}`, edge, depth: (parent?.depth ?? -1) + 1, parent, open: false, kids: null, more: 0, loading: false, failed: false }));
+  function ancestors(row) {
+    const ids = /* @__PURE__ */ new Set([state.root.id]);
+    for (let r = row.parent; r; r = r.parent) ids.add(r.edge.fun.id);
+    return ids;
+  }
+  var recursive = (row) => ancestors(row).has(row.edge.fun.id);
+  var expandable = (row) => !recursive(row) && (state.dir === "down" || row.edge.fun.callers > 0) && !(row.kids && !row.kids.length);
+  function hidden(row) {
+    const s = state;
+    if (s.hideTests && /^test\//.test(row.edge.fun.path)) return true;
+    if (s.hideValue && row.edge.how === "value") return true;
+    if (row.depth === 0 && s.filter) {
+      const q = s.filter.toLowerCase(), f = row.edge.fun;
+      return !(f.name.toLowerCase().includes(q) || f.scope.toLowerCase().includes(q));
+    }
+    return false;
+  }
+  function visible() {
+    const out = [];
+    const walk = (rows) => {
+      for (const r of rows) {
+        if (hidden(r)) continue;
+        out.push(r);
+        if (r.open && r.kids) walk(r.kids);
+      }
+    };
+    walk(state.tops[state.dir]);
+    return out;
+  }
+  var target = (row) => state.dir === "up" ? (row.parent?.edge.fun ?? state.root).name : row.edge.fun.name;
+  function Lit({ text, name }) {
+    const m = new RegExp(`\\b${name.replace(/\W/g, "\\$&")}\\b`).exec(text);
+    if (!m) return /* @__PURE__ */ jsx("code", { children: text });
+    return /* @__PURE__ */ jsxs("code", { children: [
+      text.slice(0, m.index),
+      /* @__PURE__ */ jsx("b", { children: name }),
+      text.slice(m.index + name.length)
+    ] });
+  }
+  function Sites({ row }) {
+    const sites = row.edge.sites, name = target(row);
+    return /* @__PURE__ */ jsxs("div", { class: "calls-sites", style: `--depth:${row.depth}`, children: [
+      sites.slice(0, SITES).map((s) => /* @__PURE__ */ jsxs("a", { class: "calls-site", href: `/${s.path}#L${s.line}`, "data-path": s.path, "data-line": s.line, "data-col": s.col, title: `${s.path}:${s.line}`, children: [
+        /* @__PURE__ */ jsx("span", { children: s.line }),
+        /* @__PURE__ */ jsx(Lit, { text: s.text, name })
+      ] })),
+      sites.length > SITES && /* @__PURE__ */ jsxs("p", { class: "calls-note", children: [
+        "+",
+        sites.length - SITES,
+        " ",
+        sites.length - SITES === 1 ? "chamada" : "chamadas",
+        " nesta função"
+      ] })
+    ] });
+  }
+  function RowView({ row }) {
+    const f = row.edge.fun, scope = shortScope(f.scope), loop = recursive(row), can = expandable(row), chosen = state.chosen === row;
+    return /* @__PURE__ */ jsxs(
+      "div",
+      {
+        class: `calls-row${chosen ? " on" : ""}`,
+        role: "treeitem",
+        "data-key": row.key,
+        "data-how": row.edge.how,
+        "aria-level": row.depth + 1,
+        "aria-selected": chosen ? "true" : "false",
+        "aria-expanded": can ? String(row.open) : false,
+        "aria-busy": row.loading ? "true" : false,
+        style: `--depth:${row.depth}`,
+        children: [
+          /* @__PURE__ */ jsx("i", { class: `calls-chev${can ? "" : " none"}` }),
+          /* @__PURE__ */ jsxs("span", { class: "calls-name", title: `${f.scope}::${f.name}
+${f.path}:${f.line}`, children: [
+            scope && /* @__PURE__ */ jsxs("span", { children: [
+              scope,
+              "::"
+            ] }),
+            /* @__PURE__ */ jsx("b", { children: f.name })
+          ] }),
+          HOW[row.edge.how] && /* @__PURE__ */ jsx("em", { class: "calls-how", children: HOW[row.edge.how] }),
+          row.edge.count > 1 && /* @__PURE__ */ jsxs("span", { class: "calls-times", children: [
+            "×",
+            row.edge.count
+          ] }),
+          loop ? /* @__PURE__ */ jsx("span", { class: "calls-loop", children: "↻ recursivo" }) : /* @__PURE__ */ jsx("span", { class: "calls-count", title: `${f.callers.toLocaleString("pt-BR")} ${f.callers === 1 ? "chamada recebida" : "chamadas recebidas"}`, children: f.callers.toLocaleString("pt-BR") })
+        ]
+      }
+    );
+  }
+  function List2() {
+    const s = state, rows = visible(), out = [];
+    for (const r of rows) {
+      out.push(/* @__PURE__ */ jsx(RowView, { row: r }));
+      if (s.chosen === r && r.edge.sites.length) out.push(/* @__PURE__ */ jsx(Sites, { row: r }));
+      if (r.open && r.loading) out.push(/* @__PURE__ */ jsx("p", { class: "calls-note calls-wait", style: `--depth:${r.depth + 1}`, children: "Carregando…" }));
+      if (r.open && r.failed) out.push(/* @__PURE__ */ jsx("p", { class: "calls-note", style: `--depth:${r.depth + 1}`, children: "Não consegui abrir esta função." }));
+      if (r.open && r.more > 0) out.push(/* @__PURE__ */ jsxs("p", { class: "calls-note", style: `--depth:${r.depth + 1}`, children: [
+        "+",
+        r.more.toLocaleString("pt-BR"),
+        " funções"
+      ] }));
+    }
+    if (!rows.length) out.push(/* @__PURE__ */ jsx("p", { class: "refs-none", children: s.tops[s.dir].length ? "Nada com esses filtros." : s.dir === "up" ? "Ninguém chama esta função no índice." : "Esta função não chama nada no índice." }));
+    if (s.more[s.dir] > 0) out.push(/* @__PURE__ */ jsxs("p", { class: "calls-note", children: [
+      "+",
+      s.more[s.dir].toLocaleString("pt-BR"),
+      " funções"
+    ] }));
+    return /* @__PURE__ */ jsx(Fragment, { children: out });
+  }
+  function Trail() {
+    const s = state, chain = [];
+    for (let r = s.chosen; r; r = r.parent) chain.push(r.edge.fun);
+    const all = [s.root, ...chain.reverse()];
+    return /* @__PURE__ */ jsx(Fragment, { children: all.map((f, i) => /* @__PURE__ */ jsxs(Fragment, { children: [
+      i > 0 && /* @__PURE__ */ jsx("i", { children: s.dir === "up" ? "←" : "→" }),
+      /* @__PURE__ */ jsx("button", { type: "button", "data-depth": i - 1, children: f.name })
+    ] })) });
+  }
+  function draw(keepScroll = true) {
+    const host = $("calls"), s = state;
+    if (!s || host.hidden) return;
+    const list = host.querySelector(".calls-list");
+    if (!list) return;
+    const top = list.scrollTop;
+    list.replaceChildren(/* @__PURE__ */ jsx(List2, {}));
+    host.querySelector(".calls-trail").replaceChildren(/* @__PURE__ */ jsx(Trail, {}));
+    for (const b of host.querySelectorAll(".calls-tabs button")) b.setAttribute("aria-selected", String(b.dataset.dir === s.dir));
+    if (keepScroll) list.scrollTop = top;
+    list.querySelector(".calls-row.on")?.scrollIntoView({ block: "nearest" });
+  }
+  async function expand(row) {
+    if (!expandable(row)) return;
+    row.open = true;
+    if (row.kids) return draw();
+    row.loading = true;
+    draw();
+    const dir = state.dir, got = await callsOf(funWhere(row.edge.fun));
+    row.loading = false;
+    if (!got) row.failed = true;
+    else {
+      row.kids = rowsOf(dir === "up" ? got.callers : got.callees, row);
+      row.more = got.more;
+    }
+    draw();
+  }
+  function collapse(row) {
+    row.open = false;
+    draw();
+  }
+  function choose(row) {
+    if (!state) return;
+    state.chosen = row;
+    draw();
+  }
+  function openSite(a) {
+    const line = +a.dataset.line, name = a.querySelector("b")?.textContent ?? "";
+    for (const x of $("calls").querySelectorAll(".calls-site.on")) x.classList.remove("on");
+    a.classList.add("on");
+    go(a.dataset.path, line, { col: +a.dataset.col }).then(() => {
+      if (!view.file || !name) return;
+      view.word = name;
+      repaintMarks();
+    });
+  }
+  function flip(dir) {
+    if (!state) return;
+    state.dir = dir ?? (state.dir === "up" ? "down" : "up");
+    state.chosen = null;
+    draw(false);
+    const list = $("calls").querySelector(".calls-list");
+    if (list) list.scrollTop = 0;
+  }
+  function onKey(e) {
+    const s = state;
+    if (!s || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target instanceof HTMLInputElement && e.key !== "ArrowDown" && e.key !== "Tab") return;
+    const rows = visible(), i = s.chosen ? rows.indexOf(s.chosen) : -1, row = s.chosen;
+    const act = (fn) => {
+      e.preventDefault();
+      e.stopPropagation();
+      fn();
+    };
+    if (e.key === "Tab") return act(() => flip());
+    if (e.key === "ArrowDown") return act(() => {
+      $("calls").querySelector(".calls-list").focus();
+      choose(rows[Math.min(rows.length - 1, i + 1)] ?? null);
+    });
+    if (e.key === "ArrowUp") return act(() => choose(rows[Math.max(0, i - 1)] ?? null));
+    if (!row) return;
+    if (e.key === "ArrowRight") return act(() => row.open && row.kids?.length ? choose(row.kids.find((k) => !hidden(k)) ?? row) : expand(row));
+    if (e.key === "ArrowLeft") return act(() => row.open ? collapse(row) : row.parent && choose(row.parent));
+    if (e.key === "Enter") return act(() => {
+      const a = $("calls").querySelector(".calls-site");
+      if (a) openSite(a);
+    });
+  }
+  function onClick(e) {
+    const t = e.target;
+    if (t.closest(".refs-close")) return closeRefs();
+    const tab = t.closest(".calls-tabs button");
+    if (tab) return flip(tab.dataset.dir);
+    const crumb = t.closest(".calls-trail button");
+    if (crumb && state) {
+      let r = state.chosen, depth2 = +crumb.dataset.depth;
+      while (r && r.depth > depth2) r = r.parent;
+      return choose(depth2 < 0 ? null : r);
+    }
+    const site = t.closest(".calls-site");
+    if (site) {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+      e.preventDefault();
+      return openSite(site);
+    }
+    const el = t.closest(".calls-row");
+    if (!el || !state) return;
+    const row = visible().find((r) => r.key === el.dataset.key);
+    if (!row) return;
+    $("calls").querySelector(".calls-list").focus({ preventScroll: true });
+    if (t.closest(".calls-chev") || state.chosen === row) return row.open ? collapse(row) : expand(row);
+    choose(row);
+  }
+  var Panel2 = ({ calls }) => {
+    const f = calls.root, scope = shortScope(f.scope);
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx(Head, { label: "Chamadas", name: (scope ? scope + "::" : "") + f.name }),
+      /* @__PURE__ */ jsxs("div", { class: "calls-tabs", role: "tablist", children: [
+        /* @__PURE__ */ jsxs("button", { type: "button", role: "tab", "data-dir": "up", children: [
+          "Quem chama ",
+          /* @__PURE__ */ jsx("i", { children: "↑" }),
+          /* @__PURE__ */ jsx("small", { children: calls.callers.length + calls.more })
+        ] }),
+        /* @__PURE__ */ jsxs("button", { type: "button", role: "tab", "data-dir": "down", children: [
+          "O que chama ",
+          /* @__PURE__ */ jsx("i", { children: "↓" }),
+          /* @__PURE__ */ jsx("small", { children: calls.callees.length })
+        ] })
+      ] }),
+      /* @__PURE__ */ jsxs("div", { class: "calls-tools", children: [
+        /* @__PURE__ */ jsx(
+          "input",
+          {
+            class: "calls-filter",
+            placeholder: "Filtrar funções",
+            "aria-label": "Filtrar funções",
+            autocomplete: "off",
+            spellcheck: false,
+            onInput: (e) => {
+              state.filter = e.currentTarget.value.trim();
+              draw(false);
+            }
+          }
+        ),
+        /* @__PURE__ */ jsxs("label", { children: [
+          /* @__PURE__ */ jsx("input", { type: "checkbox", class: "calls-tests", onChange: (e) => {
+            state.hideTests = e.currentTarget.checked;
+            draw();
+          } }),
+          " Sem test/"
+        ] }),
+        /* @__PURE__ */ jsxs("label", { children: [
+          /* @__PURE__ */ jsx("input", { type: "checkbox", class: "calls-values", onChange: (e) => {
+            state.hideValue = e.currentTarget.checked;
+            draw();
+          } }),
+          " Sem valor"
+        ] })
+      ] }),
+      /* @__PURE__ */ jsx("p", { class: "calls-trail" }),
+      /* @__PURE__ */ jsx("div", { class: "calls-list refs-list", role: "tree", tabindex: "0", "aria-label": "Árvore de chamadas" })
+    ] });
+  };
+  async function openCalls(at2, from) {
+    openSide("calls");
+    const n = ++asked2, host = $("calls");
+    host.setAttribute("aria-busy", "true");
+    const calls = await callsOf({ name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) });
+    if (n !== asked2 || host.hidden) return;
+    host.removeAttribute("aria-busy");
+    if (!calls) {
+      state = null;
+      host.replaceChildren(/* @__PURE__ */ jsxs(Fragment, { children: [
+        /* @__PURE__ */ jsx(Head, { label: "Chamadas", name: at2.name }),
+        /* @__PURE__ */ jsx("div", { class: "refs-list", children: /* @__PURE__ */ jsx("p", { class: "refs-none", children: "Não achei uma função com esse nome no índice exato." }) })
+      ] }));
+      return;
+    }
+    state = {
+      root: calls.root,
+      dir: calls.callers.length || !calls.callees.length ? "up" : "down",
+      tops: { up: [], down: [] },
+      more: { up: calls.more, down: 0 },
+      chosen: null,
+      filter: "",
+      hideTests: false,
+      hideValue: false
+    };
+    state.tops.up = rowsOf(calls.callers, null);
+    state.tops.down = rowsOf(calls.callees, null);
+    host.replaceChildren(/* @__PURE__ */ jsx(Panel2, { calls }));
+    draw(false);
+    host.querySelector(".calls-list").focus({ preventScroll: true });
+  }
+  function listenToCalls() {
+    $("calls").addEventListener("click", onClick);
+    $("calls").addEventListener("keydown", onKey);
+  }
+
+  // src/reader/card.tsx
+  var hoverTimer = 0;
+  var leaveTimer = 0;
+  var hoverAt = "";
+  var card = $("card");
+  function hideCard() {
+    clearTimeout(hoverTimer);
+    clearTimeout(leaveTimer);
+    hoverAt = "";
+    card.hidden = true;
+  }
+  function leaveCard() {
+    clearTimeout(hoverTimer);
+    clearTimeout(leaveTimer);
+    leaveTimer = window.setTimeout(hideCard, 160);
+  }
+  function setLink(at2) {
+    const next = (at2?.link || at2?.include) && at2.name !== void 0 ? { ...at2, name: at2.name } : null;
+    if (view.link?.line === next?.line && view.link?.col === next?.col) return;
+    view.link = next;
+    code.classList.toggle("linking", !!next);
+    repaintMarks();
+  }
+  function hover(key, show2) {
+    if (key === hoverAt) return clearTimeout(leaveTimer);
+    if (!key) {
+      if (hoverAt) {
+        hoverAt = "";
+        leaveCard();
+      }
+      return;
+    }
+    clearTimeout(hoverTimer);
+    clearTimeout(leaveTimer);
+    hoverAt = key;
+    if (show2) hoverTimer = window.setTimeout(show2, 260);
+  }
+  var inExcerpt = (el) => {
+    const token = closest(el instanceof Element ? el : null, "#page figure i:is(.t6, .t7, .t8, .t9)"), figure = token?.closest("figure"), pre = token?.closest("pre");
+    if (!token || !figure || !pre || !/^\w+$/.test(token.textContent ?? "")) return null;
+    const path = figure.dataset.path, line = figure.dataset.line;
+    const r = document.createRange();
+    r.setStart(pre, 0);
+    r.setEndBefore(token);
+    const before = r.toString();
+    const at2 = { name: token.textContent, line: +line + before.split("\n").length - 1, qual: /(\w+)(?:<[^<>]*>)?::$/.exec(before)?.[1] || "" };
+    return { token, path, at: at2 };
+  };
+  async function showCard(at2, key, from, r) {
+    const refs = refsOf(at2, from);
+    const defs = await getJSON("def", { name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) }).catch(() => []);
+    const d = defs.find((d2) => d2.path !== from || d2.line !== at2.line);
+    if (!d || hoverAt !== key) return;
+    const [file, uses] = await Promise.all([load(d.path), refs]);
+    if (hoverAt !== key) return;
+    const others = defs.filter((x) => x !== d && (x.path !== from || x.line !== at2.line));
+    card.className = "";
+    card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">${others.every((x) => x.exact) ? "Também chamado neste build:" : "Também pode ser"} ${others.map((x) => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split("::").pop() || baseName(x.path))}</a>`).join("")}</p>` : ""}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a>${/^(class|struct)$/.test(d.kind) ? '<a href="#" class="card-lineage">Hierarquia</a>' : ""}${/function|method/.test(d.kind) ? '<a href="#" class="card-calls">Chamadas</a>' : ""}${uses ? `<a href="#" class="card-refs">${uses.total.toLocaleString("pt-BR")} ${uses.total === 1 ? "uso" : "usos"}</a>` : `<a href="${symbolURL(at2.name, { qual: at2.qual, path: from, line: at2.line })}">Ver usos</a>`}</p>`;
+    card.querySelector(".card-calls")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      hideCard();
+      openCalls(at2, from);
+    });
+    card.querySelector(".card-lineage")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      hideCard();
+      openLineage(at2, from);
+    });
+    card.querySelector(".card-refs")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      hideCard();
+      openRefs(at2, from, uses);
+    });
+    placeCard(r);
+  }
+  function placeCard(r) {
+    card.hidden = false;
+    card.style.left = Math.max(12, Math.min(r.left - 16, innerWidth - card.offsetWidth - 12)) + "px";
+    card.style.top = (r.bottom + 4 + card.offsetHeight < innerHeight ? r.bottom + 4 : Math.max(HEAD, r.top - card.offsetHeight - 4)) + "px";
+  }
+  function showCommit(commit, key, r) {
+    if (hoverAt !== key) return;
+    card.className = "committed";
+    card.replaceChildren(/* @__PURE__ */ jsx(CommitCard, { commit }));
+    placeCard({ left: r.left + 16, top: r.top, bottom: r.bottom });
+  }
+  function showNode(node, key, r, cls) {
+    if (hoverAt !== key) return;
+    card.className = cls;
+    card.replaceChildren(node);
+    placeCard(r);
+  }
+  function showLesson(lesson2, key, r) {
+    if (hoverAt !== key) return;
+    card.className = "teaching";
+    card.replaceChildren(/* @__PURE__ */ jsx(LessonCard, { lesson: lesson2 }));
+    placeCard(r);
+  }
+  var columnRect = (line, col) => {
+    const r = code.getBoundingClientRect(), y = r.top + (line - 1) * LINE;
+    return { left: r.left + view.gutter + columns(lineText(reading(), line), col) * view.char - code.scrollLeft, top: y, bottom: y + LINE };
+  };
+  var lessonInExcerpt = (el) => {
+    const token = closest(el instanceof Element ? el : null, "#page figure i:is(.t1, .t5)"), path = token?.closest("figure")?.dataset.path;
+    if (!token || !path || !teaches(path)) return null;
+    const lesson2 = LESSONS[(token.textContent ?? "").replace(/\s+/g, "")];
+    return lesson2 ? { token, path, lesson: lesson2 } : null;
+  };
+  function listenForCards() {
+    card.addEventListener("pointerenter", () => clearTimeout(leaveTimer));
+    card.addEventListener("pointerleave", leaveCard);
+    code.addEventListener("pointermove", (e) => {
+      if (view.selecting) return;
+      const at2 = locate(e);
+      setLink(at2);
+      const row = closest(e.target instanceof Element ? e.target : null, ".blame i[data-l]"), path = view.file?.path;
+      const commit = row && path ? commitAt(path, +row.dataset.l) : void 0;
+      if (row && commit) {
+        const key = `blame:${commit.hash}:${row.dataset.l}`;
+        return hover(key, () => showCommit(commit, key, row.getBoundingClientRect()));
+      }
+      const p = pointAt(e), taught2 = p && lessonAt(p.file, p.line, p.s, p.i);
+      if (p && taught2) {
+        const key = `lesson:${p.line}:${taught2.col}`;
+        return hover(key, () => showLesson(taught2.lesson, key, columnRect(p.line, taught2.col)));
+      }
+      const named = at2?.link && at2.name !== void 0 ? { ...at2, name: at2.name } : void 0, from = view.file?.path;
+      if (named && from) {
+        const key = `${named.line}:${named.col}`;
+        return hover(key, () => showCard(named, key, from, columnRect(named.line, named.col ?? 0)));
+      }
+      hover("");
+    }, { passive: true });
+    code.addEventListener("pointerleave", () => {
+      setLink(null);
+      hover("");
+    });
+    $("page").addEventListener("click", (e) => {
+      const x = getSelection()?.isCollapsed !== false && inExcerpt(e.target);
+      if (x) follow(x.at, x.path, e.ctrlKey || e.metaKey);
+    });
+    $("page").addEventListener("pointerover", (e) => {
+      const x = inExcerpt(e.target);
+      if (x) {
+        const key2 = `${x.path}:${x.at.line}:${x.at.name}`;
+        return hover(key2, () => showCard(x.at, key2, x.path, x.token.getBoundingClientRect()));
+      }
+      const y = lessonInExcerpt(e.target);
+      if (!y) return hover("");
+      const key = `lesson:${y.path}:${y.token.textContent}:${y.token.getBoundingClientRect().top}`;
+      hover(key, () => showLesson(y.lesson, key, y.token.getBoundingClientRect()));
+    });
+  }
+
+  // src/search/ask.ts
+  function ask2(text) {
+    hideCard();
+    if (!sideOpen.value) toggleSide();
+    $("q").value = text;
+    $("q").focus();
+    $("q").setSelectionRange(text.length, text.length);
+    $("q").dispatchEvent(new Event("input"));
+  }
+  function stepFunction(by) {
+    const file = reading(), list = entriesOf(file).filter((s) => s.end > s.line && !/class|struct|enum|shape/.test(s.kind));
+    const now = view.range?.[0] || enclosing.peek()?.line || 0;
+    const next = by > 0 ? list.find((s) => s.line > now) : list.findLast((s) => s.line < now);
+    if (next) go(file.path, next.line, { replace: true });
   }
 
   // src/ui/hits.tsx
@@ -1331,6 +2077,24 @@
   // src/search/search.tsx
   var ONLY = [["", "Tudo"], ["calls", "Chamadas"], ["defs", "Definições"], ["code", "Código"], ["comments", "Comentários"]];
   var TYPED = /^(calls|defs|code|comments):(.*)$/;
+  var SYNTAX = [
+    ["file", "file:regex", "Só em arquivos cujo caminho bate com a regex"],
+    ["-file", "-file:regex", "Fora dos arquivos cujo caminho bate com a regex"],
+    ["lang", "lang:cpp", "Só numa linguagem: cpp, torque, js, python ou gn"],
+    ["case", "case:yes", "Diferenciar maiúsculas"],
+    ["quote", '"trecho exato"', "Procura o trecho entre aspas, com espaços"],
+    ["only", "calls:Nome", "Só chamadas; também defs:, code: e comments:"],
+    ["in", "in:Função", "Só dentro de funções ou classes com esse nome"]
+  ];
+  function markSyntax(q) {
+    const used = /* @__PURE__ */ new Set();
+    for (const w of q.split(/\s+/)) {
+      const m = /^(-?file|lang|case|in|calls|defs|code|comments):/.exec(w);
+      if (m) used.add(/^(calls|defs|code|comments)$/.test(m[1]) ? "only" : m[1]);
+    }
+    if (/"[^"]+"/.test(q)) used.add("quote");
+    for (const el of $("s-syntax")?.children ?? []) el.classList.toggle("on", used.has(el.dataset.key));
+  }
   function typedFilters(q) {
     let only = "", within2 = "";
     const words = q.split(/\s+/).filter(Boolean).flatMap((w) => {
@@ -1373,7 +2137,8 @@
       /* @__PURE__ */ jsx(Option, { id: "s-case", children: "Diferenciar maiúsculas" }),
       /* @__PURE__ */ jsx(Option, { id: "s-tests", children: "Incluir testes" }),
       /* @__PURE__ */ jsx("input", { id: "s-path", placeholder: "Só em caminhos com…", "aria-label": "Só em caminhos com", autocomplete: "off", spellcheck: "false" }),
-      /* @__PURE__ */ jsx("input", { id: "s-within", placeholder: "Dentro de função…", "aria-label": "Só dentro de funções ou classes com", autocomplete: "off", spellcheck: "false" })
+      /* @__PURE__ */ jsx("input", { id: "s-within", placeholder: "Dentro de função…", "aria-label": "Só dentro de funções ou classes com", autocomplete: "off", spellcheck: "false" }),
+      /* @__PURE__ */ jsx("p", { class: "s-syntax", id: "s-syntax", children: SYNTAX.map(([key, sample, what]) => /* @__PURE__ */ jsx("span", { "data-key": key, title: what, children: /* @__PURE__ */ jsx("code", { children: sample }) })) })
     ] }),
     /* @__PURE__ */ jsx("p", { id: "spread" }),
     /* @__PURE__ */ jsx("div", { id: "lines" })
@@ -1395,7 +2160,7 @@
     if (top) scrollTo(0, top);
   }
   var KINDS = { function: "função", class: "classe", enumerator: "valor de enum", member: "campo", variable: "variável", typedef: "tipo", using: "tipo", alias: "tipo", type: "tipo", builtin: "builtin", namespace: "namespace" };
-  function Lit({ name, q }) {
+  function Lit2({ name, q }) {
     const low = name.toLowerCase(), want = (q || "").toLowerCase().replace(/\s+/g, ""), at2 = want ? low.indexOf(want) : -1;
     if (!want) return /* @__PURE__ */ jsx(Fragment, { children: name });
     if (at2 >= 0) return /* @__PURE__ */ jsxs(Fragment, { children: [
@@ -1415,7 +2180,7 @@
   var Choices = ({ items, q }) => /* @__PURE__ */ jsx("ul", { class: "results", children: items.map((x) => /* @__PURE__ */ jsxs("li", { class: x.tall ? "tall" : void 0, children: [
     /* @__PURE__ */ jsxs("a", { href: x.href, children: [
       raw(x.icon || fileIcon(x.name.replace(/:.*/, ""))),
-      /* @__PURE__ */ jsx("b", { children: /* @__PURE__ */ jsx(Lit, { name: x.name, q }) }),
+      /* @__PURE__ */ jsx("b", { children: /* @__PURE__ */ jsx(Lit2, { name: x.name, q }) }),
       " ",
       /* @__PURE__ */ jsx("span", { children: x.note })
     ] }),
@@ -1472,16 +2237,17 @@
     searchAbort?.abort();
     const { signal: signal2 } = searchAbort = new AbortController();
     const found = () => $("found");
-    const asked2 = searchParams(), typed = typedFilters(asked2.q.trim());
-    const p = { ...asked2, q: typed.q, only: typed.only || asked2.only, within: typed.within || asked2.within }, q = p.q;
+    const asked4 = searchParams(), typed = typedFilters(asked4.q.trim());
+    const p = { ...asked4, q: typed.q, only: typed.only || asked4.only, within: typed.within || asked4.within }, q = p.q;
     if (typed.only) showOnly(typed.only);
+    markSyntax(asked4.q);
     $("s-within")?.setAttribute("placeholder", typed.within ? `in:${typed.within}` : "Dentro de função…");
     tools.value = null;
     const entitle2 = (text2) => {
       $("asked").textContent = title.value = text2;
     };
     entitle2(q || "Procurar");
-    history.replaceState(history.state, "", "/search?" + query(asked2));
+    history.replaceState(history.state, "", "/search?" + query(asked4));
     const link = /(?:\/blob\/[^/]+\/|\+\/[^:]+:(?:v8\/)?)([\w./+-]+)/.exec(q);
     const only = (body, look) => {
       found().classList.toggle("peeking", !!look);
@@ -1489,7 +2255,7 @@
       $("options").hidden = true;
       $("spread").replaceChildren();
       $("lines").replaceChildren();
-      choose(0);
+      choose2(0);
     };
     if (link && !typed.typed) return only(/* @__PURE__ */ jsx(Choices, { items: [fileChoice(+(/(?:#L?|;l=)(\d+)/.exec(q)?.[1] || 0))({ path: link[1] })] }));
     await booted;
@@ -1552,13 +2318,13 @@
       /* @__PURE__ */ jsx("svg", { viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M8 3v9.5M4 8.8l4 4 4-4" }) })
     ] });
     drawSpread("");
-    choose(keep ?? 0);
+    choose2(keep ?? 0);
   }
   function drawSpread(only) {
     const layers = [...results.layers].map(([layer, files]) => [layer, files.reduce((n, f) => n + f.hits.length, 0)]);
     $("spread").replaceChildren(...layers.length > 1 ? layers.map(([layer, n]) => /* @__PURE__ */ jsxs("button", { "data-layer": layer, "aria-pressed": layer === only, onClick: (e) => {
       drawSpread(e.currentTarget.getAttribute("aria-pressed") === "true" ? "" : layer);
-      choose(0);
+      choose2(0);
     }, children: [
       layer,
       " ",
@@ -1566,7 +2332,7 @@
     ] })) : []);
     $("lines").replaceChildren(/* @__PURE__ */ jsx(Hits, { files: only ? results.layers.get(only) ?? [] : [...results.layers.values()].flat(), limit: 150, layered: true }));
   }
-  function choose(i) {
+  function choose2(i) {
     const all = document.querySelectorAll(".results li > a, #lines .hit");
     document.querySelector(".chosen")?.classList.remove("chosen");
     results.chosen = Math.max(0, Math.min(i, all.length - 1));
@@ -1578,7 +2344,7 @@
   function listenToSearch() {
     document.addEventListener("pointermove", (e) => {
       const a = closest(e, ".peeking .results li > a");
-      if (a && !a.classList.contains("chosen") && (e.movementX || e.movementY)) choose([...document.querySelectorAll(".results li > a")].indexOf(a));
+      if (a && !a.classList.contains("chosen") && (e.movementX || e.movementY)) choose2([...document.querySelectorAll(".results li > a")].indexOf(a));
     });
     $("q").addEventListener("input", () => {
       if (location.pathname !== "/search") {
@@ -1597,7 +2363,7 @@
         if (e.key === "Enter" && !$("q").value) visit("/search");
       } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        choose(results.chosen + (e.key === "ArrowDown" ? 1 : -1));
+        choose2(results.chosen + (e.key === "ArrowDown" ? 1 : -1));
       } else if (e.key === "Enter") {
         document.querySelector(".chosen")?.click();
       }
@@ -1735,8 +2501,8 @@
     await split("", names);
   }
   function weigh(dir) {
-    const known2 = weighing.get(dir);
-    if (known2) return known2;
+    const known3 = weighing.get(dir);
+    if (known3) return known3;
     const files = repo.dirs?.get(dir)?.files;
     if (!files || !/^(src|include)(\/|$)/.test(dir)) return Promise.resolve();
     const names = files.map(baseName), uses = /* @__PURE__ */ new Map(), bodies = /* @__PURE__ */ new Map();
@@ -1810,14 +2576,14 @@
     visit(url);
   };
   var trunkIs = "";
-  var rowsOf = () => [...tree.inner.children];
+  var rowsOf2 = () => [...tree.inner.children];
   var itemOf = (row) => tree.items[+row.dataset.i];
   function toggleFolder(x) {
-    const before = new Map(rowsOf().map((row) => [itemOf(row).path || itemOf(row).label, row.offsetTop]));
+    const before = new Map(rowsOf2().map((row) => [itemOf(row).path || itemOf(row).label, row.offsetTop]));
     if (!opened.delete(x.path)) opened.add(x.path);
     drawTree();
     if (calm.matches) return;
-    for (const row of rowsOf()) {
+    for (const row of rowsOf2()) {
       const y = itemOf(row), was = before.get(y.path || y.label);
       if (was === row.offsetTop) continue;
       row.animate(was === void 0 ? { opacity: [0, 1], transform: ["translateY(-10px)", "none"] } : { transform: [`translateY(${was - row.offsetTop}px)`, "none"] }, { duration: 220, easing: EASE });
@@ -1858,10 +2624,10 @@
       }
     };
     walk("", 0);
-    const last = [];
+    const last2 = [];
     items.forEach((x, i) => {
-      x.parent = x.depth ? last[x.depth - 1] : -1;
-      last[x.depth] = i;
+      x.parent = x.depth ? last2[x.depth - 1] : -1;
+      last2[x.depth] = i;
     });
     tree.set(items, at.peek() ? items.findIndex((x) => x.path === at.peek()) : -1, true);
   }
@@ -2136,27 +2902,27 @@
       mapInk = ["--edge", "--blue", "--accent", "--head", "--row", "--string"].map((v) => css.getPropertyValue(v).trim());
     }
     const g = canvas2.getContext("2d"), [rest, own, seen, name, band, hit] = mapInk;
-    const first = Math.max(0, scrolled() / LINE), last = first + (innerHeight - HEAD) / LINE, now = functionAt(enclosing.peek()?.line ?? 0);
+    const first = Math.max(0, scrolled() / LINE), last2 = first + (innerHeight - HEAD) / LINE, now = functionAt(enclosing.peek()?.line ?? 0);
     g.setTransform(q, 0, 0, q, 0, 0);
     g.clearRect(0, 0, w, h);
     const age = grown ? performance.now() - grown : 1e4;
     if (age > 700) grown = 0;
     g.fillStyle = band;
-    g.fillRect(first / n * w, 0, Math.max(3, (Math.min(n, last) - first) / n * w), h);
+    g.fillRect(first / n * w, 0, Math.max(3, (Math.min(n, last2) - first) / n * w), h);
     for (let i = 0; i < bars; i++) {
       const line = i * n / bars, next = (i + 1) * n / bars, ease = Math.min(1, Math.max(0, (age - i / bars * 280) / 400)), tall = Math.max(1, file.shape[i] * (h - 2) * (1 - (1 - ease) ** 3));
-      g.fillStyle = next > first && line < last ? seen : now && next >= now.line && line < now.end ? own : rest;
+      g.fillStyle = next > first && line < last2 ? seen : now && next >= now.line && line < now.end ? own : rest;
       g.fillRect(i * step, h - tall, Math.max(1, step - 1), tall);
     }
     g.fillStyle = name;
     if (now) g.fillRect((now.line - 1) / n * w, 0, 1.5, h);
     if (view.found.length) {
       g.fillStyle = hit;
-      let last2 = -9;
+      let last3 = -9;
       view.foundLines ||= view.found.map((f) => lineAt(file, f[0]));
       for (const line of view.foundLines) {
         const x = (line - 1) / n * w;
-        if (x - last2 >= 2) g.fillRect(last2 = x, 0, 2, 9);
+        if (x - last3 >= 2) g.fillRect(last3 = x, 0, 2, 9);
       }
     }
     if (grown) drawMap();
@@ -2219,7 +2985,35 @@ print(add("a", 1));
   };
   var TIERS2 = [["Ignition", "ignition"], ["Maglev", "maglev"], ["TurboFan", "turbofan"]];
   var asking2;
-  var nameLink = (name, at2) => `<a href="${at2.path === "src/interpreter/bytecodes.h" ? symbolURL(name) : urlOf(at2.path, at2.line)}" title="${escapeHTML(at2.path)}">${name}</a>`;
+  var last = null;
+  var ROLE = { ignition: "Ignition", maglev: "Maglev", turbofan: "TurboFan", codegen: "Codegen" };
+  var Roles = ({ name, run }) => {
+    const def = run.names[name], roles = run.roles?.[name] ?? [];
+    return /* @__PURE__ */ jsxs("div", { class: "roles", children: [
+      /* @__PURE__ */ jsxs("p", { class: "roles-head", children: [
+        /* @__PURE__ */ jsx("code", { children: name }),
+        /* @__PURE__ */ jsx("span", { children: roles.some((r) => r.role !== "codegen") ? "bytecode" : "nó do Maglev" })
+      ] }),
+      /* @__PURE__ */ jsxs("p", { class: "roles-links", children: [
+        def && /* @__PURE__ */ jsx("a", { href: urlOf(def.path, def.line), title: `${def.path}:${def.line}`, children: "Definição" }),
+        roles.map((r) => /* @__PURE__ */ jsx("a", { class: `role-${r.role}`, href: urlOf(r.path, r.line), title: `${r.path}:${r.line}`, children: ROLE[r.role] }))
+      ] })
+    ] });
+  };
+  function listenToLab() {
+    $("page").addEventListener("pointerover", (e) => {
+      const a = e.target.closest?.(".lab-code pre a[data-name]");
+      if (!a) return;
+      const name = a.dataset.name, run = last;
+      if (!run?.roles?.[name]?.length) return;
+      const key = `role:${name}:${a.getBoundingClientRect().top}`;
+      hover(key, () => showNode(/* @__PURE__ */ jsx(Roles, { name, run }), key, a.getBoundingClientRect(), "roled"));
+    });
+    $("page").addEventListener("pointerout", (e) => {
+      if (e.target.closest?.(".lab-code pre a[data-name]")) hover("");
+    });
+  }
+  var nameLink = (name, at2) => `<a data-name="${name}" href="${at2.path === "src/interpreter/bytecodes.h" ? symbolURL(name) : urlOf(at2.path, at2.line)}" title="${escapeHTML(at2.path)}">${name}</a>`;
   var HEADER = /^(\[generated|Bytecode length|Parameter count|Register count|Frame size|Constant pool|Handler Table|Source Position|Compiling|-----)/;
   function linked(text, run) {
     return text.split("\n").map((line) => HEADER.test(line) ? escapeHTML(line) : escapeHTML(line).replace(/\b[A-Z][A-Za-z0-9_]*\b/g, (w) => run.names[w] ? nameLink(w, run.names[w]) : w)).join("\n");
@@ -2228,13 +3022,13 @@ print(add("a", 1));
     const at2 = run.reasons[reason];
     return at2 ? /* @__PURE__ */ jsx("a", { class: "reason", href: urlOf(at2.path, at2.line), title: at2.path, children: reason }) : /* @__PURE__ */ jsx("span", { class: "reason", children: reason });
   }
-  var target = (s) => /TURBOFAN/.test(s) ? "TurboFan" : /MAGLEV/.test(s) ? "Maglev" : /SPARKPLUG/.test(s) ? "Sparkplug" : s;
+  var target2 = (s) => /TURBOFAN/.test(s) ? "TurboFan" : /MAGLEV/.test(s) ? "Maglev" : /SPARKPLUG/.test(s) ? "Sparkplug" : s;
   function TierLine({ line, run }) {
     const marking = /^\[marking .* for optimization to (\w+).*reason: ([^\]]+)\]/.exec(line);
     if (marking) return /* @__PURE__ */ jsxs("li", { children: [
       /* @__PURE__ */ jsxs("b", { children: [
         "Marcada para o ",
-        target(marking[1])
+        target2(marking[1])
       ] }),
       reasonLink(marking[2].trim(), run)
     ] });
@@ -2242,7 +3036,7 @@ print(add("a", 1));
     if (compiling) return /* @__PURE__ */ jsxs("li", { children: [
       /* @__PURE__ */ jsxs("b", { children: [
         "Compilando com o ",
-        target(compiling[1])
+        target2(compiling[1])
       ] }),
       compiling[2] && /* @__PURE__ */ jsx("span", { children: "no meio de um laço (OSR)" })
     ] });
@@ -2252,7 +3046,7 @@ print(add("a", 1));
       return /* @__PURE__ */ jsxs("li", { class: "done", children: [
         /* @__PURE__ */ jsxs("b", { children: [
           "Pronto no ",
-          target(done[1])
+          target2(done[1])
         ] }),
         /* @__PURE__ */ jsxs("span", { children: [
           ms.toLocaleString("pt-BR", { maximumFractionDigits: 2 }),
@@ -2268,7 +3062,7 @@ print(add("a", 1));
     return /* @__PURE__ */ jsxs("li", { class: "deopt", children: [
       /* @__PURE__ */ jsxs("b", { children: [
         "Desotimizou do ",
-        target(m[3])
+        target2(m[3])
       ] }),
       reasonLink(m[2], run),
       /* @__PURE__ */ jsxs("span", { children: [
@@ -2278,7 +3072,7 @@ print(add("a", 1));
       ] })
     ] });
   }
-  function Section({ s, run, top }) {
+  function Section2({ s, run, top }) {
     if (s.kind === "tier") return /* @__PURE__ */ jsx("ul", { class: "lab-events", children: s.text.split("\n").filter(Boolean).map((l) => /* @__PURE__ */ jsx(TierLine, { line: l, run })) });
     if (s.kind === "deopt") return /* @__PURE__ */ jsx("ul", { class: "lab-events", children: s.text.split("\n").filter(Boolean).map((l) => /* @__PURE__ */ jsx(Deopt, { line: l, run })) });
     const [label, open2] = SHOWN[s.kind] ?? [s.kind, false];
@@ -2312,7 +3106,7 @@ print(add("a", 1));
           got.deopts > 0 && /* @__PURE__ */ jsx("li", { class: "back", children: got.deopts === 1 ? "1 desotimização" : `${got.deopts} desotimizações` })
         ] })
       ] }),
-      sections.map((s) => /* @__PURE__ */ jsx(Section, { s, run, top: !title2 }))
+      sections.map((s) => /* @__PURE__ */ jsx(Section2, { s, run, top: !title2 }))
     ] });
   }
   function Result({ run }) {
@@ -2343,9 +3137,10 @@ print(add("a", 1));
     if (signal2.aborted || answer === null || !$("lab-out")) return;
     out.removeAttribute("aria-busy");
     $("lab-run").replaceChildren("Executar", /* @__PURE__ */ jsx("kbd", { children: "Ctrl" }), /* @__PURE__ */ jsx("kbd", { children: "Enter" }));
+    last = typeof answer === "string" ? null : answer;
     out.replaceChildren(typeof answer === "string" ? /* @__PURE__ */ jsx("p", { class: "lab-status fail", children: answer }) : /* @__PURE__ */ jsx(Result, { run: answer }));
   }
-  function onKey(e) {
+  function onKey2(e) {
     const area = e.currentTarget;
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
@@ -2368,7 +3163,7 @@ print(add("a", 1));
             /* @__PURE__ */ jsx("kbd", { children: "Enter" })
           ] })
         ] }),
-        /* @__PURE__ */ jsx("textarea", { id: "lab-code", spellcheck: false, "aria-label": "Código JavaScript", onKeyDown: onKey, children: localStorage.lab || SAMPLE })
+        /* @__PURE__ */ jsx("textarea", { id: "lab-code", spellcheck: false, "aria-label": "Código JavaScript", onKeyDown: onKey2, children: localStorage.lab || SAMPLE })
       ] }),
       /* @__PURE__ */ jsx("div", { id: "lab-out" })
     ] })
@@ -2472,66 +3267,6 @@ print(add("a", 1));
       page(/* @__PURE__ */ jsx(Home, { code: code2, name, body }), "", top);
       markTiers(name);
     });
-  }
-
-  // src/ui/lineage.tsx
-  function treeOf(derived) {
-    const roots = [], path = [];
-    for (const { depth: depth2, class: def } of derived) {
-      const node = { def, kids: [] };
-      path.length = depth2 - 1;
-      (path[depth2 - 2]?.kids ?? roots).push(node);
-      path[depth2 - 1] = node;
-    }
-    return sorted(roots);
-  }
-  var size = (n) => n.kids.reduce((s, k) => s + 1 + size(k), 0);
-  function sorted(nodes) {
-    const sizes = new Map(nodes.map((n) => [n, size(n)]));
-    for (const n of nodes) sorted(n.kids);
-    return nodes.sort((a, b) => sizes.get(b) - sizes.get(a) || a.def.name.localeCompare(b.def.name));
-  }
-  var ClassLink = ({ def }) => /* @__PURE__ */ jsx("a", { href: urlOf(def.path, def.line), title: def.path, children: def.name });
-  function Branch({ node }) {
-    if (!node.kids.length) return /* @__PURE__ */ jsx("li", { class: "leaf", children: /* @__PURE__ */ jsx(ClassLink, { def: node.def }) });
-    return /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("details", { children: [
-      /* @__PURE__ */ jsxs("summary", { children: [
-        /* @__PURE__ */ jsx(ClassLink, { def: node.def }),
-        /* @__PURE__ */ jsx("span", { children: size(node) })
-      ] }),
-      /* @__PURE__ */ jsx("ul", { children: node.kids.map((k) => /* @__PURE__ */ jsx(Branch, { node: k })) })
-    ] }) });
-  }
-  function LineageView({ lineage }) {
-    const roots = treeOf(lineage.derived), chain = [...lineage.bases].reverse();
-    return /* @__PURE__ */ jsxs("div", { class: "lineage", children: [
-      /* @__PURE__ */ jsx("h3", { children: "Herda de" }),
-      chain.length ? /* @__PURE__ */ jsxs("p", { class: "lineage-chain", children: [
-        chain.map((d) => /* @__PURE__ */ jsxs(Fragment, { children: [
-          /* @__PURE__ */ jsx(ClassLink, { def: d }),
-          /* @__PURE__ */ jsx("i", { children: "›" })
-        ] })),
-        /* @__PURE__ */ jsx("strong", { children: lineage.class.name })
-      ] }) : /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
-        "Nenhuma classe acima de ",
-        lineage.class.name,
-        "."
-      ] }),
-      /* @__PURE__ */ jsxs("h3", { children: [
-        "Herdada por",
-        /* @__PURE__ */ jsx("span", { children: lineage.derived.length + lineage.more || "" })
-      ] }),
-      roots.length ? /* @__PURE__ */ jsx("ul", { class: "lineage-tree", children: roots.map((n) => /* @__PURE__ */ jsx(Branch, { node: n })) }) : /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
-        "Nenhuma classe herda de ",
-        lineage.class.name,
-        "."
-      ] }),
-      lineage.more > 0 && /* @__PURE__ */ jsxs("p", { class: "lineage-none", children: [
-        "Mais ",
-        count(lineage.more, "classe", "classes"),
-        " não mostradas."
-      ] })
-    ] });
   }
 
   // src/pages/symbol.tsx
@@ -2654,12 +3389,12 @@ print(add("a", 1));
     history.pushState(null, "", url);
     route();
   }
-  function route(state) {
+  function route(state3) {
     hideCard();
     if (innerWidth <= 900 && !document.activeElement?.matches("#q")) sideOpen.value = false;
     const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/)?(blob\/[^/]+\/)?/, "");
     const range = /^#L?(\d+)(?:-L?(\d+))?/.exec(location.hash);
-    const top = state?.top, params = Object.fromEntries(new URLSearchParams(location.search));
+    const top = state3?.top, params = Object.fromEntries(new URLSearchParams(location.search));
     if (path !== "search") {
       results.searching = false;
       $("q").value = "";
@@ -2703,344 +3438,216 @@ print(add("a", 1));
     });
   }
 
-  // src/reader/follow.ts
-  var columnOf = (at2) => at2.col === void 0 ? {} : { col: at2.col };
-  async function follow(at2, from, apart) {
-    let target2;
-    if (at2.include) {
-      const path = [at2.name, "include/" + at2.name, dirName(from) + at2.name, "src/" + at2.name, "third_party/libc++/src/include/" + at2.name].find((p) => repo.set.has(p));
-      if (!path) return;
-      target2 = urlOf(path);
-    } else {
-      const where = { qual: at2.qual, path: from, line: at2.line };
-      const defs = await getJSON("def", { name: at2.name, ...where, ...columnOf(at2) }).catch(() => []);
-      const here = defs.find((d) => d.path === from && d.line === at2.line);
-      const there = defs.find((d) => d !== here);
-      target2 = there && (!here || here.decl && !there.decl) ? urlOf(there.path, there.line) : symbolURL(at2.name, where);
-    }
-    if (apart) {
-      open(target2, "_blank");
-      return;
-    }
-    remember();
-    history.pushState(null, "", target2);
-    await route();
-    if (!view.file || at2.include) return;
-    view.word = at2.name;
-    repaintMarks();
+  // src/reader/log.tsx
+  var PAGE = 100;
+  var RELATIVE = new Intl.RelativeTimeFormat("pt-BR", { numeric: "auto" });
+  var DAY2 = new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "short", year: "numeric" });
+  var STEPS = [["year", 31536e3], ["month", 2592e3], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]];
+  function ago(time) {
+    const s = time - Date.now() / 1e3;
+    for (const [unit, size2] of STEPS) if (Math.abs(s) >= size2) return RELATIVE.format(Math.round(s / size2), unit);
+    return "agora";
   }
-  var press = null;
-  function listenForLinks() {
-    code.addEventListener("pointerdown", (e) => {
-      if (e.button || closest(e, ".blame")) return;
-      view.all = false;
-      press = { x: e.clientX, y: e.clientY };
-      view.selecting = true;
-      hideCard();
-    });
-    code.addEventListener("mousedown", (e) => {
-      if (e.button === 1) e.preventDefault();
-    });
-    code.addEventListener("auxclick", (e) => {
-      if (e.button !== 1) return;
-      const at2 = locate(e);
-      if (!at2?.link || at2.name === void 0) return;
-      e.preventDefault();
-      hideCard();
-      openRefs({ ...at2, name: at2.name }, reading().path);
-    });
-    addEventListener("pointerup", (e) => {
-      view.selecting = false;
-      if (!press) return;
-      const moved = Math.abs(e.clientX - press.x) + Math.abs(e.clientY - press.y) > 4;
-      press = null;
-      if (moved || !(e.target instanceof Node) || !code.contains(e.target) || closest(e, "a") || getSelection()?.isCollapsed === false) return;
-      const at2 = locate(e);
-      if (!at2) return;
-      if (at2.gutter) {
-        const start = e.shiftKey && view.range ? view.range[0] : at2.line;
-        return go(reading().path, Math.min(start, at2.line), { end: Math.max(start, at2.line), top: scrollY });
+  var state2 = null;
+  var asked3 = 0;
+  var KEYWORDS = new Set("alignas alignof auto bool break case catch char class const constexpr consteval constinit continue decltype default delete do double else enum explicit extern false final float for friend goto if inline int long mutable namespace new noexcept nullptr operator override private protected public return short signed sizeof static static_assert static_cast struct switch template this throw true try typedef typename union unsigned using virtual void volatile while macro builtin transitioning extends implicit javascript label otherwise typeswitch let".split(" "));
+  function tint(line) {
+    let out = "", i = 0;
+    const push = (text, cls) => {
+      out += cls ? `<i class="${cls}">${escapeHTML(text)}</i>` : escapeHTML(text);
+    };
+    while (i < line.length) {
+      const rest = line.slice(i);
+      let m;
+      if (rest.startsWith("//")) {
+        push(rest, "t3");
+        break;
       }
-      if (e.shiftKey && at2.link && at2.name !== void 0) return openRefs({ ...at2, name: at2.name }, reading().path);
-      if ((at2.link || at2.include) && at2.name !== void 0) return follow({ ...at2, name: at2.name }, reading().path, e.ctrlKey || e.metaKey);
-      view.word = at2.name || "";
-      repaintMarks();
-    });
-  }
-
-  // src/reader/refs.tsx
-  var refsOf = (at2, from) => getJSON("refs", { name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) }).catch(() => null);
-  var same = (a, b) => !!a && a.path === b.path && a.line === b.line;
-  function Snippet({ use, name }) {
-    const m = new RegExp(`\\b${name.replace(/\W/g, "\\$&")}\\b`).exec(use.text);
-    if (!m) return /* @__PURE__ */ jsx("code", { children: use.text });
-    return /* @__PURE__ */ jsxs("code", { children: [
-      use.text.slice(0, m.index),
-      /* @__PURE__ */ jsx("b", { children: name }),
-      use.text.slice(m.index + name.length)
-    ] });
-  }
-  function Group({ path, uses, name, def }) {
-    return /* @__PURE__ */ jsxs("div", { class: "refs-file", children: [
-      /* @__PURE__ */ jsxs("a", { class: "refs-path", href: "/" + path, "data-path": path, "data-line": "0", title: path, children: [
-        /* @__PURE__ */ jsx(FileIcon, { path }),
-        /* @__PURE__ */ jsx("span", { children: dirName(path).slice(0, -1) }),
-        /* @__PURE__ */ jsx("strong", { children: baseName(path) }),
-        /* @__PURE__ */ jsx("em", { children: uses.length })
-      ] }),
-      uses.map((u) => /* @__PURE__ */ jsxs("a", { class: "refs-use", href: `/${path}#L${u.line}`, "data-path": path, "data-line": u.line, "data-col": u.col, children: [
-        /* @__PURE__ */ jsx("span", { class: "refs-line", children: u.line }),
-        /* @__PURE__ */ jsxs("span", { class: "refs-body", children: [
-          /* @__PURE__ */ jsx("span", { class: "refs-within", children: same(def, u) ? "definição" : u.within || "fora de função" }),
-          /* @__PURE__ */ jsx(Snippet, { use: u, name })
-        ] })
-      ] }))
-    ] });
-  }
-  function Section2({ title: title2, uses, name, def }) {
-    const files = /* @__PURE__ */ new Map();
-    for (const u of uses) {
-      const list = files.get(u.path);
-      if (list) list.push(u);
-      else files.set(u.path, [u]);
+      if (m = /^\/\*.*?(\*\/|$)/.exec(rest)) {
+        push(m[0], "t3");
+        i += m[0].length;
+        continue;
+      }
+      if (m = /^"(?:[^"\\]|\\.)*"?|^'(?:[^'\\]|\\.)*'?/.exec(rest)) {
+        push(m[0], "t2");
+        i += m[0].length;
+        continue;
+      }
+      if ((m = /^#\s*\w+/.exec(rest)) && !line.slice(0, i).trim()) {
+        push(m[0], "t5");
+        i += m[0].length;
+        continue;
+      }
+      if (m = /^\d[\w.']*/.exec(rest)) {
+        push(m[0], "t4");
+        i += m[0].length;
+        continue;
+      }
+      if (m = /^[A-Za-z_]\w*/.exec(rest)) {
+        const w = m[0];
+        push(w, KEYWORDS.has(w) ? "t1" : /^k[A-Z]/.test(w) ? "t9" : /^[A-Z][A-Z0-9_]{2,}$/.test(w) ? "t8" : /^\s*\(/.test(rest.slice(w.length)) ? "t7" : /^[A-Z]/.test(w) ? "t6" : void 0);
+        i += w.length;
+        continue;
+      }
+      push(line[i]);
+      i++;
     }
-    return /* @__PURE__ */ jsxs("section", { class: "refs-part", children: [
-      /* @__PURE__ */ jsxs("h3", { children: [
-        title2,
-        /* @__PURE__ */ jsx("span", { children: uses.length })
+    return out;
+  }
+  function diffHTML(text) {
+    let html = "", a = 0, b = 0, started = false;
+    for (const line of text.split("\n")) {
+      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(line);
+      if (hunk) {
+        a = +hunk[1];
+        b = +hunk[2];
+        started = true;
+        html += `<div class="diff-hunk"><span></span><span></span><code>${escapeHTML(hunk[3].trim() || "…")}</code></div>`;
+        continue;
+      }
+      if (!started || line.startsWith("\\")) continue;
+      const sign = line[0], body = tint(line.slice(1));
+      if (sign === "+") html += `<a class="diff-line add" data-line="${b}"><span></span><span>${b++}</span><code>${body}</code></a>`;
+      else if (sign === "-") html += `<a class="diff-line del" data-line="${b}"><span>${a++}</span><span></span><code>${body}</code></a>`;
+      else if (sign === " " || line === "") html += `<a class="diff-line" data-line="${b}"><span>${a++}</span><span>${b++}</span><code>${body}</code></a>`;
+    }
+    return html || '<p class="refs-none">Este commit não muda o conteúdo do arquivo.</p>';
+  }
+  function Row({ c, most }) {
+    const scale = (n) => `${Math.max(n ? 2 : 0, Math.round(n / most * 48))}px`;
+    return /* @__PURE__ */ jsxs("a", { class: `log-row${state2?.chosen === c.hash ? " on" : ""}`, href: c.review || `https://github.com/v8/v8/commit/${c.hash}`, "data-hash": c.hash, children: [
+      /* @__PURE__ */ jsxs("span", { class: "log-top", children: [
+        /* @__PURE__ */ jsx("time", { title: DAY2.format(c.time * 1e3), children: ago(c.time) }),
+        /* @__PURE__ */ jsxs("span", { class: "log-size", children: [
+          /* @__PURE__ */ jsxs("ins", { children: [
+            "+",
+            c.added
+          ] }),
+          /* @__PURE__ */ jsxs("del", { children: [
+            "−",
+            c.removed
+          ] }),
+          /* @__PURE__ */ jsx("i", { style: `width:${scale(c.added)}`, class: "add" }),
+          /* @__PURE__ */ jsx("i", { style: `width:${scale(c.removed)}`, class: "del" })
+        ] })
       ] }),
-      [...files].map(([path, list]) => /* @__PURE__ */ jsx(Group, { path, uses: list, name, def }))
+      /* @__PURE__ */ jsx("span", { class: "log-sum", children: c.summary }),
+      /* @__PURE__ */ jsxs("span", { class: "log-by", children: [
+        c.author,
+        c.path !== state2?.path && /* @__PURE__ */ jsxs("em", { children: [
+          " · como ",
+          c.path.split("/").pop()
+        ] })
+      ] })
     ] });
   }
-  var Head = ({ label, name }) => /* @__PURE__ */ jsxs("header", { class: "refs-head", children: [
-    /* @__PURE__ */ jsxs("div", { children: [
-      /* @__PURE__ */ jsx("small", { children: label }),
-      /* @__PURE__ */ jsx("code", { children: name })
-    ] }),
-    /* @__PURE__ */ jsx("button", { type: "button", class: "refs-close", title: "Fechar (Esc)", "aria-label": "Fechar referências", children: /* @__PURE__ */ jsx("svg", { viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M4 4l8 8M12 4l-8 8" }) }) })
-  ] });
-  function Panel({ name, refs }) {
-    const calls = refs?.uses ?? [];
-    return /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx(Head, { label: "Referências", name }),
-      /* @__PURE__ */ jsx("div", { class: "refs-list", children: !refs ? /* @__PURE__ */ jsx("p", { class: "refs-none", children: "O índice exato não conhece este nome." }) : /* @__PURE__ */ jsxs(Fragment, { children: [
-        refs.overrides.length ? /* @__PURE__ */ jsx(Section2, { title: "Sobrescrito em", uses: refs.overrides, name, def: null }) : null,
-        /* @__PURE__ */ jsx(Section2, { title: "Chamado em", uses: calls, name, def: refs.def }),
-        refs.total > calls.length ? /* @__PURE__ */ jsxs("p", { class: "refs-more", children: [
-          "Mostrando ",
-          calls.length.toLocaleString("pt-BR"),
-          " de ",
-          refs.total.toLocaleString("pt-BR"),
-          " usos."
-        ] }) : null
-      ] }) })
+  function drawList() {
+    const s = state2, list = $("log").querySelector(".log-list");
+    if (!s || !list) return;
+    const most = Math.max(1, ...s.changes.map((c) => Math.max(c.added, c.removed)));
+    list.replaceChildren(/* @__PURE__ */ jsxs(Fragment, { children: [
+      s.changes.map((c) => /* @__PURE__ */ jsx(Row, { c, most })),
+      s.loading && /* @__PURE__ */ jsx("p", { class: "calls-note calls-wait", children: "Carregando…" }),
+      s.done && !s.changes.length && /* @__PURE__ */ jsx("p", { class: "refs-none", children: "Nenhum commit encontrado para este arquivo." })
+    ] }));
+  }
+  async function more() {
+    const s = state2;
+    if (!s || s.loading || s.done) return;
+    s.loading = true;
+    const n = asked3, scroll = $("log").querySelector(".log-list")?.scrollTop ?? 0;
+    drawList();
+    const page2 = await getJSON("log", { path: s.path, skip: s.changes.length }).catch(() => null);
+    if (n !== asked3 || state2 !== s) return;
+    s.loading = false;
+    if (!page2) s.done = true;
+    else {
+      s.changes.push(...page2);
+      s.done = page2.length < PAGE;
+    }
+    drawList();
+    const list = $("log").querySelector(".log-list");
+    if (list) list.scrollTop = scroll;
+  }
+  async function showDiff(c) {
+    const s = state2, host = $("log");
+    s.chosen = c.hash;
+    $("file").classList.add("wide");
+    host.querySelector(".log-diff")?.remove();
+    const pane = /* @__PURE__ */ jsxs("section", { class: "log-diff", "aria-busy": "true", children: [
+      /* @__PURE__ */ jsxs("header", { class: "log-diff-head", children: [
+        /* @__PURE__ */ jsx("button", { type: "button", class: "log-back", "aria-label": "Voltar para a lista", children: "←" }),
+        /* @__PURE__ */ jsxs("div", { children: [
+          /* @__PURE__ */ jsx("strong", { children: c.summary }),
+          /* @__PURE__ */ jsxs("span", { children: [
+            c.author,
+            " · ",
+            DAY2.format(c.time * 1e3),
+            " · ",
+            /* @__PURE__ */ jsx("code", { children: c.hash.slice(0, 11) })
+          ] })
+        ] }),
+        c.review && /* @__PURE__ */ jsx("a", { href: c.review, target: "_blank", rel: "noreferrer", children: "Gerrit" })
+      ] }),
+      /* @__PURE__ */ jsx("div", { class: "log-diff-body refs-list", children: /* @__PURE__ */ jsx("p", { class: "calls-note calls-wait", children: "Carregando o diff…" }) })
     ] });
+    host.append(pane);
+    drawList();
+    const n = asked3;
+    const text = await fetch(`/api/diff?path=${encodeURIComponent(c.path)}&hash=${c.hash}`).then((r) => r.ok ? r.text() : null).catch(() => null);
+    if (n !== asked3 || state2?.chosen !== c.hash || !pane.isConnected) return;
+    pane.removeAttribute("aria-busy");
+    pane.querySelector(".log-diff-body").innerHTML = text === null ? '<p class="refs-none">Não consegui abrir o diff.</p>' : diffHTML(text);
   }
-  var asked = 0;
-  var refsOpen = () => !$("refs").hidden;
-  function closeRefs() {
-    asked++;
-    $("refs").hidden = true;
-    $("file").classList.remove("referring");
+  function back() {
+    if (!state2) return;
+    state2.chosen = "";
+    $("log").querySelector(".log-diff")?.remove();
+    $("file").classList.remove("wide");
+    drawList();
   }
-  async function openPanel(asking3, draw2) {
-    const n = ++asked, host = $("refs");
-    host.hidden = false;
-    $("file").classList.add("referring");
-    host.setAttribute("aria-busy", "true");
-    const data = await asking3;
-    if (n !== asked) return;
-    host.removeAttribute("aria-busy");
-    host.replaceChildren(draw2(data));
-    host.querySelector(".refs-list").scrollTop = 0;
+  function openLog() {
+    const file = view.file;
+    if (!file) return;
+    openSide("log");
+    asked3++;
+    state2 = { path: file.path, changes: [], done: false, loading: false, chosen: "" };
+    $("log").replaceChildren(/* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx(Head, { label: "Commits deste arquivo", name: file.path.split("/").pop() }),
+      /* @__PURE__ */ jsx("div", { class: "log-list refs-list" })
+    ] }));
+    more();
   }
-  var openRefs = (at2, from, known2) => openPanel(known2 !== void 0 ? known2 : refsOf(at2, from), (refs) => /* @__PURE__ */ jsx(Panel, { name: at2.name, refs }));
-  var lineageOf = (at2, from) => getJSON("family", { name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) }).catch(() => null);
-  var openLineage = (at2, from, known2) => openPanel(known2 !== void 0 ? known2 : lineageOf(at2, from), (lineage) => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsx(Head, { label: "Hierarquia", name: lineage?.class.name ?? at2.name }),
-    /* @__PURE__ */ jsx("div", { class: "refs-list", children: lineage ? /* @__PURE__ */ jsx(LineageView, { lineage }) : /* @__PURE__ */ jsxs("p", { class: "refs-none", children: [
-      "Não achei a classe ",
-      at2.name,
-      "."
-    ] }) })
-  ] }));
-  function listenToRefs() {
-    $("refs").addEventListener("click", (e) => {
+  var toggleLog = () => !$("log").hidden ? closeRefs() : openLog();
+  function listenToLog() {
+    const host = $("log");
+    host.addEventListener("click", (e) => {
       const t = e.target;
       if (t.closest(".refs-close")) return closeRefs();
-      const a = t.closest("a[data-path]");
-      if (t.closest("summary") && !t.closest("a")) return;
-      if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
-      e.preventDefault();
-      $("refs").querySelector(".on")?.classList.remove("on");
-      a.classList.add("on");
-      const line = +a.dataset.line;
-      const name = $("refs").querySelector(".refs-head code")?.textContent ?? "";
-      go(a.dataset.path, line, a.dataset.col ? { col: +a.dataset.col } : {}).then(() => {
-        if (!line || !view.file) return;
-        view.word = name;
-        repaintMarks();
-      });
-    });
-  }
-
-  // src/reader/card.tsx
-  var hoverTimer = 0;
-  var leaveTimer = 0;
-  var hoverAt = "";
-  var card = $("card");
-  function hideCard() {
-    clearTimeout(hoverTimer);
-    clearTimeout(leaveTimer);
-    hoverAt = "";
-    card.hidden = true;
-  }
-  function leaveCard() {
-    clearTimeout(hoverTimer);
-    clearTimeout(leaveTimer);
-    leaveTimer = window.setTimeout(hideCard, 160);
-  }
-  function setLink(at2) {
-    const next = (at2?.link || at2?.include) && at2.name !== void 0 ? { ...at2, name: at2.name } : null;
-    if (view.link?.line === next?.line && view.link?.col === next?.col) return;
-    view.link = next;
-    code.classList.toggle("linking", !!next);
-    repaintMarks();
-  }
-  function hover(key, show2) {
-    if (key === hoverAt) return clearTimeout(leaveTimer);
-    if (!key) {
-      if (hoverAt) {
-        hoverAt = "";
-        leaveCard();
+      if (t.closest(".log-back")) return back();
+      const row = t.closest(".log-row");
+      if (row && state2 && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        e.preventDefault();
+        const c = state2.changes.find((x) => x.hash === row.dataset.hash);
+        return c && showDiff(c);
       }
-      return;
-    }
-    clearTimeout(hoverTimer);
-    clearTimeout(leaveTimer);
-    hoverAt = key;
-    if (show2) hoverTimer = window.setTimeout(show2, 260);
-  }
-  var inExcerpt = (el) => {
-    const token = closest(el instanceof Element ? el : null, "#page figure i:is(.t6, .t7, .t8, .t9)"), figure = token?.closest("figure"), pre = token?.closest("pre");
-    if (!token || !figure || !pre || !/^\w+$/.test(token.textContent ?? "")) return null;
-    const path = figure.dataset.path, line = figure.dataset.line;
-    const r = document.createRange();
-    r.setStart(pre, 0);
-    r.setEndBefore(token);
-    const before = r.toString();
-    const at2 = { name: token.textContent, line: +line + before.split("\n").length - 1, qual: /(\w+)(?:<[^<>]*>)?::$/.exec(before)?.[1] || "" };
-    return { token, path, at: at2 };
-  };
-  async function showCard(at2, key, from, r) {
-    const refs = refsOf(at2, from);
-    const defs = await getJSON("def", { name: at2.name, qual: at2.qual, path: from, line: at2.line, ...columnOf(at2) }).catch(() => []);
-    const d = defs.find((d2) => d2.path !== from || d2.line !== at2.line);
-    if (!d || hoverAt !== key) return;
-    const [file, uses] = await Promise.all([load(d.path), refs]);
-    if (hoverAt !== key) return;
-    const others = defs.filter((x) => x !== d && (x.path !== from || x.line !== at2.line));
-    card.className = "";
-    card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">${others.every((x) => x.exact) ? "Também chamado neste build:" : "Também pode ser"} ${others.map((x) => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split("::").pop() || baseName(x.path))}</a>`).join("")}</p>` : ""}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a>${/^(class|struct)$/.test(d.kind) ? '<a href="#" class="card-lineage">Hierarquia</a>' : ""}${uses ? `<a href="#" class="card-refs">${uses.total.toLocaleString("pt-BR")} ${uses.total === 1 ? "uso" : "usos"}</a>` : `<a href="${symbolURL(at2.name, { qual: at2.qual, path: from, line: at2.line })}">Ver usos</a>`}</p>`;
-    card.querySelector(".card-lineage")?.addEventListener("click", (e) => {
-      e.preventDefault();
-      hideCard();
-      openLineage(at2, from);
-    });
-    card.querySelector(".card-refs")?.addEventListener("click", (e) => {
-      e.preventDefault();
-      hideCard();
-      openRefs(at2, from, uses);
-    });
-    placeCard(r);
-  }
-  function placeCard(r) {
-    card.hidden = false;
-    card.style.left = Math.max(12, Math.min(r.left - 16, innerWidth - card.offsetWidth - 12)) + "px";
-    card.style.top = (r.bottom + 4 + card.offsetHeight < innerHeight ? r.bottom + 4 : Math.max(HEAD, r.top - card.offsetHeight - 4)) + "px";
-  }
-  function showCommit(commit, key, r) {
-    if (hoverAt !== key) return;
-    card.className = "committed";
-    card.replaceChildren(/* @__PURE__ */ jsx(CommitCard, { commit }));
-    placeCard({ left: r.left + 16, top: r.top, bottom: r.bottom });
-  }
-  function showLesson(lesson2, key, r) {
-    if (hoverAt !== key) return;
-    card.className = "teaching";
-    card.replaceChildren(/* @__PURE__ */ jsx(LessonCard, { lesson: lesson2 }));
-    placeCard(r);
-  }
-  var columnRect = (line, col) => {
-    const r = code.getBoundingClientRect(), y = r.top + (line - 1) * LINE;
-    return { left: r.left + view.gutter + columns(lineText(reading(), line), col) * view.char - code.scrollLeft, top: y, bottom: y + LINE };
-  };
-  var lessonInExcerpt = (el) => {
-    const token = closest(el instanceof Element ? el : null, "#page figure i:is(.t1, .t5)"), path = token?.closest("figure")?.dataset.path;
-    if (!token || !path || !teaches(path)) return null;
-    const lesson2 = LESSONS[(token.textContent ?? "").replace(/\s+/g, "")];
-    return lesson2 ? { token, path, lesson: lesson2 } : null;
-  };
-  function listenForCards() {
-    card.addEventListener("pointerenter", () => clearTimeout(leaveTimer));
-    card.addEventListener("pointerleave", leaveCard);
-    code.addEventListener("pointermove", (e) => {
-      if (view.selecting) return;
-      const at2 = locate(e);
-      setLink(at2);
-      const row = closest(e.target instanceof Element ? e.target : null, ".blame i[data-l]"), path = view.file?.path;
-      const commit = row && path ? commitAt(path, +row.dataset.l) : void 0;
-      if (row && commit) {
-        const key = `blame:${commit.hash}:${row.dataset.l}`;
-        return hover(key, () => showCommit(commit, key, row.getBoundingClientRect()));
+      const line = t.closest(".diff-line");
+      if (line && state2) {
+        for (const x of host.querySelectorAll(".diff-line.on")) x.classList.remove("on");
+        line.classList.add("on");
+        go(state2.path, Math.max(1, +line.dataset.line));
       }
-      const p = pointAt(e), taught2 = p && lessonAt(p.file, p.line, p.s, p.i);
-      if (p && taught2) {
-        const key = `lesson:${p.line}:${taught2.col}`;
-        return hover(key, () => showLesson(taught2.lesson, key, columnRect(p.line, taught2.col)));
-      }
-      const named = at2?.link && at2.name !== void 0 ? { ...at2, name: at2.name } : void 0, from = view.file?.path;
-      if (named && from) {
-        const key = `${named.line}:${named.col}`;
-        return hover(key, () => showCard(named, key, from, columnRect(named.line, named.col ?? 0)));
-      }
-      hover("");
-    }, { passive: true });
-    code.addEventListener("pointerleave", () => {
-      setLink(null);
-      hover("");
     });
-    $("page").addEventListener("click", (e) => {
-      const x = getSelection()?.isCollapsed !== false && inExcerpt(e.target);
-      if (x) follow(x.at, x.path, e.ctrlKey || e.metaKey);
-    });
-    $("page").addEventListener("pointerover", (e) => {
-      const x = inExcerpt(e.target);
-      if (x) {
-        const key2 = `${x.path}:${x.at.line}:${x.at.name}`;
-        return hover(key2, () => showCard(x.at, key2, x.path, x.token.getBoundingClientRect()));
+    host.addEventListener("scroll", (e) => {
+      const list = e.target;
+      if (list.classList?.contains("log-list") && list.scrollTop + list.clientHeight > list.scrollHeight - 400) more();
+    }, true);
+    host.addEventListener("keydown", (e) => {
+      if (e.key === "Backspace" && state2?.chosen && !(e.target instanceof HTMLInputElement)) {
+        e.preventDefault();
+        back();
       }
-      const y = lessonInExcerpt(e.target);
-      if (!y) return hover("");
-      const key = `lesson:${y.path}:${y.token.textContent}:${y.token.getBoundingClientRect().top}`;
-      hover(key, () => showLesson(y.lesson, key, y.token.getBoundingClientRect()));
     });
-  }
-
-  // src/search/ask.ts
-  function ask2(text) {
-    hideCard();
-    if (!sideOpen.value) toggleSide();
-    $("q").value = text;
-    $("q").focus();
-    $("q").setSelectionRange(text.length, text.length);
-    $("q").dispatchEvent(new Event("input"));
-  }
-  function stepFunction(by) {
-    const file = reading(), list = entriesOf(file).filter((s) => s.end > s.line && !/class|struct|enum|shape/.test(s.kind));
-    const now = view.range?.[0] || enclosing.peek()?.line || 0;
-    const next = by > 0 ? list.find((s) => s.line > now) : list.findLast((s) => s.line < now);
-    if (next) go(file.path, next.line, { replace: true });
   }
 
   // src/reader/Header.tsx
@@ -3060,7 +3667,7 @@ print(add("a", 1));
       tools.value = heading.tools ?? null;
     });
   }
-  var rangeText = (range, first, last) => range ? first + range[0] + (range[1] > range[0] ? last + range[1] : "") : "";
+  var rangeText = (range, first, last2) => range ? first + range[0] + (range[1] > range[0] ? last2 + range[1] : "") : "";
   var COPY = '<svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></svg>';
   var DONE = '<svg viewBox="0 0 16 16"><path d="m3 8.5 3.3 3.3L13 4.8"/></svg>';
   var copiedTimer = 0;
@@ -3096,6 +3703,15 @@ print(add("a", 1));
       html: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>Histórico'
     }
   );
+  var Log = () => /* @__PURE__ */ jsx(
+    "button",
+    {
+      id: "log-open",
+      title: "Commits deste arquivo (L)",
+      onClick: toggleLog,
+      html: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v4.3M8 10.2v4.3"/></svg>Commits'
+    }
+  );
   var GitHub = () => /* @__PURE__ */ jsxs("a", { class: "out", target: "_blank", rel: "noreferrer", href: () => spot.value && `https://github.com/v8/v8/blob/${head.value}/${spot.value.path}${rangeText(spot.value.range, "#L", "-L")}`, children: [
     "GitHub",
     /* @__PURE__ */ jsx("svg", { viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M5 11 11.5 4.5M6 4h6v6" }) })
@@ -3124,6 +3740,7 @@ print(add("a", 1));
       variants: /* @__PURE__ */ jsx(Variants, { file }),
       tools: /* @__PURE__ */ jsxs(Fragment, { children: [
         /* @__PURE__ */ jsx(History, {}),
+        /* @__PURE__ */ jsx(Log, {}),
         /* @__PURE__ */ jsx(Copy, {}),
         () => head.value && /* @__PURE__ */ jsx(GitHub, {})
       ] })
@@ -3185,13 +3802,13 @@ print(add("a", 1));
   }
   function comment(s) {
     if (!/https?:|crbug|b\/\d|bugs?\.|v8:\d/.test(s)) return escapeHTML(s);
-    let out = "", last = 0;
+    let out = "", last2 = 0;
     for (const m of s.matchAll(/https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:)\]]|\bcrbug\.com\/[\w/]+|\bv8:\d{3,}/g)) {
       const href = m[0].startsWith("v8:") ? "https://crbug.com/v8/" + m[0].slice(3) : m[0].startsWith("http") ? m[0] : "https://" + m[0];
-      out += escapeHTML(s.slice(last, m.index)) + `<a href="${escapeHTML(href)}" target="_blank" rel="noreferrer">${escapeHTML(m[0])}</a>`;
-      last = m.index + m[0].length;
+      out += escapeHTML(s.slice(last2, m.index)) + `<a href="${escapeHTML(href)}" target="_blank" rel="noreferrer">${escapeHTML(m[0])}</a>`;
+      last2 = m.index + m[0].length;
     }
-    return out + escapeHTML(s.slice(last));
+    return out + escapeHTML(s.slice(last2));
   }
   function paint(file, from, to) {
     const { tokens, text } = file;
@@ -3262,20 +3879,20 @@ print(add("a", 1));
     blocks.forEach((el, b) => paintMarks(b, el));
   }
   function makeBlock(b) {
-    const file = reading(), first = b * BLOCK + 1, last = Math.min(file.lines.length, first + BLOCK - 1);
+    const file = reading(), first = b * BLOCK + 1, last2 = Math.min(file.lines.length, first + BLOCK - 1);
     let numbers = "";
-    for (let n = first; n <= last; n++) numbers += n + "\n";
+    for (let n = first; n <= last2; n++) numbers += n + "\n";
     const el = document.createElement("div");
     el.className = "block";
-    el.style.cssText = `top:${b * BLOCK * LINE}px;width:100%;height:${(last - first + 1) * LINE}px`;
+    el.style.cssText = `top:${b * BLOCK * LINE}px;width:100%;height:${(last2 - first + 1) * LINE}px`;
     const side = view.blame ? BLAME : 0;
-    el.innerHTML = `${side ? `<div class="blame" style="width:${side}px">${blameHTML(file, first, last)}</div>` : ""}<pre class="gut" style="width:${view.gutter - side}px;left:${side}px">${numbers}</pre><div class="body"><div></div><pre>
-${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
+    el.innerHTML = `${side ? `<div class="blame" style="width:${side}px">${blameHTML(file, first, last2)}</div>` : ""}<pre class="gut" style="width:${view.gutter - side}px;left:${side}px">${numbers}</pre><div class="body"><div></div><pre>
+${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre></div>`;
     el.marks = el.lastElementChild.firstElementChild;
     paintMarks(b, el);
     return el;
   }
-  function draw() {
+  function draw2() {
     const { file } = view;
     if (!file || code.hidden) return;
     const at2 = scrolled(), count2 = Math.ceil(file.lines.length / BLOCK), size2 = BLOCK * LINE;
@@ -3329,7 +3946,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
   function regutter() {
     if (!view.file) return;
     layout2(view.file);
-    draw();
+    draw2();
   }
   function show(file, top) {
     view.file = file;
@@ -3345,14 +3962,14 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
     code.scrollLeft = 0;
     view.origin = code.getBoundingClientRect().top + scrollY;
     scrollTo(0, top || 0);
-    draw();
+    draw2();
   }
   function reveal(line, col = 0) {
     const y = (line - 1) * LINE, at2 = scrolled(), h = innerHeight - HEAD;
     if (y < at2 + 90 || y > at2 + h - 90) scrollToLine(y - h * 0.3);
     const x = col * view.char + view.gutter;
     if (x > code.scrollLeft + code.clientWidth - 40 || x < code.scrollLeft + view.gutter) code.scrollLeft = x < code.clientWidth - 40 ? 0 : x - code.clientWidth / 2;
-    draw();
+    draw2();
   }
   function pointAt(e) {
     const { file } = view, r = code.getBoundingClientRect();
@@ -3404,10 +4021,10 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
     return lineStart(reading(), Math.round(parseFloat(el.style.top) / LINE) + 1) + r.toString().length;
   }
   function snippet(file, line, end, most) {
-    let first = line, last = line;
+    let first = line, last2 = line;
     while (first > 1 && first > line - 6 && /^\s*(\/\/|\*|\/\*|template|@)/.test(lineText(file, first - 1))) first--;
-    while (last < Math.min(end, file.lines.length) && last - first + 1 < most) last++;
-    const range = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+    while (last2 < Math.min(end, file.lines.length) && last2 - first + 1 < most) last2++;
+    const range = Array.from({ length: last2 - first + 1 }, (_, i) => first + i);
     const indent = Math.min(...range.map((n) => lineText(file, n)).filter((s) => s.trim()).map((s) => s.length - s.trimStart().length));
     return range.map((n) => {
       const a = lineStart(file, n), b = a + lineText(file, n).replace(/\s*\\?$/, "").length;
@@ -3441,12 +4058,12 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
       e.clipboardData?.setData("text/plain", view.all ? text : text.slice(a, b));
       e.preventDefault();
     });
-    code.addEventListener("scroll", draw, { passive: true });
-    addEventListener("scroll", draw, { passive: true });
+    code.addEventListener("scroll", draw2, { passive: true });
+    addEventListener("scroll", draw2, { passive: true });
     new ResizeObserver(() => {
       if (!view.file) return;
       view.origin = code.getBoundingClientRect().top + scrollY;
-      draw();
+      draw2();
     }).observe(code);
   }
 
@@ -3500,7 +4117,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
       return marked.peek().steps;
     }
   };
-  var exposed = () => ({ app, view, tree, opened, essentials, weights, STAGES, ESSENTIALS, JOURNEYS, ROW, LINE, blocks, code, draw, lineAt, lineStart, lineText, go, visit, route, home, symbol, getJSON, $ });
+  var exposed = () => ({ app, view, tree, opened, essentials, weights, STAGES, ESSENTIALS, JOURNEYS, ROW, LINE, blocks, code, draw: draw2, lineAt, lineStart, lineText, go, visit, route, home, symbol, getJSON, $ });
   function exposeForTests() {
     Object.assign(window, exposed());
   }
@@ -3566,7 +4183,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
   // src/keys.tsx
   var KEYS = [
     ["Ir para", [["/", "Buscar arquivo, símbolo ou texto"], [":", "Linha deste arquivo"], ["@", "Função deste arquivo"]]],
-    ["Lendo um arquivo", [["[ ]", "Função anterior e próxima"], ["O", "Trocar entre .cc e .h"], ["Ctrl F", "Buscar neste arquivo"], ["Y", "Copiar caminho e linha"], ["H", "Mostrar o histórico de cada linha"], ["R", "Referências do nome sob o mouse"], ["Shift Clique", "Referências de um nome"], ["Esc", "Limpar as marcações"]]],
+    ["Lendo um arquivo", [["[ ]", "Função anterior e próxima"], ["O", "Trocar entre .cc e .h"], ["Ctrl F", "Buscar neste arquivo"], ["Y", "Copiar caminho e linha"], ["H", "Mostrar o histórico de cada linha"], ["L", "Commits deste arquivo"], ["R", "Referências do nome sob o mouse"], ["C", "Quem chama e o que chama a função sob o mouse"], ["Shift Clique", "Referências de um nome"], ["Esc", "Limpar as marcações"]]],
     ["Tela", [["Ctrl B", "Mostrar ou esconder a árvore"], ["?", "Estes atalhos"]]]
   ];
   var Keys = () => /* @__PURE__ */ jsxs(Fragment, { children: [
@@ -3609,6 +4226,14 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
         getSelection()?.selectAllChildren(canvas);
       });
       if (key === "h" && !mod && !e.altKey && !typing && view.file) return act(toggleBlame);
+      if (key === "l" && !mod && !e.altKey && !typing && view.file) return act(toggleLog);
+      if (key === "c" && !mod && !e.altKey && !typing && view.file && view.link) {
+        const at2 = view.link;
+        return act(() => {
+          hideCard();
+          openCalls(at2, reading().path);
+        });
+      }
       if (key === "r" && !mod && !e.altKey && !typing && view.file && view.link) {
         const at2 = view.link;
         return act(() => {
@@ -3636,7 +4261,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
   // src/pages/art.ts
   var SHADES = { dark: ["#16306f", "#1f4bb8", "#2f6bff", "#6fa6ff", "#b8d6ff", "#f2f8ff"], light: ["#d3e0fb", "#a9c3fa", "#7ba4f8", "#4a80f6", "#1c59f5", "#0b2f94"] };
   var solid = (() => {
-    const TUBE = 0.2, SIDES = 40, out = [];
+    const TUBE = 0.2, SIDES2 = 40, out = [];
     const stroke = (curve, steps) => {
       for (let i = 0; i < steps; i++) {
         const t = i / steps, c = curve(t), d = curve(t + 5e-4);
@@ -3646,8 +4271,8 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
         z /= l;
         l = Math.hypot(x, y) || 1;
         const nx = y / l, ny = -x / l, bx = -z * ny, by = z * nx, bz = x * ny - y * nx;
-        for (let j = 0; j < SIDES; j++) {
-          const a = j / SIDES * Math.PI * 2, u = Math.cos(a), v = Math.sin(a), n = [nx * u + bx * v, ny * u + by * v, bz * v];
+        for (let j = 0; j < SIDES2; j++) {
+          const a = j / SIDES2 * Math.PI * 2, u = Math.cos(a), v = Math.sin(a), n = [nx * u + bx * v, ny * u + by * v, bz * v];
           out.push(c[0] + n[0] * TUBE, c[1] + n[1] * TUBE, c[2] + n[2] * TUBE, ...n);
         }
       }
@@ -3667,12 +4292,12 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
       };
       connectedCallback() {
         const canvas2 = this.firstElementChild, g = canvas2.getContext("2d"), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-        let cols = 0, rows = 0, cw = 0, ch = 0, W = 0, H = 0, raf = 0, last = 0, seen = false, depth2 = new Float32Array(0), light = new Int8Array(0), tx = 0, ty = 0, gx = 0, gy = 0;
+        let cols = 0, rows = 0, cw = 0, ch = 0, W = 0, H = 0, raf = 0, last2 = 0, seen = false, depth2 = new Float32Array(0), light = new Int8Array(0), tx = 0, ty = 0, gx = 0, gy = 0;
         const text = () => repo.bytecodes.length ? repo.bytecodes.map((b) => b[0]).join(" ") + " " : "Ldar Star Add Return ";
-        const draw2 = (ms) => {
-          raf = seen && !still ? requestAnimationFrame(draw2) : 0;
-          if (ms - last < 32 && !still) return;
-          last = ms;
+        const draw3 = (ms) => {
+          raf = seen && !still ? requestAnimationFrame(draw3) : 0;
+          if (ms - last2 < 32 && !still) return;
+          last2 = ms;
           const s = still ? 0 : ms / 1e3;
           gx += (tx - gx) * 0.06;
           gy += (ty - gy) * 0.06;
@@ -3709,7 +4334,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
           }
         };
         const kick = () => {
-          if (!raf && depth2.length) raf = requestAnimationFrame(draw2);
+          if (!raf && depth2.length) raf = requestAnimationFrame(draw3);
         };
         const size2 = () => {
           W = this.clientWidth;
@@ -3727,7 +4352,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
           rows = Math.ceil(H / ch);
           depth2 = new Float32Array(cols * rows);
           light = new Int8Array(cols * rows);
-          last = 0;
+          last2 = 0;
           kick();
         };
         const look = (e) => {
@@ -3765,6 +4390,8 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
     listenForLinks();
     listenForCards();
     listenToRefs();
+    listenToCalls();
+    listenToLog();
     listenToFind();
   }
 
@@ -3804,6 +4431,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last + 1))}</pre></div>`;
   startSidebar();
   startReader();
   listenToSearch();
+  listenToLab();
   listenToKeys();
   listenToNavigation();
   defineArt();

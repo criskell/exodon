@@ -4,6 +4,7 @@ import { HEAD, LINE, code, columns, extent, lineText, locate, pointAt, repaintMa
 import { LESSONS, type Lesson } from '../data/cpp.ts';
 import { LessonCard, lessonAt, teaches } from './lesson.tsx';
 import { openLineage, openRefs, refsOf } from './refs.tsx';
+import { openCalls } from './calls.tsx';
 import { CommitCard, commitAt } from './blame.tsx';
 import { columnOf, follow } from './follow.ts';
 import { reading, view } from '../state.ts';
@@ -66,7 +67,8 @@ export async function showCard(at: Named, key: string, from: string, r: Rect) {
   if (hoverAt !== key) return;
   const others = defs.filter(x => x !== d && (x.path !== from || x.line !== at.line));
   card.className = '';
-  card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">${others.every(x => x.exact) ? 'Também chamado neste build:' : 'Também pode ser'} ${others.map(x => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split('::').pop() || baseName(x.path))}</a>`).join('')}</p>` : ''}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a>${/^(class|struct)$/.test(d.kind) ? '<a href="#" class="card-lineage">Hierarquia</a>' : ''}${uses ? `<a href="#" class="card-refs">${uses.total.toLocaleString('pt-BR')} ${uses.total === 1 ? 'uso' : 'usos'}</a>` : `<a href="${symbolURL(at.name, { qual: at.qual, path: from, line: at.line })}">Ver usos</a>`}</p>`;
+  card.innerHTML = `<pre>${snippet(file, d.line, extent(file, d.line, d.end)[1], 12)}</pre>${others.length ? `<p class="others">${others.every(x => x.exact) ? 'Também chamado neste build:' : 'Também pode ser'} ${others.map(x => `<a href="${urlOf(x.path, x.line)}">${escapeHTML(x.scope.split('::').pop() || baseName(x.path))}</a>`).join('')}</p>` : ''}<p><a href="${urlOf(d.path, d.line)}">${escapeHTML(d.path)}</a>${/^(class|struct)$/.test(d.kind) ? '<a href="#" class="card-lineage">Hierarquia</a>' : ''}${/function|method/.test(d.kind) ? '<a href="#" class="card-calls">Chamadas</a>' : ''}${uses ? `<a href="#" class="card-refs">${uses.total.toLocaleString('pt-BR')} ${uses.total === 1 ? 'uso' : 'usos'}</a>` : `<a href="${symbolURL(at.name, { qual: at.qual, path: from, line: at.line })}">Ver usos</a>`}</p>`;
+  card.querySelector('.card-calls')?.addEventListener('click', e => { e.preventDefault(); hideCard(); openCalls(at, from); });
   card.querySelector('.card-lineage')?.addEventListener('click', e => { e.preventDefault(); hideCard(); openLineage(at, from); });
   card.querySelector('.card-refs')?.addEventListener('click', e => { e.preventDefault(); hideCard(); openRefs(at, from, uses); });
   placeCard(r);
@@ -83,6 +85,13 @@ function showCommit(commit: Commit, key: string, r: Rect) {
   card.className = 'committed';
   card.replaceChildren(<CommitCard commit={commit} />);
   placeCard({ left: r.left + 16, top: r.top, bottom: r.bottom });
+}
+
+export function showNode(node: Node, key: string, r: Rect, cls: string) {
+  if (hoverAt !== key) return;
+  card.className = cls;
+  card.replaceChildren(node);
+  placeCard(r);
 }
 
 function showLesson(lesson: Lesson, key: string, r: Rect) {

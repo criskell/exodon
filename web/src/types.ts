@@ -77,9 +77,44 @@ export interface Run {
   sections: RunSection[];
   names: Record<string, Located>;
   reasons: Record<string, Located>;
+  roles?: Record<string, (Located & { role: 'ignition' | 'maglev' | 'turbofan' | 'codegen' })[]>;
   ms: number;
   truncated: boolean;
   timeout: boolean;
+}
+
+export interface Fun {
+  id: number;
+  name: string;
+  scope: string;
+  path: string;
+  line: number;
+  callers: number;
+}
+
+export interface Edge {
+  fun: Fun;
+  how: 'direct' | 'template' | 'virtual' | 'value';
+  count: number;
+  sites: { path: string; line: number; col: number; text: string }[];
+}
+
+export interface Calls {
+  root: Fun;
+  callers: Edge[];
+  callees: Edge[];
+  more: number;
+}
+
+export interface Change {
+  hash: string;
+  author: string;
+  time: number;
+  summary: string;
+  review: string;
+  added: number;
+  removed: number;
+  path: string;
 }
 
 export interface Commit {

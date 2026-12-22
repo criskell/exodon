@@ -35,6 +35,26 @@ interface Asked extends Params {
 const ONLY: [value: string, label: string][] = [['', 'Tudo'], ['calls', 'Chamadas'], ['defs', 'Definições'], ['code', 'Código'], ['comments', 'Comentários']];
 const TYPED = /^(calls|defs|code|comments):(.*)$/;
 
+const SYNTAX: [key: string, sample: string, what: string][] = [
+  ['file', 'file:regex', 'Só em arquivos cujo caminho bate com a regex'],
+  ['-file', '-file:regex', 'Fora dos arquivos cujo caminho bate com a regex'],
+  ['lang', 'lang:cpp', 'Só numa linguagem: cpp, torque, js, python ou gn'],
+  ['case', 'case:yes', 'Diferenciar maiúsculas'],
+  ['quote', '"trecho exato"', 'Procura o trecho entre aspas, com espaços'],
+  ['only', 'calls:Nome', 'Só chamadas; também defs:, code: e comments:'],
+  ['in', 'in:Função', 'Só dentro de funções ou classes com esse nome'],
+];
+
+function markSyntax(q: string) {
+  const used = new Set<string>();
+  for (const w of q.split(/\s+/)) {
+    const m = /^(-?file|lang|case|in|calls|defs|code|comments):/.exec(w);
+    if (m) used.add(/^(calls|defs|code|comments)$/.test(m[1]) ? 'only' : m[1]);
+  }
+  if (/"[^"]+"/.test(q)) used.add('quote');
+  for (const el of $('s-syntax')?.children ?? []) el.classList.toggle('on', used.has((el as HTMLElement).dataset.key!));
+}
+
 export function typedFilters(q: string) {
   let only = '', within = '';
   const words = q.split(/\s+/).filter(Boolean).flatMap(w => {
@@ -72,6 +92,9 @@ const SearchPage = () => <>
     <Option id="s-tests">Incluir testes</Option>
     <input id="s-path" placeholder="Só em caminhos com…" aria-label="Só em caminhos com" autocomplete="off" spellcheck="false" />
     <input id="s-within" placeholder="Dentro de função…" aria-label="Só dentro de funções ou classes com" autocomplete="off" spellcheck="false" />
+    <p class="s-syntax" id="s-syntax">
+      {SYNTAX.map(([key, sample, what]) => <span data-key={key} title={what}><code>{sample}</code></span>)}
+    </p>
   </form>
   <p id="spread" />
   <div id="lines" />
@@ -165,6 +188,7 @@ export async function runSearch(keep?: number) {
   const asked = searchParams(), typed = typedFilters(asked.q.trim());
   const p: Asked = { ...asked, q: typed.q, only: typed.only || asked.only, within: typed.within || asked.within }, q = p.q;
   if (typed.only) showOnly(typed.only);
+  markSyntax(asked.q);
   $('s-within')?.setAttribute('placeholder', typed.within ? `in:${typed.within}` : 'Dentro de função…');
   tools.value = null;
   const entitle = (text: string) => { $('asked')!.textContent = title.value = text; };

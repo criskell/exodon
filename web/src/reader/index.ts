@@ -1,5 +1,7 @@
 import { listenForCards } from './card.tsx';
 import { listenToRefs } from './refs.tsx';
+import { listenToCalls } from './calls.tsx';
+import { listenToLog } from './log.tsx';
 import { listenToCode } from './code.ts';
 import { listenToFind } from './find.ts';
 import { listenForLinks } from './follow.ts';
@@ -15,5 +17,7 @@ export function startReader() {
   listenForLinks();
   listenForCards();
   listenToRefs();
+  listenToCalls();
+  listenToLog();
   listenToFind();
 }

@@ -3,6 +3,7 @@ import type { Located, Run, RunSection } from '../types.ts';
 import { $, escapeHTML, urlOf } from '../ui/dom.ts';
 import { symbolURL } from '../ui/format.ts';
 import { page } from '../ui/page.ts';
+import { hover, showNode } from '../reader/card.tsx';
 
 const SAMPLE = `function add(a, b) { return a + b; }
 for (let i = 0; i < 2000000; i++) add(i, 1);
@@ -18,10 +19,39 @@ const SHOWN: Record<string, [label: string, open: boolean]> = {
 
 const TIERS = [['Ignition', 'ignition'], ['Maglev', 'maglev'], ['TurboFan', 'turbofan']] as const;
 
-let asking: AbortController | undefined;
+let asking: AbortController | undefined, last: Run | null = null;
+
+const ROLE = { ignition: 'Ignition', maglev: 'Maglev', turbofan: 'TurboFan', codegen: 'Codegen' } as const;
+
+const Roles = ({ name, run }: { name: string; run: Run }) => {
+  const def = run.names[name], roles = run.roles?.[name] ?? [];
+  return (
+    <div class="roles">
+      <p class="roles-head"><code>{name}</code><span>{roles.some(r => r.role !== 'codegen') ? 'bytecode' : 'nó do Maglev'}</span></p>
+      <p class="roles-links">
+        {def && <a href={urlOf(def.path, def.line)} title={`${def.path}:${def.line}`}>Definição</a>}
+        {roles.map(r => <a class={`role-${r.role}`} href={urlOf(r.path, r.line)} title={`${r.path}:${r.line}`}>{ROLE[r.role]}</a>)}
+      </p>
+    </div>
+  );
+};
+
+export function listenToLab() {
+  $('page').addEventListener('pointerover', e => {
+    const a = (e.target as Element).closest?.<HTMLAnchorElement>('.lab-code pre a[data-name]');
+    if (!a) return;
+    const name = a.dataset.name!, run = last;
+    if (!run?.roles?.[name]?.length) return;
+    const key = `role:${name}:${a.getBoundingClientRect().top}`;
+    hover(key, () => showNode(<Roles name={name} run={run} />, key, a.getBoundingClientRect(), 'roled'));
+  });
+  $('page').addEventListener('pointerout', e => {
+    if ((e.target as Element).closest?.('.lab-code pre a[data-name]')) hover('');
+  });
+}
 
 const nameLink = (name: string, at: Located) =>
-  `<a href="${at.path === 'src/interpreter/bytecodes.h' ? symbolURL(name) : urlOf(at.path, at.line)}" title="${escapeHTML(at.path)}">${name}</a>`;
+  `<a data-name="${name}" href="${at.path === 'src/interpreter/bytecodes.h' ? symbolURL(name) : urlOf(at.path, at.line)}" title="${escapeHTML(at.path)}">${name}</a>`;
 
 const HEADER = /^(\[generated|Bytecode length|Parameter count|Register count|Frame size|Constant pool|Handler Table|Source Position|Compiling|-----)/;
 
@@ -127,6 +157,7 @@ async function execute() {
   if (signal.aborted || answer === null || !$('lab-out')) return;
   out.removeAttribute('aria-busy');
   $('lab-run')!.replaceChildren('Executar', <kbd>Ctrl</kbd>, <kbd>Enter</kbd>);
+  last = typeof answer === 'string' ? null : answer;
   out.replaceChildren(typeof answer === 'string' ? <p class="lab-status fail">{answer}</p> : <Result run={answer} />);
 }
 

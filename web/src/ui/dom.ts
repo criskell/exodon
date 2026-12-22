@@ -34,6 +34,8 @@ interface Elements {
   'outline-filter': HTMLInputElement;
   outline: HTMLDivElement;
   refs: HTMLElement;
+  calls: HTMLElement;
+  log: HTMLElement;
   find: HTMLFormElement;
   'find-input': HTMLInputElement;
   'find-count': HTMLSpanElement;
@@ -66,6 +68,7 @@ interface Drawn {
   'lab-out': HTMLDivElement;
   'lab-run': HTMLButtonElement;
   's-within': HTMLInputElement;
+  's-syntax': HTMLParagraphElement;
   's-only': HTMLDivElement;
   's-re': HTMLInputElement;
   's-case': HTMLInputElement;

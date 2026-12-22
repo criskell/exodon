@@ -52,7 +52,7 @@ function Section({ title, uses, name, def }: { title: string; uses: Use[]; name:
   );
 }
 
-const Head = ({ label, name }: { label: string; name: string }) => (
+export const Head = ({ label, name }: { label: string; name: string }) => (
     <header class="refs-head">
       <div><small>{label}</small><code>{name}</code></div>
       <button type="button" class="refs-close" title="Fechar (Esc)" aria-label="Fechar referências">
@@ -77,18 +77,26 @@ function Panel({ name, refs }: { name: string; refs: Refs | null }) {
 
 let asked = 0;
 
-export const refsOpen = () => !$('refs').hidden;
+const SIDES = ['refs', 'calls', 'log'] as const;
+
+export const refsOpen = () => SIDES.some(id => !$(id).hidden);
 
 export function closeRefs() {
   asked++;
-  $('refs').hidden = true;
-  $('file').classList.remove('referring');
+  for (const id of SIDES) $(id).hidden = true;
+  $('file').classList.remove('referring', 'wide');
+}
+
+export function openSide(which: typeof SIDES[number]) {
+  asked++;
+  for (const id of SIDES) $(id).hidden = id !== which;
+  $('file').classList.add('referring');
+  $('file').classList.remove('wide');
 }
 
 async function openPanel<T>(asking: Promise<T> | T, draw: (data: T) => Node) {
-  const n = ++asked, host = $('refs');
-  host.hidden = false;
-  $('file').classList.add('referring');
+  openSide('refs');
+  const n = asked, host = $('refs');
   host.setAttribute('aria-busy', 'true');
   const data = await asking;
   if (n !== asked) return;
