@@ -81,10 +81,23 @@ async fn head(State(app): State<App>) -> String {
 #[derive(Deserialize)]
 struct FileQuery {
     path: String,
+    #[serde(default)]
+    rev: String,
 }
 
 async fn file(State(app): State<App>, Query(q): Query<FileQuery>) -> Response {
     let ix = app.load();
+    if !q.rev.is_empty() {
+        return tokio::task::spawn_blocking(move || match history::at(&q.path, &q.rev) {
+            Ok(src) => {
+                let meta = serde_json::json!({ "outline": [], "companions": [], "arches": [], "arch": "", "layer": "", "rev": q.rev });
+                ([(header::CONTENT_TYPE, "application/octet-stream")], payload(&ix, &src, lexer::lang_of(&q.path), meta)).into_response()
+            }
+            Err(e) => (StatusCode::NOT_FOUND, e).into_response(),
+        })
+        .await
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    }
     match ix.by_path.get(&q.path) {
         Some(&i) => ([(header::CONTENT_TYPE, "application/octet-stream")], file_payload(&ix, i)).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
@@ -93,23 +106,26 @@ async fn file(State(app): State<App>, Query(q): Query<FileQuery>) -> Response {
 
 fn file_payload(ix: &Index, i: u32) -> Vec<u8> {
     let f = &ix.files[i as usize];
-    let raw = ix.src(f);
-    let text = String::from_utf8_lossy(raw);
-    let src = text.as_bytes();
     let outline: Vec<_> = ix
         .file_syms(i)
         .iter()
         .filter(|s| !matches!(s.kind, "member" | "enumerator" | "variable" | "torque const" | "bytecode"))
         .map(|s| (&s.name, s.kind, &s.scope, s.line, s.end, s.decl as u8))
         .collect();
-    let mut meta = serde_json::to_vec(&serde_json::json!({
+    let meta = serde_json::json!({
         "outline": outline,
         "companions": v8::companions(ix, &f.path),
         "arches": v8::arch_siblings(ix, f),
         "arch": f.arch,
         "layer": f.layer,
-    }))
-    .unwrap();
+    });
+    payload(ix, ix.src(f), f.lang, meta)
+}
+
+fn payload(ix: &Index, raw: &[u8], lang: lexer::Lang, meta: serde_json::Value) -> Vec<u8> {
+    let text = String::from_utf8_lossy(raw);
+    let src = text.as_bytes();
+    let mut meta = serde_json::to_vec(&meta).unwrap();
     meta.resize(meta.len().next_multiple_of(4), b' ');
 
     let mut tokens: Vec<u8> = Vec::with_capacity(src.len());
@@ -124,7 +140,7 @@ fn file_payload(ix: &Index, i: u32) -> Vec<u8> {
         unit
     };
     let mut count = 0u32;
-    lexer::lex(src, f.lang, |a, b, class| {
+    lexer::lex(src, lang, |a, b, class| {
         let class = if class == lexer::IDENT { classify(ix, src, a, b) } else { class };
         if class != lexer::IDENT {
             let (a, b) = (to_unit(a), to_unit(b));

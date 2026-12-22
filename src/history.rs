@@ -232,9 +232,27 @@ fn renamed(p: &str) -> String {
     }
 }
 
+const MAX_OLD: usize = 16 << 20;
+
+fn is_hash(hash: &str) -> bool {
+    (7..=40).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn at(path: &str, rev: &str) -> Res<Vec<u8>> {
+    let h = HISTORY.get().ok_or("histórico indisponível")?;
+    if !is_hash(rev) || path.starts_with('-') || path.contains("..") {
+        return Err("versão inválida".into());
+    }
+    let out = git(&h.repo, &["show", "--no-textconv", &format!("{rev}:{path}")])?;
+    if out.len() > MAX_OLD {
+        return Err("arquivo grande demais".into());
+    }
+    Ok(out)
+}
+
 pub fn diff(path: &str, hash: &str) -> Res<String> {
     let h = HISTORY.get().ok_or("histórico indisponível")?;
-    if !(7..=40).contains(&hash.len()) || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !is_hash(hash) {
         return Err("commit inválido".into());
     }
     let out = git(&h.repo, &["show", "--format=", "--no-color", "--no-ext-diff", "-U3", "-M", hash, "--", path])?;
