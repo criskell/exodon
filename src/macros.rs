@@ -434,7 +434,29 @@ pub fn directive(ix: &Index, file: u32, offset: usize, name: &str) -> Option<Spo
     let f = &ix.files[file as usize];
     let text = ix.line(f, f.line_at(offset)).trim_ascii_start().strip_prefix(b"#")?.trim_ascii_start();
     let word = word_at(text, 0);
-    matches!(word, b"undef" | b"ifdef" | b"ifndef" | b"if" | b"elif").then(|| definition(ix, name, (file, offset)))?
+    matches!(word, b"undef" | b"ifdef" | b"ifndef" | b"if" | b"elif").then(|| definition(ix, name, (file, offset)).or_else(|| flag(ix, name)))?
+}
+
+const BUILD_FILES: &[&str] = &["BUILD.gn", "gni/v8.gni"];
+
+pub fn flag(ix: &Index, name: &str) -> Option<Spot> {
+    BUILD_FILES.iter().find_map(|path| {
+        let &file = ix.by_path.get(*path)?;
+        let src = ix.src(&ix.files[file as usize]);
+        let at = [format!("\"{name}\""), format!("\"{name}=")].iter().find_map(|p| memchr::memmem::find(src, p.as_bytes()))?;
+        Some((file, at + 1))
+    })
+}
+
+pub fn entry(ix: &Index, file: u32, offset: usize, name: &str) -> Option<Spot> {
+    let f = &ix.files[file as usize];
+    let line = f.line_at(offset);
+    let inside = (line.saturating_sub(1)..=line).any(|n| n > 0 && ix.line(f, n).trim_ascii_end().ends_with(b"\\"));
+    let before = ix.src(f)[..offset].trim_ascii_end().strip_suffix(b"(")?;
+    let list = before.iter().rev().take_while(|&&b| is_word(b)).count();
+    let list = &before[before.len() - list..];
+    let short = !list.is_empty() && list.len() <= 4 && list.iter().all(|b| b.is_ascii_uppercase());
+    (inside && short && ix.defs_of(name).next().is_none()).then_some((file, offset))
 }
 
 #[cfg(test)]

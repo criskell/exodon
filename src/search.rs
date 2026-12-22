@@ -190,7 +190,7 @@ pub fn click<'a>(ix: &'a Index, w: &Where) -> Click<'a> {
         return match guess {
             Some(Guess::At(spot, sure, others)) => Click::Known(std::iter::once(place(spot, sure)).chain(others.into_iter().map(|o| place(o, false))).collect()),
             Some(Guess::Outside) => Click::Outside,
-            None => Click::Unknown,
+            None => places.first().and_then(|i| macros::entry(ix, file, start + i, &w.name)).map_or(Click::Unknown, |spot| one(place(spot, true))),
         };
     };
     if let Some(s) = implementation(ix, w) {
