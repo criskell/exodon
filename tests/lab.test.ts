@@ -8,7 +8,7 @@ test('the lab runs the example and shows every tier of each function', async t =
   const { page } = await openReader(t, '/run');
   await page.waitForSelector(DONE);
   if (await page.isVisible('.lab-status.fail')) return t.skip('this clone has no d8 build');
-  assert.match((await page.textContent('.lab-status')) ?? '', /^Rodou em \d+ ms\.$/);
+  assert.match((await page.textContent('.lab-status')) ?? '', /^Rodou em \d{1,3}(\.\d{3})* ms\.$/);
   assert.equal((await page.textContent('.lab-print pre'))?.trim(), 'a1');
 
   const add = page.locator('.lab-fn').filter({ has: page.locator('header h3 code', { hasText: /^add$/ }) });
