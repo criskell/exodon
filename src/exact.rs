@@ -652,8 +652,14 @@ extern "C" fn visitor(c: Cursor, _: Cursor, state: *mut c_void) -> c_int {
 }
 
 pub fn templates(repo: &Path, wanted: &str) -> Res<()> {
-    let build = build_dirs(repo)?.into_iter().next().ok_or("nenhum build em out/")?;
-    crate::instances::build(repo, &build, units(repo, &build, wanted)?)
+    instances_of(repo, &build_dirs(repo)?, wanted)
+}
+
+fn instances_of(repo: &Path, builds: &[PathBuf], wanted: &str) -> Res<()> {
+    for build in builds {
+        crate::instances::build(repo, build, units(repo, build, wanted)?)?;
+    }
+    Ok(())
 }
 
 fn build_dirs(repo: &Path) -> Res<Vec<PathBuf>> {
@@ -833,7 +839,7 @@ pub fn build(repo: &Path, wanted: &str) -> Res<()> {
 
     let refs: usize = exact.files.iter().map(|f| f.refs.len()).sum();
     eprintln!("{refs} nomes, {} símbolos, {failed} arquivos com falha, em {:.0?}: {}", exact.symbols.len(), started.elapsed(), target.display());
-    crate::instances::build(repo, &builds[0], units(repo, &builds[0], wanted)?)
+    instances_of(repo, &builds, wanted)
 }
 
 #[allow(clippy::too_many_arguments)]
