@@ -175,3 +175,89 @@ mod tests {
         assert_eq!((c.author.as_str(), c.time, c.summary.as_str()), ("Ada", 1_700_000_000, "Fix it"));
     }
 }
+
+#[derive(Serialize)]
+pub struct Change {
+    #[serde(flatten)]
+    pub commit: Commit,
+    pub added: u32,
+    pub removed: u32,
+    pub path: String,
+}
+
+const MAX_LOG: usize = 100;
+const MAX_DIFF: usize = 2 << 20;
+
+pub fn log(path: &str, skip: usize) -> Res<Vec<Change>> {
+    let h = HISTORY.get().ok_or("histórico indisponível")?;
+    let skip = skip.to_string();
+    let count = MAX_LOG.to_string();
+    let out = git(&h.repo, &["log", "--follow", "--numstat", "-n", &count, "--skip", &skip, "--format=%x1e%H%x1f%an%x1f%ct%x1f%s%x1f%(trailers:key=Reviewed-on,valueonly,separator=)", "--", path])?;
+    Ok(read_log(&String::from_utf8_lossy(&out), path))
+}
+
+fn read_log(text: &str, path: &str) -> Vec<Change> {
+    text.split('\x1e')
+        .filter_map(|entry| {
+            let mut lines = entry.lines();
+            let head: Vec<&str> = lines.next()?.split('\x1f').collect();
+            let [hash, author, time, summary, review] = head[..] else { return None };
+            let mut change = Change {
+                commit: Commit { hash: hash.into(), author: author.into(), time: time.parse().unwrap_or(0), summary: summary.into(), review: review.trim().into() },
+                added: 0,
+                removed: 0,
+                path: path.into(),
+            };
+            for stat in lines.filter(|l| !l.trim().is_empty()) {
+                let mut parts = stat.splitn(3, '\t');
+                change.added += parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+                change.removed += parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+                if let Some(p) = parts.next() {
+                    change.path = renamed(p);
+                }
+            }
+            Some(change)
+        })
+        .collect()
+}
+
+fn renamed(p: &str) -> String {
+    match (p.find('{'), p.find('}')) {
+        (Some(open), Some(close)) if open < close => {
+            let inner = &p[open + 1..close];
+            let new = inner.split_once(" => ").map_or(inner, |(_, n)| n);
+            format!("{}{}{}", &p[..open], new, &p[close + 1..]).replace("//", "/")
+        }
+        _ => p.split_once(" => ").map_or(p, |(_, n)| n).to_string(),
+    }
+}
+
+pub fn diff(path: &str, hash: &str) -> Res<String> {
+    let h = HISTORY.get().ok_or("histórico indisponível")?;
+    if !(7..=40).contains(&hash.len()) || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("commit inválido".into());
+    }
+    let out = git(&h.repo, &["show", "--format=", "--no-color", "--no-ext-diff", "-U3", "-M", hash, "--", path])?;
+    let mut text = String::from_utf8_lossy(&out).into_owned();
+    if text.len() > MAX_DIFF {
+        let cut = (0..=MAX_DIFF).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0);
+        text.truncate(cut);
+    }
+    Ok(text)
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+
+    #[test]
+    fn a_log_entry_carries_its_stats_and_review() {
+        let text = "\x1eabc123\x1fAda\x1f1700000000\x1f[maglev] Fix it\x1fhttps://chromium-review.googlesource.com/c/v8/v8/+/1\n\n10\t2\tsrc/maglev/a.cc\n\x1edef456\x1fBob\x1f1690000000\x1fMove\x1f\n\n1\t1\tsrc/{old => maglev}/a.cc\n";
+        let log = read_log(text, "src/maglev/a.cc");
+        assert_eq!(log.len(), 2);
+        assert_eq!((log[0].added, log[0].removed), (10, 2));
+        assert!(log[0].commit.review.ends_with("/+/1"));
+        assert_eq!(log[1].path, "src/maglev/a.cc");
+        assert_eq!(log[1].commit.review, "");
+    }
+}

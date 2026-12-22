@@ -227,6 +227,37 @@ async fn blame(State(app): State<App>, Query(q): Query<BlameQuery>) -> Response 
 }
 
 #[derive(serde::Deserialize)]
+struct LogQuery {
+    path: String,
+    #[serde(default)]
+    skip: usize,
+    #[serde(default)]
+    hash: String,
+}
+
+async fn file_log(State(app): State<App>, Query(q): Query<LogQuery>) -> Response {
+    if !app.load().by_path.contains_key(&q.path) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match tokio::task::spawn_blocking(move || history::log(&q.path, q.skip)).await {
+        Ok(Ok(log)) => Json(log).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn file_diff(State(app): State<App>, Query(q): Query<LogQuery>) -> Response {
+    if !app.load().by_path.contains_key(&q.path) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match tokio::task::spawn_blocking(move || history::diff(&q.path, &q.hash)).await {
+        Ok(Ok(text)) => text.into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
 struct RunQuery {
     code: String,
 }
@@ -345,6 +376,8 @@ async fn main() {
         .route("/api/calls", get(calls_of))
         .route("/api/family", get(family))
         .route("/api/blame", get(blame))
+        .route("/api/log", get(file_log))
+        .route("/api/diff", get(file_diff))
         .route("/api/run", axum::routing::post(run_js))
         .route("/api/symbols", get(symbols))
         .route("/api/search", get(text_search))
