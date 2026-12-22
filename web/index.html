@@ -11,8 +11,10 @@
       document.documentElement.dataset.theme = localStorage.look || 'dark';
       document.documentElement.classList.toggle('side', innerWidth > 900 && localStorage.side !== '0');
       window.early = (() => {
-        const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/)?(blob\/[^/]+\/)?/, '');
-        return path && !/[?&]rev=/.test(location.search) && !/^(search|bytecodes|run|symbol\/.*|.*\/)$/.test(path) ? { path, response: fetch('/api/file?path=' + encodeURIComponent(path)) } : null;
+        const path = decodeURIComponent(location.pathname).slice(1);
+        return path && !/[?&]rev=/.test(location.search) && !/^(search|bytecodes|syscalls|run|lab|symbol\/.*|.*\/)$/.test(path)
+          ? { path, response: fetch('/api/file?path=' + encodeURIComponent(path)) }
+          : null;
       })();
     </script>
     <style>

@@ -1,5 +1,4 @@
-import { project } from '../project.ts';
-import { head, marked } from '../state.ts';
+import { head, marked, repo } from '../state.ts';
 import { $ } from '../ui/dom.ts';
 import { symbolURL } from '../ui/format.ts';
 import { mount } from '../ui/jsx-runtime.ts';
@@ -21,10 +20,17 @@ export const Side = () => (
       <input id="q" placeholder="Arquivo:linha, símbolo ou texto" aria-label="Buscar arquivo, linha, símbolo ou texto" autocomplete="off" spellcheck="false" />
       <kbd>/</kbd>
     </form>
-    <div id="tree" aria-label={`Arquivos do ${project.title}`} />
+    <div id="tree" aria-label="Arquivos do V8 e do Linux" />
     <div id="foot">
       <Tracked />
-      <span id="head">{() => head.value && `${project.name} @ ${head.value.slice(0, 12)}`}</span>
+      <span id="head">
+        {() =>
+          head.value &&
+          Object.entries(repo.heads)
+            .map(([name, h]) => `${name} @ ${h.slice(0, 7)}`)
+            .join(' · ')
+        }
+      </span>
       <div id="tree-order">
         <OrderSwitch />
       </div>

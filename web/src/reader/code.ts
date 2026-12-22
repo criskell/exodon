@@ -59,7 +59,7 @@ export function comment(s: string) {
   for (const m of s.matchAll(/https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:)\]]|\bcrbug\.com\/[\w/]+|\bv8:\d{3,}/g)) {
     const href = m[0].startsWith('v8:') ? `https://crbug.com/v8/${m[0].slice(3)}` : m[0].startsWith('http') ? m[0] : `https://${m[0]}`,
       inside = CRSRC.exec(href);
-    out += `${escapeHTML(s.slice(last, m.index!))}${inside ? `<a href="${urlOf(inside[1], +inside[2])}" title="Abrir ${escapeHTML(inside[1])}:${inside[2]}">` : `<a href="${escapeHTML(href)}" target="_blank" rel="noreferrer">`}${escapeHTML(m[0])}</a>`;
+    out += `${escapeHTML(s.slice(last, m.index))}${inside ? `<a href="${urlOf(`v8/${inside[1]}`, +inside[2])}" title="Abrir ${escapeHTML(inside[1])}:${inside[2]}">` : `<a href="${escapeHTML(href)}" target="_blank" rel="noreferrer">`}${escapeHTML(m[0])}</a>`;
     last = m.index! + m[0].length;
   }
   return out + escapeHTML(s.slice(last));

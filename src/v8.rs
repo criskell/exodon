@@ -1,6 +1,6 @@
 use crate::index::{File, Index, Sym, last_scope};
 use crate::lexer::{self, Lang, lex};
-use crate::project::{Step, Trail};
+use crate::project::{Step, Trail, text};
 use memchr::memmem;
 use regex::bytes::Regex;
 use std::sync::LazyLock;
@@ -135,10 +135,6 @@ re!(
     r"(?m)^[ \t]*((?:(?:extern|transitioning|javascript|export|@\w+(?:\([^)\n]*\))?)\s+)*)(builtin|macro|runtime|intrinsic|class|shape|struct|bitfield struct|type|enum|const|namespace)\s+(?:(\w+)::)?([%\w]+)"
 );
 
-fn text(b: &[u8]) -> Box<str> {
-    String::from_utf8_lossy(b).into()
-}
-
 pub fn symbols(f: &File, src: &[u8]) -> Vec<Sym> {
     if f.lang == Lang::Torque {
         return torque_symbols(f, src);
@@ -264,7 +260,7 @@ const CONCEPTS: &[(&str, &[&str])] = &[
 ];
 
 pub fn concept(words: &str) -> &'static [&'static str] {
-    CONCEPTS.iter().find(|c| c.0 == words).map_or(&[], |c| c.1)
+    crate::project::lookup(CONCEPTS, words)
 }
 
 fn strip_k(name: &str) -> &str {
@@ -287,7 +283,7 @@ pub fn aliases(name: &str, qual: &str) -> Vec<(String, &'static str)> {
     }
 }
 
-pub fn trail(ix: &Index, name: &str) -> Option<Trail> {
+pub fn trail<'a>(ix: &'a Index, name: &str) -> Option<Trail<'a>> {
     let base = strip_k(name);
     ["Visit", "Output", "k", ""]
         .iter()
@@ -298,14 +294,6 @@ pub fn trail(ix: &Index, name: &str) -> Option<Trail> {
         .filter(|t| t.steps.len() > 1)
 }
 
-fn step(ix: &Index, label: &'static str, note: &str, s: &Sym) -> Step {
-    Step { label, note: note.into(), path: ix.path(s).into(), line: s.line }
-}
-
-fn at(label: &'static str, note: &str, loc: (&str, u32)) -> Step {
-    Step { label, note: note.into(), path: loc.0.into(), line: loc.1 }
-}
-
 fn methods<'a>(ix: &'a Index, name: &str, cls: &'a str) -> impl Iterator<Item = &'a Sym> + use<'a> {
     ix.defs_of(name).filter(move |s| !s.decl && last_scope(&s.scope) == cls)
 }
@@ -314,28 +302,28 @@ fn file<'a>(ix: &'a Index, s: &Sym) -> &'a File {
     &ix.files[s.file as usize]
 }
 
-fn bytecode_trail(ix: &Index, x: &str) -> Option<Trail> {
+fn bytecode_trail<'a>(ix: &'a Index, x: &str) -> Option<Trail<'a>> {
     let decl = ix.defs_of(x).find(|s| s.kind == BYTECODE)?;
-    let mut steps = vec![step(ix, "Declaração", "operandos e acumulador", decl)];
-    steps.extend(ix.first_ref(&format!("Output{x}"), "src/interpreter/").map(|r| at("Emissão", "BytecodeArrayBuilder", r)));
-    steps.extend(ix.defs_of(x).filter(|s| s.kind == HANDLER).map(|s| step(ix, "Ignition", "handler", s)));
+    let mut steps = vec![Step::at_symbol(ix, "Declaração", "operandos e acumulador", decl)];
+    steps.extend(ix.first_ref(&format!("Output{x}"), "src/interpreter/").map(|r| Step::at_line(ix, "Emissão", "BytecodeArrayBuilder", r)));
+    steps.extend(ix.defs_of(x).filter(|s| s.kind == HANDLER).map(|s| Step::at_symbol(ix, "Ignition", "handler", s)));
     for (tier, cls) in [("Sparkplug", "BaselineCompiler"), ("Maglev", "MaglevGraphBuilder"), ("TurboFan", "BytecodeGraphBuilder")] {
-        steps.extend(methods(ix, &format!("Visit{x}"), cls).map(|s| step(ix, tier, cls, s)));
+        steps.extend(methods(ix, &format!("Visit{x}"), cls).map(|s| Step::at_symbol(ix, tier, cls, s)));
     }
     Some(Trail { title: format!("Bytecode {x}"), steps })
 }
 
-fn maglev_trail(ix: &Index, x: &str) -> Option<Trail> {
+fn maglev_trail<'a>(ix: &'a Index, x: &str) -> Option<Trail<'a>> {
     let node = ix.defs_of(x).find(|s| s.kind == "class" && ix.path(s) == "src/maglev/maglev-ir.h")?;
-    let mut steps = vec![step(ix, "Nó", "classe na IR", node)];
+    let mut steps = vec![Step::at_symbol(ix, "Nó", "classe na IR", node)];
     let mut foreign = vec![];
     for (method, label) in [("SetValueLocationConstraints", "Registradores"), ("GenerateCode", "Código")] {
         for s in methods(ix, method, x) {
             let f = file(ix, s);
             if !f.foreign() {
-                steps.push(step(ix, label, f.arch, s));
+                steps.push(Step::at_symbol(ix, label, f.arch, s));
             } else if method == "GenerateCode" {
-                foreign.push(step(ix, label, f.arch, s));
+                foreign.push(Step::at_symbol(ix, label, f.arch, s));
             }
         }
     }
@@ -343,29 +331,29 @@ fn maglev_trail(ix: &Index, x: &str) -> Option<Trail> {
     Some(Trail { title: format!("Nó Maglev {x}"), steps })
 }
 
-fn turboshaft_trail(ix: &Index, x: &str) -> Option<Trail> {
+fn turboshaft_trail<'a>(ix: &'a Index, x: &str) -> Option<Trail<'a>> {
     let op = ix.defs_of(&format!("{x}Op")).find(|s| s.kind == "struct" && ix.path(s).starts_with("src/compiler/turboshaft/"))?;
-    let mut steps = vec![step(ix, "Operação", "struct na IR", op)];
+    let mut steps = vec![Step::at_symbol(ix, "Operação", "struct na IR", op)];
     for (pre, label) in [("Reduce", "Reducer"), ("ReduceInputGraph", "Grafo de entrada")] {
-        steps.extend(ix.defs_of(&format!("{pre}{x}")).filter(|s| !s.decl).map(|s| step(ix, label, last_scope(&s.scope), s)));
+        steps.extend(ix.defs_of(&format!("{pre}{x}")).filter(|s| !s.decl).map(|s| Step::at_symbol(ix, label, last_scope(&s.scope), s)));
     }
-    steps.extend(methods(ix, &format!("Visit{x}"), "InstructionSelector").filter(|s| !file(ix, s).foreign()).map(|s| step(ix, "Seleção", file(ix, s).arch, s)));
+    steps.extend(methods(ix, &format!("Visit{x}"), "InstructionSelector").filter(|s| !file(ix, s).foreign()).map(|s| Step::at_symbol(ix, "Seleção", file(ix, s).arch, s)));
     Some(Trail { title: format!("Operação Turboshaft {x}"), steps })
 }
 
-fn builtin_trail(ix: &Index, x: &str) -> Option<Trail> {
+fn builtin_trail<'a>(ix: &'a Index, x: &str) -> Option<Trail<'a>> {
     let generate = format!("Generate_{x}");
     let bodies: Vec<_> = ix.defs_of(x).filter(|s| s.kind.starts_with("builtin") && !s.decl).chain(ix.defs_of(&generate).filter(|s| !s.decl && !file(ix, s).foreign())).collect();
     if bodies.is_empty() {
         return None;
     }
     let mut steps = vec![];
-    steps.extend(ix.first_ref(x, "src/builtins/builtins-definitions.h").map(|r| at("Registro", "lista de builtins", r)));
-    steps.extend(bodies.into_iter().map(|s| step(ix, "Implementação", s.kind, s)));
+    steps.extend(ix.first_ref(x, "src/builtins/builtins-definitions.h").map(|r| Step::at_line(ix, "Registro", "lista de builtins", r)));
+    steps.extend(bodies.into_iter().map(|s| Step::at_symbol(ix, "Implementação", s.kind, s)));
     for (pre, cls, tier) in [("Reduce", "JSCallReducer", "TurboFan"), ("TryReduce", "MaglevGraphBuilder", "Maglev")] {
-        steps.extend(methods(ix, &format!("{pre}{x}"), cls).map(|s| step(ix, tier, &format!("redução em {cls}"), s)));
+        steps.extend(methods(ix, &format!("{pre}{x}"), cls).map(|s| Step::at_symbol(ix, tier, &format!("redução em {cls}"), s)));
     }
-    steps.extend(ix.first_ref(&format!("k{x}"), "src/init/bootstrapper.cc").map(|r| at("Instalação", "bootstrapper", r)));
+    steps.extend(ix.first_ref(&format!("k{x}"), "src/init/bootstrapper.cc").map(|r| Step::at_line(ix, "Instalação", "bootstrapper", r)));
     Some(Trail { title: format!("Builtin {x}"), steps })
 }
 

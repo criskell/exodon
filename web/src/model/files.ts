@@ -2,7 +2,7 @@ import { dirs, repo } from '../state.ts';
 import type { Dir, Family, Pair } from '../types.ts';
 import { baseName, dirName } from '../ui/dom.ts';
 
-export const LIFTED = 'src/compiler/turboshaft';
+export const LIFTED = 'v8/src/compiler/turboshaft';
 export const inside = (path: string, dir: string) => path === dir || path.startsWith(`${dir}/`);
 export const within = (path: string, dir: string) => inside(path, dir) && (dir !== dirName(LIFTED).slice(0, -1) || !inside(path, LIFTED));
 

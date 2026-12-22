@@ -1,7 +1,7 @@
-import { linux, project } from '../project.ts';
-import { RAIL } from '../data/stages.ts';
+import { current, PROJECTS } from '../project.ts';
+import { RAIL_OF } from '../data/stages.ts';
 import { within } from '../model/files.ts';
-import { repo, sideOpen, theme } from '../state.ts';
+import { here, repo, sideOpen, theme } from '../state.ts';
 import { $ } from '../ui/dom.ts';
 import { Icon } from '../ui/icons.tsx';
 import { mount } from '../ui/jsx-runtime.ts';
@@ -19,17 +19,18 @@ export function pickStage(dir: string) {
   drawSide();
 }
 export function drawSide() {
+  here.value = current().name;
   const path = decodeURIComponent(location.pathname)
     .slice(1)
     .replace(/\/$/, '')
-    .replace(/^src\/ast\b/, 'src/parsing');
+    .replace(/^v8\/src\/ast\b/, 'v8/src/parsing');
   if (rail.path !== path) {
     rail.path = path;
     rail.dir = '';
   }
   const stages = [...$('stages').children] as HTMLElement[],
     all = $('all-bytecodes');
-  const on = stages.find(b => (rail.dir ? b.dataset.dir === rail.dir : within(path, b.dataset.dir!))) || (path === project.indexPage ? all : null);
+  const on = stages.find(b => (rail.dir ? b.dataset.dir === rail.dir : within(path, b.dataset.dir ?? ''))) || (/^(bytecodes|syscalls)$/.test(path) ? all : null);
   for (const b of [...stages, all]) {
     b.classList.toggle('here', b === on);
     if (b === on) b.setAttribute('aria-current', 'true');
@@ -92,7 +93,6 @@ function openStage(dir: string) {
   if (!repo.dirs) return;
   if (!sideOpen.value) toggleSide();
   for (let i = dir.indexOf('/'); i > 0; i = dir.indexOf('/', i + 1)) opened.add(dir.slice(0, i));
-  if (!linux) opened.add('src');
   opened.add(dir);
   drawTree();
   const i = tree.items.findIndex(x => x.path === dir);
@@ -138,16 +138,18 @@ export const Rail = () => (
       <Icon name="files" />
     </button>
     <div id="stages">
-      {RAIL.map(([name, label, dir]) => (
-        <button type="button" data-dir={dir} data-name={label} aria-label={label} onClick={() => openStage(dir)}>
-          <Icon name={name} />
-        </button>
-      ))}
+      {() =>
+        RAIL_OF[here.value].map(([name, label, dir]) => (
+          <button type="button" data-dir={dir} data-name={label} aria-label={label} onClick={() => openStage(dir)}>
+            <Icon name={name} />
+          </button>
+        ))
+      }
     </div>
-    <a id="all-bytecodes" href={`/${project.indexPage}`} data-name={project.indexTitle} aria-label={project.indexTitle}>
+    <a id="all-bytecodes" href={() => `/${PROJECTS[here.value].indexPage}`} data-name={() => PROJECTS[here.value].indexTitle} aria-label={() => PROJECTS[here.value].indexTitle}>
       <Icon name="bytes" />
     </a>
-    <a id="lab" href="/run" data-name="Laboratório" aria-label="Laboratório" hidden={linux}>
+    <a id="lab" href="/run" data-name="Laboratório" aria-label="Laboratório">
       <Icon name="play" />
     </a>
     <button

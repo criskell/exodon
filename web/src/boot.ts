@@ -7,12 +7,18 @@ import { followOutline } from './reader/outline.ts';
 import { route } from './router.tsx';
 import { drawTree, revealInTree } from './sidebar/tree.ts';
 import { at, head, repo, view } from './state.ts';
-import type { Boot } from './types.ts';
+import { headToken, under } from './project.ts';
+import type { BootProject } from './types.ts';
 
 export async function boot() {
-  const b = await getJSON<Boot>('boot', {});
-  head.value = b.head;
-  Object.assign(repo, { files: b.files, bytecodes: b.bytecodes, set: new Set(b.files), lower: b.files.map(f => f.toLowerCase()) });
+  const projects = await getJSON<BootProject[]>('boot', {});
+  const files = projects.flatMap(p => p.files.map(f => under(p.name, f)));
+  repo.files = files;
+  repo.set = new Set(files);
+  repo.lower = files.map(f => f.toLowerCase());
+  repo.heads = Object.fromEntries(projects.map(p => [p.name, p.head]));
+  for (const p of projects) repo.entries[p.name] = p.entries;
+  head.value = headToken(repo.heads);
   buildDirs();
   if (view.file) {
     drawHeader(view.file);
@@ -27,8 +33,8 @@ export let booted: Promise<void>;
 
 export function launch() {
   addEventListener('focus', async () => {
-    const now = await fetch('/api/head')
-      .then(r => r.text())
+    const now = await getJSON<Record<string, string>>('head', {})
+      .then(headToken)
       .catch(() => head.peek());
     if (!head.peek() || now === head.peek()) return;
     cache.clear();

@@ -1,6 +1,6 @@
 use crate::index::{File, Index, Sym};
 use crate::lexer::{self, Lang, lex};
-use crate::project::{Step, Trail};
+use crate::project::{Step, Trail, text};
 use memchr::memmem;
 use regex::bytes::Regex;
 use std::sync::LazyLock;
@@ -117,73 +117,128 @@ const KCONFIG: &str = "kconfig";
 const GLOBAL: &str = "variable";
 const TRACEPOINT: &str = "tracepoint";
 
-macro_rules! re {
-    ($name:ident, $re:expr) => {
-        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).unwrap());
-    };
-}
-re!(SYSCALL_DEF, r"(?m)^(?:COMPAT_)?SYSCALL_DEFINE\d\((\w+)");
-re!(COMPAT_DEF, r"(?m)^COMPAT_SYSCALL_DEFINE");
-re!(
-    GLOBAL_DEF,
-    r"(?m)^(?:\w+\s+)*?(?:DEFINE_(?:MUTEX|SPINLOCK|RAW_SPINLOCK|RWLOCK|SEMAPHORE|IDR|IDA|XARRAY|XARRAY_ALLOC|XARRAY_ALLOC1|STATIC_SRCU|SRCU|WAIT_QUEUE_HEAD|STATIC_KEY_TRUE|STATIC_KEY_FALSE|STATIC_KEY_FALSE_RO|STATIC_KEY_TRUE_RO|PER_CPU_READ_MOSTLY|PER_CPU_ALIGNED|PER_CPU_SHARED_ALIGNED|PER_CPU|PER_CPU_PAGE_ALIGNED|RATELIMIT_STATE|SEQLOCK|PERCPU_RWSEM|STATIC_PERCPU_RWSEM|LOCAL_IRQ_LOCK|HASHTABLE|READ_MOSTLY_HASHTABLE|DEBUGFS_ATTRIBUTE|SHOW_ATTRIBUTE|SIMPLE_ATTRIBUTE|SPINLOCK_IRQSAVE)|DECLARE_RWSEM|DECLARE_WAIT_QUEUE_HEAD|DECLARE_COMPLETION|DECLARE_WORK|DECLARE_DELAYED_WORK|DECLARE_BITMAP|LIST_HEAD|HLIST_HEAD|LLIST_HEAD)\((?:[^,()\n]*(?:\([^()\n]*\))?[^,()\n]*,\s*)*?(\w+)\s*(?:,[^)\n]*)?\)"
-);
-re!(TRACE_DEF, r"(?m)^(TRACE_EVENT\w*|DEFINE_EVENT\w*|DECLARE_TRACE\w*)\(\s*(\w+)\s*(?:,\s*(\w+))?");
-re!(KCONFIG_DEF, r"(?m)^[ \t]*(?:menu)?config[ \t]+(\w+)");
+const GLOBAL_MACROS: &[&str] = &[
+    "DEFINE_MUTEX",
+    "DEFINE_SPINLOCK",
+    "DEFINE_RAW_SPINLOCK",
+    "DEFINE_RWLOCK",
+    "DEFINE_SEQLOCK",
+    "DEFINE_SEMAPHORE",
+    "DEFINE_IDR",
+    "DEFINE_IDA",
+    "DEFINE_XARRAY",
+    "DEFINE_XARRAY_ALLOC",
+    "DEFINE_XARRAY_ALLOC1",
+    "DEFINE_SRCU",
+    "DEFINE_STATIC_SRCU",
+    "DEFINE_WAIT_QUEUE_HEAD",
+    "DEFINE_STATIC_KEY_TRUE",
+    "DEFINE_STATIC_KEY_FALSE",
+    "DEFINE_STATIC_KEY_TRUE_RO",
+    "DEFINE_STATIC_KEY_FALSE_RO",
+    "DEFINE_PER_CPU",
+    "DEFINE_PER_CPU_ALIGNED",
+    "DEFINE_PER_CPU_READ_MOSTLY",
+    "DEFINE_PER_CPU_SHARED_ALIGNED",
+    "DEFINE_PER_CPU_PAGE_ALIGNED",
+    "DEFINE_PERCPU_RWSEM",
+    "DEFINE_STATIC_PERCPU_RWSEM",
+    "DEFINE_RATELIMIT_STATE",
+    "DEFINE_HASHTABLE",
+    "DEFINE_READ_MOSTLY_HASHTABLE",
+    "DECLARE_RWSEM",
+    "DECLARE_WAIT_QUEUE_HEAD",
+    "DECLARE_COMPLETION",
+    "DECLARE_WORK",
+    "DECLARE_DELAYED_WORK",
+    "DECLARE_BITMAP",
+    "LIST_HEAD",
+    "HLIST_HEAD",
+    "LLIST_HEAD",
+];
 
-fn text(b: &[u8]) -> Box<str> {
-    String::from_utf8_lossy(b).into()
+fn pattern(re: &str) -> Regex {
+    Regex::new(re).unwrap_or_else(|e| panic!("{re}: {e}"))
 }
+
+static SYSCALL_DEF: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^(?<compat>COMPAT_)?SYSCALL_DEFINE\d\((?<name>\w+)"));
+static GLOBAL_DEF: LazyLock<Regex> = LazyLock::new(|| {
+    let type_args = r"(?:[^,()\n]*(?:\([^()\n]*\))?[^,()\n]*,\s*)*?";
+    pattern(&format!(r"(?m)^(?:\w+\s+)*?(?:{})\({type_args}(?<name>\w+)\s*(?:,[^)\n]*)?\)", GLOBAL_MACROS.join("|")))
+});
+static TRACE_DEF: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^(?<macro>TRACE_EVENT\w*|DEFINE_EVENT\w*|DECLARE_TRACE\w*)\(\s*(?<first>\w+)\s*(?:,\s*(?<second>\w+))?"));
+static KCONFIG_DEF: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^[ \t]*(?:menu)?config[ \t]+(?<name>\w+)"));
 
 fn is_kconfig(p: &str) -> bool {
     p.rsplit('/').next().is_some_and(|b| b.starts_with("Kconfig"))
 }
 
+fn has_tracepoints(p: &str) -> bool {
+    p.contains("/trace/events/") || p.ends_with("trace.h")
+}
+
 pub fn symbols(f: &File, src: &[u8]) -> Vec<Sym> {
     if is_kconfig(&f.path) {
-        return KCONFIG_DEF
-            .captures_iter(src)
-            .map(|c| {
-                let m = c.get(1).unwrap();
-                Sym { name: format!("CONFIG_{}", String::from_utf8_lossy(m.as_bytes())).into(), kind: KCONFIG, line: f.line_at(m.start()), ..Sym::default() }
-            })
-            .collect();
+        return kconfig_options(f, src);
     }
     if f.lang != Lang::Cpp {
         return vec![];
     }
     let mut out = vec![];
     if f.path.ends_with(".c") {
-        for c in SYSCALL_DEF.captures_iter(src) {
-            let m = c.get(1).unwrap();
-            let start = c.get(0).unwrap().start();
-            let compat = COMPAT_DEF.find_at(src, start).is_some_and(|x| x.start() == start);
-            let name = format!("{}sys_{}", if compat { "compat_" } else { "" }, String::from_utf8_lossy(m.as_bytes()));
-            out.push(Sym { name: name.into(), kind: SYSCALL, line: f.line_at(start), end: memmem::find(&src[m.end()..], b"\n}").map_or(0, |k| f.line_at(m.end() + k + 1)), ..Sym::default() });
-        }
-        out.extend(GLOBAL_DEF.captures_iter(src).map(|c| {
-            let m = c.get(1).unwrap();
-            Sym { name: text(m.as_bytes()), kind: GLOBAL, line: f.line_at(c.get(0).unwrap().start()), ..Sym::default() }
-        }));
+        out.extend(syscalls(f, src));
+        out.extend(globals(f, src));
     }
-    if f.path.contains("/trace/events/") || f.path.ends_with("trace.h") {
-        for c in TRACE_DEF.captures_iter(src) {
-            let m = if c[1].starts_with(b"DEFINE_EVENT") { c.get(3) } else { c.get(2) };
-            let Some(m) = m else { continue };
-            let start = c.get(0).unwrap().start();
-            out.push(Sym {
-                name: format!("trace_{}", String::from_utf8_lossy(m.as_bytes())).into(),
-                kind: TRACEPOINT,
-                line: f.line_at(start),
-                end: f.line_at(brace_end(src, start)),
-                ..Sym::default()
-            });
-        }
+    if has_tracepoints(&f.path) {
+        out.extend(tracepoints(f, src));
     }
     out
 }
 
-fn brace_end(src: &[u8], i: usize) -> usize {
+fn kconfig_options(f: &File, src: &[u8]) -> Vec<Sym> {
+    KCONFIG_DEF
+        .captures_iter(src)
+        .filter_map(|c| c.name("name"))
+        .map(|m| Sym { name: format!("CONFIG_{}", text(m.as_bytes())).into(), kind: KCONFIG, line: f.line_at(m.start()), ..Sym::default() })
+        .collect()
+}
+
+fn syscalls(f: &File, src: &[u8]) -> Vec<Sym> {
+    SYSCALL_DEF
+        .captures_iter(src)
+        .filter_map(|c| {
+            let whole = c.get_match();
+            let name = c.name("name")?;
+            let prefix = if c.name("compat").is_some() { "compat_sys_" } else { "sys_" };
+            let end = memmem::find(&src[name.end()..], b"\n}").map_or(0, |k| f.line_at(name.end() + k + 1));
+            Some(Sym { name: format!("{prefix}{}", text(name.as_bytes())).into(), kind: SYSCALL, line: f.line_at(whole.start()), end, ..Sym::default() })
+        })
+        .collect()
+}
+
+fn globals(f: &File, src: &[u8]) -> Vec<Sym> {
+    GLOBAL_DEF
+        .captures_iter(src)
+        .filter_map(|c| {
+            let name = c.name("name")?;
+            Some(Sym { name: text(name.as_bytes()), kind: GLOBAL, line: f.line_at(c.get_match().start()), ..Sym::default() })
+        })
+        .collect()
+}
+
+fn tracepoints(f: &File, src: &[u8]) -> Vec<Sym> {
+    TRACE_DEF
+        .captures_iter(src)
+        .filter_map(|c| {
+            let from_template = c.name("macro")?.as_bytes().starts_with(b"DEFINE_EVENT");
+            let name = if from_template { c.name("second") } else { c.name("first") }?;
+            let start = c.get_match().start();
+            Some(Sym { name: format!("trace_{}", text(name.as_bytes())).into(), kind: TRACEPOINT, line: f.line_at(start), end: f.line_at(paren_end(src, start)), ..Sym::default() })
+        })
+        .collect()
+}
+
+fn paren_end(src: &[u8], i: usize) -> usize {
     let mut depth = 0;
     for (j, c) in src.iter().enumerate().skip(i) {
         match c {
@@ -234,7 +289,7 @@ const CONCEPTS: &[(&str, &[&str])] = &[
 ];
 
 pub fn concept(words: &str) -> &'static [&'static str] {
-    CONCEPTS.iter().find(|c| c.0 == words).map_or(&[], |c| c.1)
+    crate::project::lookup(CONCEPTS, words)
 }
 
 const STUBS: &[&str] = &["__x64_sys_", "__ia32_sys_", "__arm64_sys_", "__riscv_sys_", "__s390x_sys_", "__s390_sys_", "__do_sys_", "__se_sys_", "__x64_compat_sys_", "__ia32_compat_sys_"];
@@ -253,21 +308,13 @@ pub fn aliases(name: &str, _qual: &str) -> Vec<(String, &'static str)> {
     vec![]
 }
 
-fn step(ix: &Index, label: &'static str, note: &str, s: &Sym) -> Step {
-    Step { label, note: note.into(), path: ix.path(s).into(), line: s.line }
-}
-
-fn at(label: &'static str, note: &str, loc: (&str, u32)) -> Step {
-    Step { label, note: note.into(), path: loc.0.into(), line: loc.1 }
-}
-
-fn find_line(ix: &Index, path: &str, needle: &Regex) -> Option<(String, u32)> {
+fn first_line<'a>(ix: &'a Index, path: &str, wanted: impl Fn(&[u8]) -> bool) -> Option<(&'a str, u32)> {
     let f = &ix.files[*ix.by_path.get(path)? as usize];
-    let m = needle.find(ix.src(f))?;
-    Some((f.path.clone(), f.line_at(m.start())))
+    let n = (1..=f.lines.len() as u32).find(|&n| wanted(ix.line(f, n)))?;
+    Some((f.path.as_str(), n))
 }
 
-pub fn trail(ix: &Index, name: &str) -> Option<Trail> {
+pub fn trail<'a>(ix: &'a Index, name: &str) -> Option<Trail<'a>> {
     let name = aliases(name, "").into_iter().next().map_or(name.to_string(), |a| a.0);
     syscall_trail(ix, &name).or_else(|| kconfig_trail(ix, &name)).filter(|t| t.steps.len() > 1)
 }
@@ -340,66 +387,64 @@ fn first_callee<'a>(ix: &'a Index, s: &Sym, want: &str) -> Option<&'a Sym> {
     found.into_iter().min_by_key(|f| f.0).map(|f| f.1)
 }
 
-fn syscall_trail(ix: &Index, name: &str) -> Option<Trail> {
+const SYSCALL_TABLE: &str = "arch/x86/entry/syscalls/syscall_64.tbl";
+
+fn table_entry(line: &[u8], syscall: &str) -> bool {
+    line.split(u8::is_ascii_whitespace).filter(|w| !w.is_empty()).nth(2) == Some(syscall.as_bytes())
+}
+
+fn syscall_trail<'a>(ix: &'a Index, name: &str) -> Option<Trail<'a>> {
     let short = name.strip_prefix("sys_")?;
-    let def = ix.defs_of(name).filter(|s| s.kind == SYSCALL).min_by_key(|s| ix.files[s.file as usize].rank())?;
+    let entry = ix.defs_of(name).filter(|s| s.kind == SYSCALL).min_by_key(|s| ix.files[s.file as usize].rank())?;
     let mut steps = vec![];
-    let word = regex::escape(short);
-    if let Some(r) = ix.first_ref(&format!("__NR_{short}"), "include/uapi/asm-generic/unistd.h") {
-        steps.push(at("Número", "número genérico, em asm-generic", r));
-    }
-    let table = Regex::new(&format!(r"(?m)^\d+\s+\w+\s+{word}\s")).ok()?;
-    if let Some((p, l)) = find_line(ix, "arch/x86/entry/syscalls/syscall_64.tbl", &table) {
-        steps.push(at("Tabela", "tabela de syscalls do x86-64", (&p, l)));
-    }
-    if let Some(r) = ix.first_ref(name, "include/linux/syscalls.h") {
-        steps.push(at("Declaração", "protótipo em syscalls.h", r));
-    }
-    steps.push(step(ix, "Entrada", "SYSCALL_DEFINE", def));
-    let mut from = def;
-    for label in ["Implementação", "Camada abaixo"] {
-        let Some(next) = first_callee(ix, from, short) else { break };
-        if steps.iter().any(|s| s.path == ix.path(next) && s.line == next.line) {
-            break;
-        }
-        steps.push(step(ix, label, &next.name, next));
-        from = next;
-    }
+    steps.extend(ix.first_ref(&format!("__NR_{short}"), "include/uapi/asm-generic/unistd.h").map(|at| Step::at_line(ix, "Número", "número genérico, em asm-generic", at)));
+    steps.extend(first_line(ix, SYSCALL_TABLE, |line| table_entry(line, short)).map(|at| Step::at_line(ix, "Tabela", "tabela de syscalls do x86-64", at)));
+    steps.extend(ix.first_ref(name, "include/linux/syscalls.h").map(|at| Step::at_line(ix, "Declaração", "protótipo em syscalls.h", at)));
+    steps.push(Step::at_symbol(ix, "Entrada", "SYSCALL_DEFINE", entry));
+    steps.extend(callee_chain(ix, entry, short).into_iter().zip(["Implementação", "Camada abaixo"]).map(|(callee, label)| Step::at_symbol(ix, label, &callee.name, callee)));
     Some(Trail { title: format!("Syscall {short}"), steps })
 }
 
-fn kconfig_trail(ix: &Index, name: &str) -> Option<Trail> {
-    let short = name.strip_prefix("CONFIG_")?;
-    let defs: Vec<_> = ix.defs_of(name).filter(|s| s.kind == KCONFIG).collect();
-    let first = *defs.first()?;
-    let mut steps: Vec<Step> = defs.iter().map(|s| step(ix, "Kconfig", "a opção e as dependências", s)).collect();
-    let dir = ix.path(first).rsplit_once('/').map_or("", |(d, _)| d);
-    let make = Regex::new(&format!(r"\$\(CONFIG_{}\)", regex::escape(short))).ok()?;
-    for mk in ["Makefile", "Kbuild"] {
-        let p = if dir.is_empty() { mk.to_string() } else { format!("{dir}/{mk}") };
-        if let Some((p, l)) = find_line(ix, &p, &make) {
-            steps.push(at("Build", "o que entra no build", (&p, l)));
+fn callee_chain<'a>(ix: &'a Index, entry: &'a Sym, syscall: &str) -> Vec<&'a Sym> {
+    let mut chain: Vec<&Sym> = vec![];
+    let mut from = entry;
+    while chain.len() < 2 {
+        let Some(next) = first_callee(ix, from, syscall) else { break };
+        if std::ptr::eq(next, from) || chain.iter().any(|seen| std::ptr::eq(*seen, next)) {
             break;
         }
+        chain.push(next);
+        from = next;
     }
-    let top = dir.split('/').next().unwrap_or("");
-    let uses: Vec<(&str, u32, bool)> = ix
-        .refs(name)
-        .iter()
-        .map(|&p| {
-            let (i, off) = ix.locate(p);
-            let f = &ix.files[i];
-            (f.path.as_str(), f.line_at(off), f.path.starts_with(top) && !f.foreign())
-        })
-        .filter(|u| !u.0.starts_with("include/generated/"))
-        .collect();
-    if let Some(&(p, l, _)) = uses.iter().find(|u| u.2).or(uses.first()) {
-        steps.push(at("Código", "primeiro uso no código", (p, l)));
-    }
+    chain
+}
+
+fn kconfig_trail<'a>(ix: &'a Index, name: &str) -> Option<Trail<'a>> {
+    let short = name.strip_prefix("CONFIG_")?;
+    let options: Vec<&Sym> = ix.defs_of(name).filter(|s| s.kind == KCONFIG).collect();
+    let dir = ix.path(options.first()?).rsplit_once('/').map_or("", |(d, _)| d);
+    let mut steps: Vec<Step> = options.iter().map(|s| Step::at_symbol(ix, "Kconfig", "a opção e as dependências", s)).collect();
+    steps.extend(build_rule(ix, dir, name).map(|at| Step::at_line(ix, "Build", "o que entra no build", at)));
+    steps.extend(first_use(ix, dir, name).map(|at| Step::at_line(ix, "Código", "primeiro uso no código", at)));
     Some(Trail { title: format!("Opção {short}"), steps })
 }
 
-pub fn bytecodes(ix: &Index) -> Vec<(&str, u32)> {
+fn build_rule<'a>(ix: &'a Index, dir: &str, option: &str) -> Option<(&'a str, u32)> {
+    let needle = format!("$({option})");
+    ["Makefile", "Kbuild"].iter().find_map(|makefile| {
+        let path = if dir.is_empty() { makefile.to_string() } else { format!("{dir}/{makefile}") };
+        first_line(ix, &path, |line| memmem::find(line, needle.as_bytes()).is_some())
+    })
+}
+
+fn first_use<'a>(ix: &'a Index, dir: &str, option: &str) -> Option<(&'a str, u32)> {
+    let subsystem = dir.split('/').next().unwrap_or("");
+    let uses: Vec<(&File, usize)> = ix.refs(option).iter().map(|&p| ix.locate(p)).map(|(i, off)| (&ix.files[i], off)).filter(|(f, _)| !f.path.starts_with("include/generated/")).collect();
+    let near = uses.iter().find(|(f, _)| f.path.starts_with(subsystem) && !f.foreign());
+    near.or(uses.first()).map(|(f, off)| (f.path.as_str(), f.line_at(*off)))
+}
+
+pub fn syscall_list(ix: &Index) -> Vec<(&str, u32)> {
     let mut out: Vec<(&str, u32)> = ix.syms.iter().filter(|s| s.kind == SYSCALL && s.name.starts_with("sys_")).map(|s| (&*s.name, s.line)).collect();
     out.sort_unstable();
     out.dedup_by(|a, b| a.0 == b.0);

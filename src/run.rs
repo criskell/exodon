@@ -1,4 +1,4 @@
-use crate::index::{Index, Res};
+use crate::index::{Index, Located, Res};
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 use std::io::Read;
@@ -37,14 +37,14 @@ pub struct Section {
 
 #[derive(Serialize)]
 pub struct Spot<'a> {
-    path: &'a str,
+    path: Located<&'a str>,
     line: u32,
 }
 
 #[derive(Serialize)]
 pub struct Role<'a> {
     role: &'static str,
-    path: &'a str,
+    path: Located<&'a str>,
     line: u32,
 }
 
@@ -223,7 +223,7 @@ fn names<'a>(ix: &'a Index, sections: &[Section]) -> FxHashMap<String, Spot<'a>>
             let bytecode = ix.defs_of(word).find(|d| d.kind == "bytecode");
             let node = || ix.defs_of(word).find(|d| d.is_type() && !d.decl && ix.path(d) == NODES);
             if let Some(d) = bytecode.or_else(node) {
-                found.insert(word.to_string(), Spot { path: ix.path(d), line: d.line });
+                found.insert(word.to_string(), Spot { path: ix.located(ix.path(d)), line: d.line });
             } else if let Some(spot) = listed(ix, word) {
                 found.insert(word.to_string(), spot);
             }
@@ -237,13 +237,13 @@ fn listed<'a>(ix: &'a Index, word: &str) -> Option<Spot<'a>> {
     let f = &ix.files[file as usize];
     let src = ix.src(f);
     let at = [format!("V({word})"), format!("V({word},"), format!(", {word},"), format!(", {word})")].iter().find_map(|p| memchr::memmem::find(src, p.as_bytes()))?;
-    Some(Spot { path: &f.path, line: f.line_at(at) })
+    Some(Spot { path: ix.located(&f.path), line: f.line_at(at) })
 }
 
 fn roles<'a>(ix: &'a Index, names: &FxHashMap<String, Spot<'a>>) -> FxHashMap<String, Vec<Role<'a>>> {
     let mut found: FxHashMap<String, Vec<Role<'a>>> = FxHashMap::default();
     for (name, spot) in names {
-        let bytecode = spot.path == "src/interpreter/bytecodes.h";
+        let bytecode = spot.path.path() == "src/interpreter/bytecodes.h";
         for &(role, path, before, after) in ROLES {
             if bytecode == (role == "codegen") {
                 continue;
@@ -252,7 +252,7 @@ fn roles<'a>(ix: &'a Index, names: &FxHashMap<String, Spot<'a>>) -> FxHashMap<St
             let f = &ix.files[file as usize];
             let needle = if role == "codegen" { format!("void {name}{before}") } else { format!("{before}{name}{after}") };
             if let Some(at) = memchr::memmem::find(ix.src(f), needle.as_bytes()) {
-                found.entry(name.clone()).or_default().push(Role { role, path: &f.path, line: f.line_at(at) });
+                found.entry(name.clone()).or_default().push(Role { role, path: ix.located(&f.path), line: f.line_at(at) });
             }
         }
     }
@@ -272,7 +272,7 @@ fn reasons<'a>(ix: &'a Index, sections: &[Section]) -> FxHashMap<String, Spot<'a
                 let &file = ix.by_path.get(*path)?;
                 let f = &ix.files[file as usize];
                 let at = memchr::memmem::find(ix.src(f), quoted.as_bytes())?;
-                Some(Spot { path: &f.path, line: f.line_at(at) })
+                Some(Spot { path: ix.located(&f.path), line: f.line_at(at) })
             });
             if let Some(spot) = spot {
                 found.insert(reason.to_string(), spot);

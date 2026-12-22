@@ -1,5 +1,5 @@
 use crate::exact::{is_word, word_at};
-use crate::index::{Index, Sym};
+use crate::index::{Index, Located, Sym};
 use crate::search::{Where, spots};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
@@ -14,14 +14,14 @@ pub struct Fun<'a> {
     id: Option<u32>,
     name: &'a str,
     scope: String,
-    path: &'a str,
+    path: Located<&'a str>,
     line: u32,
     callers: usize,
 }
 
 #[derive(Serialize)]
 pub struct Site<'a> {
-    path: &'a str,
+    path: Located<&'a str>,
     line: u32,
     col: usize,
     text: String,
@@ -109,7 +109,7 @@ fn callers_of(ix: &Index, id: u32) -> usize {
 }
 
 fn fun<'a>(ix: &'a Index, s: &'a Sym, id: Option<u32>) -> Fun<'a> {
-    Fun { id, name: &s.name, scope: tidy(&s.scope), path: ix.path(s), line: s.line, callers: id.map_or(0, |id| callers_of(ix, id)) }
+    Fun { id, name: &s.name, scope: tidy(&s.scope), path: ix.located(ix.path(s)), line: s.line, callers: id.map_or(0, |id| callers_of(ix, id)) }
 }
 
 fn tidy(scope: &str) -> String {
@@ -132,7 +132,7 @@ fn site<'a>(ix: &'a Index, path: &'a str, at: usize) -> Site<'a> {
     let f = &ix.files[ix.by_path[path] as usize];
     let line = f.line_at(at);
     let text = String::from_utf8_lossy(ix.line(f, line).trim_ascii()).chars().take(MAX_TEXT).collect();
-    Site { path, line, col: at - f.lines[line as usize - 1] as usize, text }
+    Site { path: ix.located(path), line, col: at - f.lines[line as usize - 1] as usize, text }
 }
 
 struct Group<'a> {

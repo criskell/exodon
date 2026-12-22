@@ -1,9 +1,10 @@
 use crate::exact::Exact;
 use crate::instances::Links;
 use crate::lexer::{self, Lang, lang_of, lex};
-use crate::project;
+use crate::project::{self, Kind};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use serde::{Serialize, Serializer};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -22,6 +23,7 @@ pub struct File {
     pub arch: &'static str,
     pub test: bool,
     pub layer: String,
+    pub foreign: bool,
 }
 
 impl File {
@@ -38,7 +40,28 @@ impl File {
     }
 
     pub fn foreign(&self) -> bool {
-        !self.arch.is_empty() && self.arch != project::main_arch()
+        self.foreign
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Located<P> {
+    pub project: &'static str,
+    pub path: P,
+}
+
+impl<P: AsRef<str>> Located<P> {
+    pub fn path(&self) -> &str {
+        self.path.as_ref()
+    }
+}
+
+impl<P: AsRef<str>> Serialize for Located<P> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.path() {
+            "" => serializer.serialize_str(""),
+            path => serializer.collect_str(&format_args!("{}/{path}", self.project)),
+        }
     }
 }
 
@@ -62,6 +85,7 @@ impl Sym {
 }
 
 pub struct Index {
+    pub kind: Kind,
     pub head: String,
     blob: Vec<u8>,
     pub files: Vec<File>,
@@ -78,6 +102,7 @@ pub struct Index {
     posts: Vec<u32>,
     pub exact: Exact,
     pub links: Links,
+    pub entries: Vec<(Box<str>, u32)>,
 }
 
 const MAX_FILE: u64 = 4 << 20;
@@ -97,12 +122,14 @@ pub fn head_of(repo: &Path) -> Res<String> {
 impl Index {
     pub fn build(repo: &Path) -> Res<Index> {
         let t = Instant::now();
+        let kind = project::detect(repo);
         let head = head_of(repo)?;
         let stored = Exact::read(repo);
         let mut headers = stored.headers();
         headers.extend(crate::torque::generated(repo, &headers));
-        let (blob, files) = load(repo, &headers)?;
+        let (blob, files) = load(kind, repo, &headers)?;
         let mut ix = Index {
+            kind,
             head,
             blob,
             by_path: files.iter().enumerate().map(|(i, f)| (f.path.clone(), i as u32)).collect(),
@@ -119,12 +146,14 @@ impl Index {
             posts: vec![],
             exact: Exact::default(),
             links: Links::default(),
+            entries: vec![],
         };
         let ((names, post_off, posts), syms) = rayon::join(|| ix.postings(), || ix.symbols(repo));
         (ix.names, ix.post_off, ix.posts) = (names, post_off, posts);
         ix.set_symbols(syms?);
         ix.exact = Exact::load(&ix, stored);
         ix.links = Links::load(repo, |p, h| Exact::is_current(&ix, p, h));
+        ix.entries = kind.entries(&ix);
         eprintln!("{} arquivos, {} símbolos, {} referências em {:?}", ix.files.len(), ix.syms.len(), ix.posts.len(), t.elapsed());
         Ok(ix)
     }
@@ -137,6 +166,19 @@ impl Index {
         let src = self.src(f);
         let a = f.lines[n as usize - 1] as usize;
         &src[a..lexer::line_end(src, a)]
+    }
+
+    pub fn contains(&self, path: &str) -> bool {
+        if self.by_path.contains_key(path) {
+            return true;
+        }
+        let dir = format!("{path}/");
+        let first = self.files.partition_point(|f| f.path < dir);
+        self.files.get(first).is_some_and(|f| f.path.starts_with(&dir))
+    }
+
+    pub fn located<P: AsRef<str>>(&self, path: P) -> Located<P> {
+        Located { project: self.kind.name(), path }
     }
 
     pub fn path(&self, s: &Sym) -> &str {
@@ -239,7 +281,7 @@ impl Index {
                     .enumerate()
                     .filter(|(_, f)| f.indexed)
                     .flat_map_iter(|(i, f)| {
-                        project::symbols(f, self.src(f)).into_iter().map(move |mut s| {
+                        self.kind.symbols(f, self.src(f)).into_iter().map(move |mut s| {
                             s.file = i as u32;
                             s.end = s.end.max(s.line);
                             s
@@ -281,8 +323,8 @@ impl Index {
             return Ok(vec![]);
         }
         let mut child = Command::new("ctags")
-            .args(["--options=NONE", &format!("--language-force={}", project::ctags_language()), &format!("--kinds-{}=+p", project::ctags_language()), "--fields=+neSi", "--sort=no"])
-            .args(["-I", project::ctags_ignore(), "-x", "--_xformat=%N\t%K\t%n\t%{end}\t%s\t%{signature}\t%{inherits}\t%F", "-L", "-"])
+            .args(["--options=NONE", &format!("--language-force={}", self.kind.ctags_language()), &format!("--kinds-{}=+p", self.kind.ctags_language()), "--fields=+neSi", "--sort=no"])
+            .args(["-I", self.kind.ctags_ignore(), "-x", "--_xformat=%N\t%K\t%n\t%{end}\t%s\t%{signature}\t%{inherits}\t%F", "-L", "-"])
             .current_dir(repo)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -336,9 +378,9 @@ impl Index {
     }
 }
 
-fn load(repo: &Path, headers: &[String]) -> Res<(Vec<u8>, Vec<File>)> {
+fn load(kind: Kind, repo: &Path, headers: &[String]) -> Res<(Vec<u8>, Vec<File>)> {
     let mut list = String::from_utf8_lossy(&git(repo, &["ls-files", "-z"])?).into_owned();
-    for (dir, inside) in project::vendored() {
+    for (dir, inside) in kind.vendored() {
         let Ok(more) = git(&repo.join(dir), &["ls-files", "-z", inside]) else { continue };
         for p in String::from_utf8_lossy(&more).split('\0').filter(|p| !p.is_empty()) {
             list.push('\0');
@@ -383,16 +425,18 @@ fn load(repo: &Path, headers: &[String]) -> Res<(Vec<u8>, Vec<File>)> {
             }
             let end = slot.len() - 1;
             let lines = std::iter::once(0).chain(memchr::memchr_iter(b'\n', &slot[..end]).map(|i| i as u32 + 1)).collect();
+            let arch = kind.arch_of(p);
             Some(File {
                 path: p.to_string(),
                 start,
                 len: slot.len() as u32,
                 lines,
                 lang: lang_of(p),
-                indexed: project::is_indexed(p),
-                arch: project::arch_of(p),
-                test: project::is_test(p),
-                layer: project::layer_of(p),
+                indexed: kind.is_indexed(p),
+                arch,
+                test: kind.is_test(p),
+                layer: kind.layer_of(p),
+                foreign: !arch.is_empty() && arch != kind.main_arch(),
             })
         })
         .collect();

@@ -1,10 +1,9 @@
-import { project } from '../project.ts';
 import { listing } from '../pages/folder.tsx';
 import { entitle, markPlace } from '../reader/Header.tsx';
 import { drawMap } from '../reader/map.ts';
 import { drawSide } from '../sidebar/Rail.tsx';
 import { markTiers } from '../sidebar/tree.ts';
-import { head, progress, repo, view } from '../state.ts';
+import { progress, repo, view } from '../state.ts';
 import { $, baseName } from './dom.ts';
 import { count } from './format.ts';
 import { icon, placeIcon } from './icons.tsx';
@@ -37,7 +36,7 @@ export const motion = { next: '', shown: false };
 const pageIcon = (title: string) =>
   location.pathname.startsWith('/search')
     ? icon('lens')
-    : location.pathname === `/${project.indexPage}`
+    : /^\/(bytecodes|syscalls)$/.test(location.pathname)
       ? icon('bytes')
       : location.pathname === '/run'
         ? icon('play')
@@ -49,7 +48,7 @@ export function page(
   body: Node,
   name?: string,
   top?: number,
-  trail: string = name ? `<a href="/">${project.name}</a>` : `${count(repo.files.length, 'arquivo', 'arquivos')} na revisão ${head.peek().slice(0, 12)}`,
+  trail: string = name ? '<a href="/">exodon</a>' : `${count(repo.files.length, 'arquivo', 'arquivos')} em ${Object.keys(repo.heads).join(' e ')}`,
 ) {
   $('file').hidden = $('find').hidden = true;
   view.file = null;

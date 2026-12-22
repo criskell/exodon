@@ -1,4 +1,5 @@
-import type { Dir, Entry, Named, SourceFile, Step } from './types.ts';
+import { type ProjectName, projectOf } from './project.ts';
+import type { Dir, Entry, Listed, Named, SourceFile, Step } from './types.ts';
 import { signal } from './ui/signal.ts';
 
 export interface View {
@@ -19,17 +20,23 @@ export interface View {
 
 export const view: View = { file: null, char: 7.8, gutter: 60, word: '', range: null, found: [], foundLines: null, foundNow: -1, link: null, selecting: false, origin: 0 };
 
-export const repo = {
-  files: [] as string[],
-  lower: [] as string[],
-  set: new Set<string>(),
-  dirs: null as Map<string, Dir> | null,
-  bytecodes: [] as [string, number][],
-};
+interface Repo {
+  files: string[];
+  lower: string[];
+  set: Set<string>;
+  dirs: Map<string, Dir> | null;
+  entries: Record<ProjectName, Listed>;
+  heads: Record<string, string>;
+}
+
+export const repo: Repo = { files: [], lower: [], set: new Set(), dirs: null, entries: { v8: [], linux: [] }, heads: {} };
+
+export const headOf = (path: string) => repo.heads[projectOf(path).name] ?? '';
 
 export type Order = 'weight' | 'name';
 
 export const head = signal('');
+export const here = signal<ProjectName>('v8');
 export const order = signal<Order>(localStorage.order === 'name' ? 'name' : 'weight');
 export const theme = signal(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
 export const sideOpen = signal(document.documentElement.classList.contains('side'));

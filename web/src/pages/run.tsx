@@ -172,7 +172,7 @@ function Falls({ steps, run }: { steps: Step[]; run: Run }) {
 }
 
 const nameLink = (name: string, at: Located, cls = '') =>
-  `<a data-name="${name}"${cls ? ` class="${cls}"` : ''} href="${at.path === 'src/interpreter/bytecodes.h' ? symbolURL(name) : urlOf(at.path, at.line)}">${name}</a>`;
+  `<a data-name="${name}"${cls ? ` class="${cls}"` : ''} href="${at.path === 'v8/src/interpreter/bytecodes.h' ? symbolURL(name) : urlOf(at.path, at.line)}">${name}</a>`;
 
 const linkNames = (text: string, run: Run) => escapeHTML(text).replace(/\b[A-Z][A-Za-z0-9_]*\b/g, w => (run.names[w] ? nameLink(w, run.names[w]) : w));
 

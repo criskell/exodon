@@ -113,7 +113,7 @@ function diffHTML(text: string) {
 function Row({ c, most }: { c: Change; most: number }) {
   const scale = (n: number) => `${Math.max(n ? 2 : 0, Math.round((n / most) * 48))}px`;
   return (
-    <a class={`log-row${state?.chosen === c.hash ? ' on' : ''}`} href={c.review || commitURL(c.hash)} data-hash={c.hash}>
+    <a class={`log-row${state?.chosen === c.hash ? ' on' : ''}`} href={c.review || commitURL(c.hash, c.path)} data-hash={c.hash}>
       <span class="log-top">
         <time title={DAY.format(c.time * 1000)}>{ago(c.time)}</time>
         <span class="log-size">

@@ -105,7 +105,7 @@ export const CommitCard = ({ commit }: { commit: Commit }) => (
           Gerrit
         </a>
       )}
-      <a href={commitURL(commit.hash)} target="_blank" rel="noreferrer">
+      <a href={commitURL(commit.hash, view.file?.path ?? '')} target="_blank" rel="noreferrer">
         GitHub
       </a>
     </p>

@@ -36,7 +36,7 @@ export function foldersNamed(name: string, limit: number): Choice[] {
     ? []
     : [...dirs().keys()]
         .filter(d => d && (q.includes('/') ? `/${d}`.includes(`/${q}`) : baseName(d).startsWith(q)))
-        .sort((a, b) => +b.startsWith('src') - +a.startsWith('src') || a.length - b.length)
+        .sort((a, b) => +b.startsWith('v8/src') - +a.startsWith('v8/src') || a.length - b.length)
         .slice(0, limit)
         .map(d => ({ icon: icon(FOLDER_ICONS[d] || 'folder'), href: `/${d}/`, name: `${baseName(d)}/`, note: dirName(d).slice(0, -1) }));
 }

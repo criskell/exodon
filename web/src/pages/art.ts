@@ -1,9 +1,10 @@
-import { linux } from '../project.ts';
 import { measure } from '../reader/code.ts';
+import { isProjectName, type ProjectName } from '../project.ts';
 import { repo } from '../state.ts';
 
 export const SHADES: Record<string, string[]> = { dark: ['#16306f', '#1f4bb8', '#2f6bff', '#6fa6ff', '#b8d6ff', '#f2f8ff'], light: ['#d3e0fb', '#a9c3fa', '#7ba4f8', '#4a80f6', '#1c59f5', '#0b2f94'] };
-export const solid = (() => {
+const FALLBACK_WORDS: Record<ProjectName, string> = { v8: 'Ldar Star Add Return ', linux: 'read write openat mmap clone ' };
+const build = (name: ProjectName) => {
   const TUBE = 0.2,
     SIDES = 40,
     out: number[] = [];
@@ -34,7 +35,7 @@ export const solid = (() => {
       }
     }
   };
-  if (linux)
+  if (name === 'linux')
     stroke(t => {
       const a = t * Math.PI * 2;
       return [0.3 * (Math.sin(a) + 2 * Math.sin(2 * a)), 0.3 * (Math.cos(a) - 2 * Math.cos(2 * a)), -0.3 * Math.sin(3 * a)];
@@ -48,13 +49,15 @@ export const solid = (() => {
     }, 360);
   }
   return new Float32Array(out);
-})();
+};
+const SOLIDS: Record<ProjectName, Float32Array> = { v8: build('v8'), linux: build('linux') };
 
 export function defineArt() {
   customElements.define(
     'v8-art',
     class extends HTMLElement {
       words = '';
+      shape = '';
       stop = () => {};
       connectedCallback() {
         const canvas = this.firstElementChild as HTMLCanvasElement,
@@ -75,7 +78,10 @@ export function defineArt() {
           ty = 0,
           gx = 0,
           gy = 0;
-        const text = () => (repo.bytecodes.length ? `${repo.bytecodes.map(b => b[0].replace(/^sys_/, '')).join(' ')} ` : linux ? 'read write openat mmap clone ' : 'Ldar Star Add Return ');
+        const text = (name: ProjectName) => {
+          const list = repo.entries[name];
+          return list.length ? `${list.map(b => b[0].replace(/^sys_/, '')).join(' ')} ` : FALLBACK_WORDS[name];
+        };
         const draw = (ms: number) => {
           raf = seen && !still ? requestAnimationFrame(draw) : 0;
           if (ms - last < 32 && !still) return;
@@ -90,6 +96,13 @@ export function defineArt() {
             cb = Math.cos(b),
             sb = Math.sin(b),
             k = Math.min(W / 4.2, H / 2.7) * 4;
+          const shape = this.dataset.shape ?? '',
+            name: ProjectName = isProjectName(shape) ? shape : 'v8',
+            solid = SOLIDS[name];
+          if (this.shape !== this.dataset.shape) {
+            this.shape = this.dataset.shape ?? '';
+            this.words = '';
+          }
           depth.fill(-9);
           light.fill(-1);
           for (let i = 0; i < solid.length; i += 6) {
@@ -115,7 +128,7 @@ export function defineArt() {
           }
           g.clearRect(0, 0, W, H);
           const shades = SHADES[document.documentElement.dataset.theme ?? 'dark'],
-            words = (this.words ||= text()),
+            words = (this.words ||= text(name)),
             shift = still ? 0 : (s * 2) | 0;
           for (let r = 0; r < rows; r++) {
             for (let c = 0; c < cols;) {

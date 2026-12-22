@@ -229,7 +229,7 @@ const TIPS = (sample: string): [text: string, what: string, key?: string][] => [
   [`${sample}@`, 'funções e classes do arquivo'],
   [':', 'linha no último arquivo', ':'],
   ['@', 'função no último arquivo', '@'],
-  ['src/heap/', 'abre uma pasta'],
+  ['v8/src/heap/', 'abre uma pasta'],
 ];
 
 const Start = ({ list, sample }: { list: string[]; sample: string }) => (
@@ -323,7 +323,7 @@ export async function runSearch(keep?: number) {
         list={recent()
           .filter(x => repo.set.has(x))
           .slice(0, 12)}
-        sample={baseName(lastFile() || 'src/heap/heap.cc')}
+        sample={baseName(lastFile() || 'v8/src/heap/heap.cc')}
       />,
     );
   const place = p.re || typed.typed ? null : locator(q),

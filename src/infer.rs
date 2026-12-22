@@ -1,7 +1,6 @@
 use crate::exact::{Answer, is_word, word_at};
 use crate::index::{Index, last_scope};
 use crate::macros::{self, Spot};
-use crate::project;
 use crate::search::Where;
 use rustc_hash::FxHashMap;
 
@@ -208,7 +207,7 @@ fn vote(ix: &Index, w: &Where, file: u32, how: Access, called: bool, owner: &[u8
         }
         if let Some((to, _)) = best {
             let target = &ix.files[to.0 as usize];
-            if from.foreign() && target.arch == project::main_arch() {
+            if from.foreign() && target.arch == ix.kind.main_arch() {
                 return None;
             }
             let written = |to: Spot| word_at(ix.src(&ix.files[to.0 as usize]), to.1) == w.name.as_bytes();

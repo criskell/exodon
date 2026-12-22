@@ -1,4 +1,4 @@
-import { linux } from '../project.ts';
+import { underKeys } from '../project.ts';
 import { LINUX_ESSENTIALS } from './linux.ts';
 
 const V8_ESSENTIALS: Record<string, [name: string, what: string][]> = {
@@ -192,4 +192,4 @@ const V8_ESSENTIALS: Record<string, [name: string, what: string][]> = {
   ],
 };
 
-export const ESSENTIALS = linux ? LINUX_ESSENTIALS : V8_ESSENTIALS;
+export const ESSENTIALS = { ...underKeys('v8', V8_ESSENTIALS), ...underKeys('linux', LINUX_ESSENTIALS) };

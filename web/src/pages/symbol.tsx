@@ -1,5 +1,5 @@
-import { project } from '../project.ts';
-import { TIERS } from '../data/stages.ts';
+import { inner, projectOf } from '../project.ts';
+import { tiersFor } from '../data/stages.ts';
 import { getJSON } from '../model/api.ts';
 import { loaded } from '../model/source.ts';
 import { Excerpt } from '../reader/Excerpt.tsx';
@@ -65,7 +65,7 @@ const SymbolPage = ({ name, found, all, steps, shown, others, layers, files, lin
     <Origin from={from} />
     <h1 class="quiet">{name}</h1>
     <Lead name={name} found={found} files={files} />
-    {steps.length > 0 && <div class="steps">{steps.map(([x, file]) => file && <Excerpt file={file} line={x.line} most={28} title={x.label} note={TIERS[x.label] || x.note} />)}</div>}
+    {steps.length > 0 && <div class="steps">{steps.map(([x, file]) => file && <Excerpt file={file} line={x.line} most={28} title={x.label} note={tiersFor(x.path)[x.label] || x.note} />)}</div>}
     {shown.map(([d, file]) => file && <Excerpt file={file} line={d.line} most={28} end={d.end} title={scopeOf(d) || d.kind} />)}
     {others.length > 0 && (
       <>
@@ -119,12 +119,12 @@ export async function symbol(name: string, at: Params, top?: number) {
       <>
         <Origin from={at} />
         <h1>{name}</h1>
-        <p>Este nome não aparece no código do {project.title}.</p>
+        <p>Este nome não aparece no código do V8 nem no do Linux.</p>
       </>,
       name,
     );
   const all = localStorage.everywhere === '1';
-  const mine = (x: { arch: string; path: string; test?: boolean }) => all || ((!x.arch || x.arch === 'x64') && !x.test && !x.path.startsWith('test/'));
+  const mine = (x: { arch: string; path: string; test?: boolean }) => all || ((!x.arch || x.arch === projectOf(x.path).mainArch) && !x.test && !inner(x.path).startsWith('test/'));
   const steps = found.trail ? found.trail.steps.filter(x => all || !FOREIGN.test(x.note)) : [];
   const defs = found.defs.filter(mine).filter(d => !steps.some(x => x.path === d.path && x.line === d.line));
   const real = defs.filter(d => !d.decl),
@@ -157,6 +157,6 @@ export async function symbol(name: string, at: Params, top?: number) {
       top,
     );
     const code = name.replace(/^(Visit|k)(?=[A-Z])/, '');
-    if (repo.bytecodes.some(b => b[0] === code)) markTiers(code);
+    if (repo.entries.v8.some(b => b[0] === code)) markTiers(code);
   });
 }

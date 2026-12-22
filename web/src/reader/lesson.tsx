@@ -17,7 +17,7 @@ const CPP_FILE = /\.(cc|cpp|cxx|c|h|hh|hpp|inc)$/;
 
 const isTorque = (path: string) => path.endsWith('.tq');
 
-export const teaches = (path: string) => isTorque(path) || CPP_FILE.test(path) || path.startsWith('third_party/libc++/');
+export const teaches = (path: string) => isTorque(path) || CPP_FILE.test(path) || path.startsWith('v8/third_party/libc++/');
 
 export const lessonOf = (path: string, word: string): Lesson | undefined => (isTorque(path) ? TORQUE[word] : LESSONS[word]);
 

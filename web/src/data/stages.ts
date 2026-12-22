@@ -1,4 +1,4 @@
-import { linux } from '../project.ts';
+import { type ProjectName, underKeys, projectOf, under } from '../project.ts';
 import { LINUX_FAMILIES, LINUX_JOURNEYS, LINUX_KNOWN_AS, LINUX_RAIL, LINUX_SECTIONS, LINUX_STAGES, LINUX_TIERS } from './linux.ts';
 
 const V8_STAGES: [name: string, what: string, files: string[]][] = [
@@ -103,10 +103,17 @@ const V8_RAIL: [icon: string, label: string, dir: string][] = [
   ['heap', 'Heap', 'src/heap'],
 ];
 
-export const STAGES = linux ? LINUX_STAGES : V8_STAGES;
-export const FAMILIES = linux ? LINUX_FAMILIES : V8_FAMILIES;
-export const KNOWN_AS = linux ? LINUX_KNOWN_AS : V8_KNOWN_AS;
-export const JOURNEYS = linux ? LINUX_JOURNEYS : V8_JOURNEYS;
-export const TIERS = linux ? LINUX_TIERS : V8_TIERS;
-export const SECTIONS = linux ? LINUX_SECTIONS : V8_SECTIONS;
-export const RAIL = linux ? LINUX_RAIL : V8_RAIL;
+const stages = (name: ProjectName, list: [string, string, string[]][]): [string, string, string[]][] => list.map(([a, b, files]) => [a, b, files.map(f => under(name, f))]);
+const rail = (name: ProjectName, list: [string, string, string][]): [string, string, string][] => list.map(([a, b, dir]) => [a, b, under(name, dir)]);
+
+export const STAGES_OF: Record<ProjectName, [name: string, what: string, files: string[]][]> = { v8: stages('v8', V8_STAGES), linux: stages('linux', LINUX_STAGES) };
+export const STAGES = [...STAGES_OF.v8, ...STAGES_OF.linux];
+export const FAMILIES_OF: Record<ProjectName, [name: string, test: RegExp][]> = { v8: V8_FAMILIES, linux: LINUX_FAMILIES };
+export const KNOWN_AS: Record<string, string> = { ...underKeys('v8', V8_KNOWN_AS), ...underKeys('linux', LINUX_KNOWN_AS), v8: 'o motor de JavaScript', linux: 'o kernel' };
+export type Journey = [code: string, name: string, project: ProjectName];
+const journeys = (project: ProjectName, list: [string, string][]): Journey[] => list.map(([code, name]) => [code, name, project]);
+export const JOURNEYS: Journey[] = [...journeys('v8', V8_JOURNEYS), ...journeys('linux', LINUX_JOURNEYS)];
+export const TIERS_OF: Record<ProjectName, Record<string, string>> = { v8: V8_TIERS, linux: LINUX_TIERS };
+export const tiersFor = (path: string) => TIERS_OF[projectOf(path).name];
+export const SECTIONS = [...V8_SECTIONS, ...LINUX_SECTIONS];
+export const RAIL_OF: Record<ProjectName, [icon: string, label: string, dir: string][]> = { v8: rail('v8', V8_RAIL), linux: rail('linux', LINUX_RAIL) };

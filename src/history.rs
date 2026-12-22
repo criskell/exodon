@@ -1,8 +1,8 @@
-use crate::index::{Res, git};
+use crate::index::{Located, Res, git};
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Serialize, Default)]
 pub struct Commit {
@@ -22,21 +22,22 @@ pub struct Blame {
 
 type Lines = Arc<Vec<(u32, String)>>;
 
-struct History {
+pub struct History {
     repo: PathBuf,
+    project: &'static str,
     files: Mutex<FxHashMap<(String, u64), Lines>>,
     commits: Mutex<FxHashMap<String, Commit>>,
     whole: Mutex<()>,
     waiting: Mutex<rustc_hash::FxHashSet<(String, u64)>>,
 }
 
-static HISTORY: OnceLock<History> = OnceLock::new();
-
 const MAX_FILES: usize = 300;
 const MAX_RANGE: u32 = 400;
 
-pub fn start(repo: PathBuf) {
-    let _ = HISTORY.set(History { repo, files: Mutex::default(), commits: Mutex::default(), whole: Mutex::default(), waiting: Mutex::default() });
+impl History {
+    pub fn new(repo: PathBuf, project: &'static str) -> Arc<History> {
+        Arc::new(History { repo, project, files: Mutex::default(), commits: Mutex::default(), whole: Mutex::default(), waiting: Mutex::default() })
+    }
 }
 
 fn parse(out: &[u8], commits: &mut FxHashMap<String, Commit>) -> Vec<(u32, String)> {
@@ -104,15 +105,14 @@ fn reviews(h: &History, hashes: &[String]) {
     }
 }
 
-fn read_whole(path: String, hash: u64) {
+fn read_whole(h: Arc<History>, path: String, hash: u64) {
     std::thread::spawn(move || {
-        let Some(h) = HISTORY.get() else { return };
         let _one = h.whole.lock().unwrap();
         let key = (path.clone(), hash);
         if h.files.lock().unwrap().contains_key(&key) {
             return;
         }
-        if let Ok(lines) = blame(h, &path, None) {
+        if let Ok(lines) = blame(&h, &path, None) {
             let mut files = h.files.lock().unwrap();
             if files.len() >= MAX_FILES {
                 files.clear();
@@ -123,8 +123,7 @@ fn read_whole(path: String, hash: u64) {
     });
 }
 
-pub fn lines(path: &str, hash: u64, from: u32, to: u32) -> Res<Blame> {
-    let h = HISTORY.get().ok_or("histórico indisponível")?;
+pub fn lines(h: &Arc<History>, path: &str, hash: u64, from: u32, to: u32) -> Res<Blame> {
     let (from, to) = (from.max(1), to.max(from).min(from + MAX_RANGE));
     let key = (path.to_string(), hash);
     let cached = h.files.lock().unwrap().get(&key).cloned();
@@ -132,7 +131,7 @@ pub fn lines(path: &str, hash: u64, from: u32, to: u32) -> Res<Blame> {
         Some(all) => (all.iter().filter(|l| l.0 >= from && l.0 <= to).cloned().collect(), true),
         None => {
             if h.waiting.lock().unwrap().insert(key.clone()) {
-                read_whole(path.to_string(), hash);
+                read_whole(h.clone(), path.to_string(), hash);
             }
             (blame(h, path, Some((from, to)))?, false)
         }
@@ -186,21 +185,20 @@ pub struct Change {
     pub commit: Commit,
     pub added: u32,
     pub removed: u32,
-    pub path: String,
+    pub path: Located<String>,
 }
 
 const MAX_LOG: usize = 100;
 const MAX_DIFF: usize = 2 << 20;
 
-pub fn log(path: &str, skip: usize) -> Res<Vec<Change>> {
-    let h = HISTORY.get().ok_or("histórico indisponível")?;
+pub fn log(h: &History, path: &str, skip: usize) -> Res<Vec<Change>> {
     let skip = skip.to_string();
     let count = MAX_LOG.to_string();
     let out = git(&h.repo, &["log", "--follow", "--numstat", "-n", &count, "--skip", &skip, "--format=%x1e%H%x1f%an%x1f%ct%x1f%s%x1f%(trailers:key=Reviewed-on,valueonly,separator=)", "--", path])?;
-    Ok(read_log(&String::from_utf8_lossy(&out), path))
+    Ok(read_log(&String::from_utf8_lossy(&out), path, h.project))
 }
 
-fn read_log(text: &str, path: &str) -> Vec<Change> {
+fn read_log(text: &str, path: &str, project: &'static str) -> Vec<Change> {
     text.split('\x1e')
         .filter_map(|entry| {
             let mut lines = entry.lines();
@@ -210,14 +208,14 @@ fn read_log(text: &str, path: &str) -> Vec<Change> {
                 commit: Commit { hash: hash.into(), author: author.into(), time: time.parse().unwrap_or(0), summary: summary.into(), review: review.trim().into() },
                 added: 0,
                 removed: 0,
-                path: path.into(),
+                path: Located { project, path: path.into() },
             };
             for stat in lines.filter(|l| !l.trim().is_empty()) {
                 let mut parts = stat.splitn(3, '\t');
                 change.added += parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
                 change.removed += parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
                 if let Some(p) = parts.next() {
-                    change.path = renamed(p);
+                    change.path.path = renamed(p);
                 }
             }
             Some(change)
@@ -242,8 +240,7 @@ fn is_hash(hash: &str) -> bool {
     (7..=40).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-pub fn at(path: &str, rev: &str) -> Res<Vec<u8>> {
-    let h = HISTORY.get().ok_or("histórico indisponível")?;
+pub fn at(h: &History, path: &str, rev: &str) -> Res<Vec<u8>> {
     if !is_hash(rev) || path.starts_with('-') || path.contains("..") {
         return Err("versão inválida".into());
     }
@@ -254,8 +251,7 @@ pub fn at(path: &str, rev: &str) -> Res<Vec<u8>> {
     Ok(out)
 }
 
-pub fn diff(path: &str, hash: &str) -> Res<String> {
-    let h = HISTORY.get().ok_or("histórico indisponível")?;
+pub fn diff(h: &History, path: &str, hash: &str) -> Res<String> {
     if !is_hash(hash) {
         return Err("commit inválido".into());
     }
@@ -275,11 +271,11 @@ mod log_tests {
     #[test]
     fn a_log_entry_carries_its_stats_and_review() {
         let text = "\x1eabc123\x1fAda\x1f1700000000\x1f[maglev] Fix it\x1fhttps://chromium-review.googlesource.com/c/v8/v8/+/1\n\n10\t2\tsrc/maglev/a.cc\n\x1edef456\x1fBob\x1f1690000000\x1fMove\x1f\n\n1\t1\tsrc/{old => maglev}/a.cc\n";
-        let log = read_log(text, "src/maglev/a.cc");
+        let log = read_log(text, "src/maglev/a.cc", "v8");
         assert_eq!(log.len(), 2);
         assert_eq!((log[0].added, log[0].removed), (10, 2));
         assert!(log[0].commit.review.ends_with("/+/1"));
-        assert_eq!(log[1].path, "src/maglev/a.cc");
+        assert_eq!(log[1].path.path(), "src/maglev/a.cc");
         assert_eq!(log[1].commit.review, "");
     }
 }

@@ -1,3 +1,4 @@
+import { inner } from '../project.ts';
 import { getJSON } from '../model/api.ts';
 import { go } from '../router.tsx';
 import { view } from '../state.ts';
@@ -70,7 +71,7 @@ const expandable = (row: Row) => !recursive(row) && (state!.dir === 'down' || ro
 
 function hidden(row: Row) {
   const s = state!;
-  if (s.hideTests && row.edge.fun.path.startsWith('test/')) return true;
+  if (s.hideTests && inner(row.edge.fun.path).startsWith('test/')) return true;
   if (s.hideValue && row.edge.how === 'value') return true;
   if (row.depth === 0 && s.filter) {
     const q = s.filter.toLowerCase(),

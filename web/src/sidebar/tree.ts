@@ -21,7 +21,7 @@ export interface Item extends Family {
   edge?: boolean;
 }
 
-export const opened = new Set<string>(JSON.parse(sessionStorage.opened || '["src"]'));
+export const opened = new Set<string>(JSON.parse(sessionStorage.opened || '["v8", "v8/src"]'));
 
 export const ROW = 30;
 export const CHEVRON = '<svg class="chevron" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
@@ -29,7 +29,7 @@ export function markOf(x: Item) {
   const { name, steps } = marked.peek(),
     mine = steps.filter(m => (x.dir ? within(m.path, x.path) : x.files.some(f => f[1] === m.path)));
   const m = mine.find(m => m.label !== 'Declaração' && m.label !== 'Emissão') || mine[0];
-  return m && (!x.dir || (x.path !== 'src' && !opened.has(x.path))) ? `<a class="mark" href="${urlOf(m.path, m.line)}" title="${escapeHTML(name)}, ${escapeHTML(m.label)}">${m.line}</a>` : '';
+  return m && (!x.dir || (x.path !== 'v8/src' && !opened.has(x.path))) ? `<a class="mark" href="${urlOf(m.path, m.line)}" title="${escapeHTML(name)}, ${escapeHTML(m.label)}">${m.line}</a>` : '';
 }
 const essentialOf = (x: Item) => (x.essential ? x.files.map(f => essentials.get(f[1])).find(Boolean) : undefined);
 
@@ -100,13 +100,13 @@ export function drawTree() {
     const d = all.get(path);
     if (!d) return;
     const first = (name: string) => (a: string, b: string) => +(b === name) - +(a === name);
-    const dirs = depth ? d.dirs : [...d.dirs].sort((a, b) => first('src')(a, b) || first('include')(a, b));
+    const dirs = path === 'v8' ? [...d.dirs].sort((a, b) => first('v8/src')(a, b) || first('v8/include')(a, b)) : d.dirs;
     const sub = (x: string, deep: number) => folder(x, baseName(x), deep, () => walk(x, deep + 1));
-    if (path === 'src') {
+    if (path === 'v8/src') {
       const left = new Set(dirs);
       for (const [label, names] of [...SECTIONS, ['Infraestrutura', null] as const]) {
         items.push({ section: true, label, depth, path: '', files: [], parent: -1 });
-        for (const x of names ? names.map(n => `src/${n}`).filter(x => left.has(x) || (x === LIFTED && all.has(x))) : [...left]) {
+        for (const x of names ? names.map(n => `v8/src/${n}`).filter(x => left.has(x) || (x === LIFTED && all.has(x))) : [...left]) {
           left.delete(x);
           sub(x, depth);
         }
@@ -118,7 +118,7 @@ export function drawTree() {
       const path = x.files.some(f => f[1] === at.peek()) ? at.peek() : x.path;
       items.push({ ...x, path, depth, parent: -1, edge: x.essential && list[i + 1] && !list[i + 1].essential });
     });
-    if (path !== 'src') for (const x of dirs) if (late(x)) sub(x, depth);
+    if (path !== 'v8/src') for (const x of dirs) if (late(x)) sub(x, depth);
   };
   walk('', 0);
   const last: number[] = [];

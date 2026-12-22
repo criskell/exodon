@@ -1,6 +1,6 @@
-import { linux, project } from '../project.ts';
+import { PROJECTS, type ProjectName } from '../project.ts';
 import { booted } from '../boot.ts';
-import { JOURNEYS, STAGES, TIERS } from '../data/stages.ts';
+import { JOURNEYS, STAGES, TIERS_OF } from '../data/stages.ts';
 import { getJSON } from '../model/api.ts';
 import { loaded } from '../model/source.ts';
 import { Excerpt } from '../reader/Excerpt.tsx';
@@ -11,8 +11,12 @@ import { $, baseName, dirName, urlOf } from '../ui/dom.ts';
 import { symbolURL } from '../ui/format.ts';
 import { page, swap } from '../ui/page.ts';
 
+const projectOfJourney = (name: string): ProjectName => JOURNEYS.find(j => j[1] === name)?.[2] ?? 'v8';
+
 export async function journey(name: string): Promise<Node> {
   const s = await getJSON<SymbolInfo>('symbol', { name });
+  const linux = projectOfJourney(name) === 'linux',
+    TIERS = TIERS_OF[linux ? 'linux' : 'v8'];
   const steps = (s.trail?.steps || []).filter(x => x.label in TIERS).slice(linux ? 0 : 2);
   const files = await Promise.all(steps.map(x => loaded(x.path)));
   return (
@@ -37,7 +41,10 @@ async function pick(name: string, button: HTMLElement) {
     if (stale(visit) || sessionStorage.journey !== name) return;
     $('journey')?.replaceChildren(body);
     markTiers(name);
-    $('expression')!.textContent = button.firstChild!.textContent;
+    const project = projectOfJourney(name);
+    $('expression')?.replaceChildren(button.querySelector('strong')?.textContent ?? '');
+    $('who')?.replaceChildren(PROJECTS[project].title);
+    $('hero')?.querySelector('v8-art')?.setAttribute('data-shape', project);
     for (const x of document.querySelectorAll('[data-journey]')) x.setAttribute('aria-pressed', String(x === button));
   }, 'journey');
 }
@@ -45,22 +52,18 @@ async function pick(name: string, button: HTMLElement) {
 const Home = ({ code, name, body }: { code: string; name: string; body: Node }) => (
   <>
     <section id="hero">
-      <v8-art aria-hidden="true">
+      <v8-art aria-hidden="true" data-shape={projectOfJourney(name)}>
         <canvas />
       </v8-art>
       <h1>
-        O que o {project.title}
+        O que o <span id="who">{PROJECTS[projectOfJourney(name)].title}</span>
         <br />
         faz com
         <br />
         <span id="expression">{code}</span>
         <i class="caret" />
       </h1>
-      <p class="lead">
-        {linux
-          ? 'Uma chamada de sistema atravessa várias camadas do kernel. Escolha uma e leia o trecho real de cada uma delas.'
-          : 'Quanto mais o código roda, mais compiladores entram em cena. Escolha uma expressão e leia o trecho real de cada um deles.'}
-      </p>
+      <p class="lead">Uma expressão de JavaScript passa pelos compiladores do V8, e uma chamada de sistema atravessa as camadas do Linux. Escolha uma e leia o trecho real de cada etapa.</p>
       <ul id="menu">
         {JOURNEYS.map(([js, n]) => (
           <li>

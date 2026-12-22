@@ -1,8 +1,7 @@
 use crate::exact::{Answer, is_word, word_at};
-use crate::index::{Index, Sym, base_names, last_scope};
+use crate::index::{Index, Located, Sym, base_names, last_scope};
 use crate::infer::{Guess, infer};
 use crate::macros;
-use crate::project;
 use crate::torque;
 use rayon::prelude::*;
 use regex::bytes::RegexBuilder;
@@ -10,7 +9,7 @@ use rustc_hash::FxHashSet;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct Where {
     pub name: String,
@@ -43,7 +42,7 @@ pub fn spots(line: &[u8], w: &Where) -> Vec<usize> {
 
 #[derive(Serialize)]
 pub struct Use<'a> {
-    path: &'a str,
+    path: Located<&'a str>,
     line: u32,
     col: usize,
     within: &'a str,
@@ -91,7 +90,7 @@ pub fn exact_uses<'a>(ix: &'a Index, w: &Where) -> Option<Refs<'a>> {
         let line = f.line_at(offset);
         let within = ix.file_syms(file).iter().filter(|s| s.line <= line && line <= s.end && s.end > s.line && !s.sig.is_empty()).max_by_key(|s| s.line);
         let text = String::from_utf8_lossy(ix.line(f, line).trim_ascii()).chars().take(MAX_TEXT).collect();
-        Use { path, line, col: offset - f.lines[line as usize - 1] as usize, within: within.map_or("", |s| &*s.name), text, how: access(ix.src(f), offset) }
+        Use { path: ix.located(path), line, col: offset - f.lines[line as usize - 1] as usize, within: within.map_or("", |s| &*s.name), text, how: access(ix.src(f), offset) }
     };
     let all: Vec<(&str, usize)> = ix.exact.uses_of(id).filter(|u| ix.by_path.contains_key(u.0)).collect();
     let writes = all.iter().filter(|u| access(ix.src(&ix.files[ix.by_path[u.0] as usize]), u.1) == "write").count();
@@ -292,7 +291,7 @@ fn implementation<'a>(ix: &'a Index, w: &Where) -> Option<&'a Sym> {
     if w.qual.is_empty() {
         return None;
     }
-    let names = project::aliases(&w.name, &w.qual);
+    let names = ix.kind.aliases(&w.name, &w.qual);
     let known = |s: &&Sym| names.iter().any(|(name, kind)| *name == *s.name && s.kind.contains(kind));
     rank(ix, w).into_iter().find(known).filter(|s| !ix.files[s.file as usize].test)
 }
@@ -321,7 +320,7 @@ pub fn rank<'a>(ix: &'a Index, w: &Where) -> Vec<&'a Sym> {
     }
     let torque = w.path.ends_with(".tq");
     let public = w.path.starts_with("include/") || w.path.starts_with("src/api/");
-    let from_arch = project::arch_of(&w.path);
+    let from_arch = ix.kind.arch_of(&w.path);
     let dir = w.path.rfind('/').map_or("", |d| &w.path[..d + 1]);
     let score = |s: &Sym| {
         let f = &ix.files[s.file as usize];
@@ -336,7 +335,7 @@ pub fn rank<'a>(ix: &'a Index, w: &Where) -> Vec<&'a Sym> {
         if !w.path.is_empty() {
             n += match () {
                 _ if f.path == w.path => 30,
-                _ if project::stem(&f.path) == project::stem(&w.path) => 20,
+                _ if ix.kind.stem(&f.path) == ix.kind.stem(&w.path) => 20,
                 _ => 0,
             };
             if f.path.starts_with(dir) {
@@ -358,14 +357,14 @@ pub fn rank<'a>(ix: &'a Index, w: &Where) -> Vec<&'a Sym> {
         if f.foreign() && f.arch != from_arch {
             n -= 60;
         }
-        if f.test && !project::is_test(&w.path) {
+        if f.test && !ix.kind.is_test(&w.path) {
             n -= 80;
         }
         n
     };
     let mut found: Vec<(&Sym, i32)> = vec![];
     let bonus = if w.qual.is_empty() { -20 } else { 200 };
-    for (name, kind) in project::aliases(&w.name, &w.qual) {
+    for (name, kind) in ix.kind.aliases(&w.name, &w.qual) {
         found.extend(ix.defs_of(&name).filter(|s| s.kind.contains(kind)).map(|s| (s, score(s) + bonus)));
     }
     for s in ix.defs_of(&w.name) {
@@ -563,7 +562,7 @@ pub fn symbols<'a>(ix: &'a Index, q: &str, limit: usize) -> Vec<&'a Sym> {
     if best < WEAK {
         hits.extend(by_typo(ix, &words.concat()));
     }
-    for (i, name) in project::concept(&words.join(" ")).iter().enumerate() {
+    for (i, name) in ix.kind.concept(&words.join(" ")).iter().enumerate() {
         let known = ix.defs_of(name).filter(|s| s.is_type() && !ix.files[s.file as usize].test).max_by_key(|s| weight(ix, s));
         hits.extend(known.map(|s| (CONCEPT - i as i32, s)));
     }
@@ -597,7 +596,7 @@ fn by_name<'a>(ix: &'a Index, q: &str, limit: usize) -> Vec<(i32, &'a Sym)> {
     names.iter().flat_map(best).collect()
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct Query {
     pub q: String,
@@ -696,18 +695,29 @@ impl Filter<'_> {
 
 #[derive(Serialize)]
 pub struct FileHits<'a> {
-    path: &'a str,
+    path: Located<&'a str>,
     layer: &'a str,
     arch: &'a str,
     test: bool,
     hits: Vec<(u32, usize, usize, String)>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 pub struct Hits<'a> {
     total: usize,
     shown: usize,
     files: Vec<FileHits<'a>>,
+}
+
+impl<'a> Hits<'a> {
+    pub fn merge(parts: impl IntoIterator<Item = Hits<'a>>) -> Hits<'a> {
+        parts.into_iter().fold(Hits::default(), |mut all, part| {
+            all.total += part.total;
+            all.shown += part.shown;
+            all.files.extend(part.files);
+            all
+        })
+    }
 }
 
 const MAX_HITS: usize = 3000;
@@ -739,7 +749,7 @@ fn present<'a>(ix: &'a Index, mut found: Vec<(usize, Vec<(usize, usize)>)>) -> H
             })
             .collect();
         shown += hits.len();
-        files.push(FileHits { path: &f.path, layer: &f.layer, arch: f.arch, test: f.test, hits });
+        files.push(FileHits { path: ix.located(&f.path), layer: &f.layer, arch: f.arch, test: f.test, hits });
     }
     Hits { total, shown, files }
 }
@@ -816,7 +826,7 @@ pub fn text<'a>(ix: &'a Index, q: &Query) -> Result<Hits<'a>, String> {
     let not_files = t.not_files.iter().map(path_re).collect::<Result<Vec<_>, _>>()?;
     let anywhere = !files.is_empty() || !t.exts.is_empty();
     let wanted = |path: &str, test: bool| {
-        (if anywhere { q.tests || !test } else { q.tests || project::is_source(path) })
+        (if anywhere { q.tests || !test } else { q.tests || ix.kind.is_source(path) })
             && path.contains(&q.path)
             && files.iter().all(|r| r.is_match(path.as_bytes()))
             && !not_files.iter().any(|r| r.is_match(path.as_bytes()))

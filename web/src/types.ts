@@ -1,3 +1,4 @@
+import type { ProjectName } from './project.ts';
 export type Pair = [label: string, path: string];
 
 export interface Sym {
@@ -187,10 +188,13 @@ export interface Symbol {
   refs: Hits;
 }
 
-export interface Boot {
+export type Listed = [name: string, line: number][];
+
+export interface BootProject {
+  name: ProjectName;
   head: string;
   files: string[];
-  bytecodes: [name: string, line: number][];
+  entries: Listed;
 }
 
 export interface Spot {

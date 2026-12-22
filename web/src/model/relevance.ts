@@ -1,3 +1,4 @@
+import { inner } from '../project.ts';
 import { ESSENTIALS } from '../data/essentials.ts';
 import { drawListing, listing } from '../pages/folder.tsx';
 import { drawTree, opened } from '../sidebar/tree.ts';
@@ -36,7 +37,7 @@ export function weigh(dir: string): Promise<void> {
   const known = weighing.get(dir);
   if (known) return known;
   const files = repo.dirs?.get(dir)?.files;
-  if (!files || !/^(src|include)(\/|$)/.test(dir)) return Promise.resolve();
+  if (!files || !/^v8\/(src|include)(\/|$)/.test(dir)) return Promise.resolve();
   const names = files.map(baseName),
     uses = new Map<string, number>(),
     bodies = new Map<string, number>();
@@ -45,9 +46,9 @@ export function weigh(dir: string): Promise<void> {
   const work = Promise.all([
     gather(
       names,
-      start => getJSON<Hits>('search', { q: `#include "${plain(`${dir}/${start}`)}[^/"]*"`, re: true, case: true }),
+      start => getJSON<Hits>('search', { q: `#include "${plain(`${inner(dir)}/${start}`)}[^/"]*"`, re: true, case: true, path: 'v8' }),
       r => {
-        for (const f of r.files) for (const h of f.hits) add(uses, /"([^"]+)"/.exec(h[3])?.[1] || '', 1);
+        for (const f of r.files) for (const h of f.hits) add(uses, `v8/${/"([^"]+)"/.exec(h[3])?.[1] || ''}`, 1);
       },
     ),
     gather(

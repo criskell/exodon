@@ -10,8 +10,39 @@
     return r.json();
   }
 
+  // src/project.ts
+  var PROJECTS = {
+    v8: { name: "v8", title: "V8", github: "v8/v8", mainArch: "x64", indexPage: "bytecodes", indexTitle: "Bytecodes" },
+    linux: { name: "linux", title: "Linux", github: "torvalds/linux", mainArch: "x86", indexPage: "syscalls", indexTitle: "Syscalls" }
+  };
+  var NAMES = ["v8", "linux"];
+  var PAGE_OWNERS = /* @__PURE__ */ new Map([
+    ["bytecodes", "v8"],
+    ["run", "v8"],
+    ["lab", "v8"],
+    ["syscalls", "linux"]
+  ]);
+  var isProjectName = (name) => NAMES.some((known3) => known3 === name);
+  var firstPart = (path) => path.split("/", 1)[0];
+  var projectOf = (path) => {
+    const name = firstPart(path);
+    return isProjectName(name) ? PROJECTS[name] : PROJECTS.v8;
+  };
+  var inner = (path) => isProjectName(firstPart(path)) ? path.slice(firstPart(path).length + 1) : path;
+  var under = (name, path) => `${name}/${path}`;
+  function underKeys(name, record) {
+    return Object.fromEntries(Object.entries(record).map(([k, v]) => [under(name, k), v]));
+  }
+  var projectAt = (path) => {
+    const owner = PAGE_OWNERS.get(path);
+    return owner ? PROJECTS[owner] : projectOf(path);
+  };
+  var current = () => projectAt(decodeURIComponent(location.pathname).slice(1));
+  var headToken = (heads) => Object.entries(heads).map(([name, hash]) => `${name}@${hash}`).join(" ");
+  var commitURL = (hash, path) => `https://github.com/${projectOf(path).github}/commit/${hash}`;
+
   // src/ui/signal.ts
-  var current = null;
+  var current2 = null;
   var depth = 0;
   var pending = /* @__PURE__ */ new Set();
   var Signal = class {
@@ -21,9 +52,9 @@
       this.#value = value;
     }
     get value() {
-      if (current) {
-        this.#subscribers.add(current);
-        current.deps.add(this.#subscribers);
+      if (current2) {
+        this.#subscribers.add(current2);
+        current2.deps.add(this.#subscribers);
       }
       return this.#value;
     }
@@ -52,12 +83,12 @@
       deps: /* @__PURE__ */ new Set(),
       run() {
         forget(e);
-        const outer = current;
-        current = e;
+        const outer = current2;
+        current2 = e;
         try {
           fn(stop);
         } finally {
-          current = outer;
+          current2 = outer;
         }
       }
     };
@@ -66,12 +97,12 @@
     return stop;
   }
   function untrack(fn) {
-    const outer = current;
-    current = null;
+    const outer = current2;
+    current2 = null;
     try {
       return fn();
     } finally {
-      current = outer;
+      current2 = outer;
     }
   }
   function watch(source, react) {
@@ -97,14 +128,10 @@
 
   // src/state.ts
   var view = { file: null, char: 7.8, gutter: 60, word: "", range: null, found: [], foundLines: null, foundNow: -1, link: null, selecting: false, origin: 0 };
-  var repo = {
-    files: [],
-    lower: [],
-    set: /* @__PURE__ */ new Set(),
-    dirs: null,
-    bytecodes: []
-  };
+  var repo = { files: [], lower: [], set: /* @__PURE__ */ new Set(), dirs: null, entries: { v8: [], linux: [] }, heads: {} };
+  var headOf = (path) => repo.heads[projectOf(path).name] ?? "";
   var head = signal("");
+  var here = signal("v8");
   var order = signal(localStorage.order === "name" ? "name" : "weight");
   var theme = signal(document.documentElement.dataset.theme === "light" ? "light" : "dark");
   var sideOpen = signal(document.documentElement.classList.contains("side"));
@@ -137,7 +164,7 @@
   var urlOf = (path, line) => `/${path.split("/").map(encodeURIComponent).join("/")}${line ? `#L${line}` : ""}`;
 
   // src/model/files.ts
-  var LIFTED = "src/compiler/turboshaft";
+  var LIFTED = "v8/src/compiler/turboshaft";
   var inside = (path, dir) => path === dir || path.startsWith(`${dir}/`);
   var within = (path, dir) => inside(path, dir) && (dir !== dirName(LIFTED).slice(0, -1) || !inside(path, LIFTED));
   var HOUSEKEEPING = /^(OWNERS|DEPS|DIR_METADATA|COMMON_OWNERS)$/;
@@ -217,11 +244,6 @@
     return promise;
   }
   var loaded = (path) => Promise.resolve(load(path));
-
-  // src/project.ts
-  var linux = document.documentElement.dataset.project === "linux";
-  var project = linux ? { name: "linux", title: "Linux", github: "torvalds/linux", source: "kernel", indexPage: "syscalls", indexTitle: "Syscalls" } : { name: "v8", title: "V8", github: "v8/v8", source: "src", indexPage: "bytecodes", indexTitle: "Bytecodes" };
-  var commitURL = (hash) => `https://github.com/${project.github}/commit/${hash}`;
 
   // src/data/linux.ts
   var LINUX_STAGES = [
@@ -608,7 +630,7 @@
     tools: "gear",
     docs: "md"
   };
-  var FOLDER_ICONS = linux ? LINUX_FOLDER_ICONS : V8_FOLDER_ICONS;
+  var FOLDER_ICONS = { ...underKeys("v8", V8_FOLDER_ICONS), ...underKeys("linux", LINUX_FOLDER_ICONS), v8: "flame", linux: "gear" };
   var FILE_ICONS = { md: "md", json: "json", yaml: "json", yml: "json", sh: "sh", gn: "gear", gni: "gear", bazel: "gear", wasm: "wasm" };
   var icon = (name) => `<svg class="icon i-${name}" viewBox="0 0 16 16">${ICONS[name]}</svg>`;
   var fileIcon = (path) => icon(FILE_ICONS[/\.(\w+)$/.exec(path)?.[1].toLowerCase() ?? ""] || "page");
@@ -620,12 +642,12 @@
   };
 
   // src/ui/format.ts
-  var FOREIGN = linux ? /^(arm|arm64|riscv|powerpc|s390|loongarch|mips|sparc|alpha|arc|csky|hexagon|m68k|microblaze|nios2|openrisc|parisc|sh|um|xtensa)$/ : /^(arm|arm64|ia32|riscv|loong64|mips64|ppc|s390)$/;
+  var FOREIGN = /^(arm|arm64|ia32|riscv|loong64|mips64|ppc|s390|powerpc|loongarch|mips|sparc|alpha|arc|csky|hexagon|m68k|microblaze|nios2|openrisc|parisc|sh|um|xtensa)$/;
   var symbolURL = (name, at2) => `/symbol/${encodeURIComponent(name)}${at2 ? `?${query(at2)}` : ""}`;
   var count = (n, one, many) => `${n.toLocaleString("pt-BR")} ${n === 1 ? one : many}`;
   var crumbs = (path) => {
     const parts = path.split("/").filter(Boolean);
-    return [project.name, ...parts.slice(0, -1)].map((p, i) => `<a href="/${i ? `${escapeHTML(parts.slice(0, i).join("/"))}/` : ""}">${escapeHTML(p)}</a>`).join("<s>/</s>");
+    return parts.slice(0, -1).map((p, i) => `<a href="/${escapeHTML(parts.slice(0, i + 1).join("/"))}/">${escapeHTML(p)}</a>`).join("<s>/</s>");
   };
 
   // src/ui/lineage.tsx
@@ -1124,7 +1146,7 @@
   var PREPROC = 5;
   var CPP_FILE = /\.(cc|cpp|cxx|c|h|hh|hpp|inc)$/;
   var isTorque = (path) => path.endsWith(".tq");
-  var teaches = (path) => isTorque(path) || CPP_FILE.test(path) || path.startsWith("third_party/libc++/");
+  var teaches = (path) => isTorque(path) || CPP_FILE.test(path) || path.startsWith("v8/third_party/libc++/");
   var lessonOf = (path, word) => isTorque(path) ? TORQUE[word] : LESSONS[word];
   function tokenAt(file, offset) {
     const t = firstToken(file, offset) * 2, start = file.tokens[t];
@@ -1269,7 +1291,7 @@
     /* @__PURE__ */ jsxs("p", { class: "commit-links", children: [
       /* @__PURE__ */ jsx("code", { children: commit.hash.slice(0, 11) }),
       commit.review && /* @__PURE__ */ jsx("a", { href: commit.review, target: "_blank", rel: "noreferrer", children: "Gerrit" }),
-      /* @__PURE__ */ jsx("a", { href: commitURL(commit.hash), target: "_blank", rel: "noreferrer", children: "GitHub" })
+      /* @__PURE__ */ jsx("a", { href: commitURL(commit.hash, view.file?.path ?? ""), target: "_blank", rel: "noreferrer", children: "GitHub" })
     ] })
   ] });
 
@@ -1303,7 +1325,7 @@
   var expandable = (row) => !recursive(row) && (state.dir === "down" || row.edge.fun.callers > 0) && !(row.kids && !row.kids.length);
   function hidden(row) {
     const s = state;
-    if (s.hideTests && row.edge.fun.path.startsWith("test/")) return true;
+    if (s.hideTests && inner(row.edge.fun.path).startsWith("test/")) return true;
     if (s.hideValue && row.edge.how === "value") return true;
     if (row.depth === 0 && s.filter) {
       const q = s.filter.toLowerCase(), f = row.edge.fun;
@@ -1811,6 +1833,7 @@ ${f.path}:${f.line}`, children: [
   }
 
   // src/reader/follow.ts
+  var LINUX_SEARCH = ["include/", "arch/x86/include/", "arch/x86/include/generated/", "include/uapi/", "arch/x86/include/uapi/", "arch/x86/include/generated/uapi/"];
   var SEARCH = [
     "",
     "include/",
@@ -1839,9 +1862,9 @@ ${f.path}:${f.line}`, children: [
     if (roots) return roots;
     let gen = "", clang = "";
     for (const p of repo.set) {
-      const g = /^out\/[^/]+\/gen\//.exec(p)?.[0];
+      const g = /^v8\/out\/[^/]+\/gen\//.exec(p)?.[0];
       if (g && (!gen || g.length < gen.length || g.length === gen.length && g < gen)) gen = g;
-      clang ||= /^third_party\/llvm-build\/Release\+Asserts\/lib\/clang\/([^/]+)\//.exec(p)?.[1] ?? "";
+      clang ||= /^v8\/third_party\/llvm-build\/Release\+Asserts\/lib\/clang\/([^/]+)\//.exec(p)?.[1] ?? "";
     }
     return roots = { gen, clang };
   }
@@ -1849,13 +1872,14 @@ ${f.path}:${f.line}`, children: [
     const { gen, clang } = searchRoots(), bare = name.replace(/^(\.\.\/)+/, "");
     const near = dirName(from) + name;
     if (repo.set.has(near)) return near;
-    for (const root of SEARCH) {
-      const dir = root === "GEN" ? gen : root.replace("VERSION", clang);
+    const pre = projectOf(from).name;
+    for (const root of pre === "linux" ? LINUX_SEARCH : SEARCH) {
+      const dir = root === "GEN" ? gen : `${pre}/${root.replace("VERSION", clang)}`;
       if (root === "GEN" && !gen || root.includes("VERSION") && !clang) continue;
       if (repo.set.has(dir + bare)) return dir + bare;
     }
     let best;
-    for (const p of repo.set) if (p.endsWith(`/${bare}`) && (!best || p.length < best.length)) best = p;
+    for (const p of repo.set) if (p.startsWith(`${pre}/`) && p.endsWith(`/${bare}`) && (!best || p.length < best.length)) best = p;
     return best;
   }
   var columnOf = (at2) => at2.col === void 0 ? {} : { col: at2.col };
@@ -1868,10 +1892,10 @@ ${f.path}:${f.line}`, children: [
     } else {
       const where = { qual: at2.qual, path: from, line: at2.line };
       const defs = await getJSON("def", { name: at2.name, ...where, ...columnOf(at2) }).catch(() => []);
-      const here = defs.find((d) => d.path === from && d.line === at2.line);
-      const there = defs.find((d) => d !== here), compiler = lessonFor(at2.name);
+      const here2 = defs.find((d) => d.path === from && d.line === at2.line);
+      const there = defs.find((d) => d !== here2), compiler = lessonFor(at2.name);
       if (!defs.length && compiler && view.file?.path === from) return pinLesson(compiler, at2.line, at2.col ?? 0);
-      target2 = there && (!here || here.decl && !there.decl) ? there.tq ? urlOf(...there.tq) : urlOf(there.path, there.line) : symbolURL(at2.name, where);
+      target2 = there && (!here2 || here2.decl && !there.decl) ? there.tq ? urlOf(...there.tq) : urlOf(there.path, there.line) : symbolURL(at2.name, where);
     }
     if (apart) {
       open(target2, "_blank");
@@ -1998,14 +2022,14 @@ ${f.path}:${f.line}`, children: [
     for (const part of host.querySelectorAll(".refs-part:not(.refs-overrides)")) {
       let shown2 = 0;
       for (const file of part.querySelectorAll(".refs-file")) {
-        let here = 0;
+        let here2 = 0;
         for (const use of file.querySelectorAll(".refs-use")) {
           use.hidden = !!how && use.dataset.how !== how;
-          if (!use.hidden) here++;
+          if (!use.hidden) here2++;
         }
-        file.hidden = !here;
-        file.querySelector(".refs-path em").textContent = String(here);
-        shown2 += here;
+        file.hidden = !here2;
+        file.querySelector(".refs-path em").textContent = String(here2);
+        shown2 += here2;
       }
       part.querySelector("h3 span").textContent = String(shown2);
     }
@@ -2172,7 +2196,7 @@ ${f.path}:${f.line}`, children: [
   }
   function Row({ c, most }) {
     const scale = (n) => `${Math.max(n ? 2 : 0, Math.round(n / most * 48))}px`;
-    return /* @__PURE__ */ jsxs("a", { class: `log-row${state2?.chosen === c.hash ? " on" : ""}`, href: c.review || commitURL(c.hash), "data-hash": c.hash, children: [
+    return /* @__PURE__ */ jsxs("a", { class: `log-row${state2?.chosen === c.hash ? " on" : ""}`, href: c.review || commitURL(c.hash, c.path), "data-hash": c.hash, children: [
       /* @__PURE__ */ jsxs("span", { class: "log-top", children: [
         /* @__PURE__ */ jsx("time", { title: DAY2.format(c.time * 1e3), children: ago(c.time) }),
         /* @__PURE__ */ jsxs("span", { class: "log-size", children: [
@@ -2484,13 +2508,18 @@ ${f.path}:${f.line}`, children: [
     ["nut", "Builtins", "src/builtins"],
     ["heap", "Heap", "src/heap"]
   ];
-  var STAGES = linux ? LINUX_STAGES : V8_STAGES;
-  var FAMILIES = linux ? LINUX_FAMILIES : V8_FAMILIES;
-  var KNOWN_AS = linux ? LINUX_KNOWN_AS : V8_KNOWN_AS;
-  var JOURNEYS = linux ? LINUX_JOURNEYS : V8_JOURNEYS;
-  var TIERS = linux ? LINUX_TIERS : V8_TIERS;
-  var SECTIONS = linux ? LINUX_SECTIONS : V8_SECTIONS;
-  var RAIL = linux ? LINUX_RAIL : V8_RAIL;
+  var stages = (name, list) => list.map(([a, b, files]) => [a, b, files.map((f) => under(name, f))]);
+  var rail = (name, list) => list.map(([a, b, dir]) => [a, b, under(name, dir)]);
+  var STAGES_OF = { v8: stages("v8", V8_STAGES), linux: stages("linux", LINUX_STAGES) };
+  var STAGES = [...STAGES_OF.v8, ...STAGES_OF.linux];
+  var FAMILIES_OF = { v8: V8_FAMILIES, linux: LINUX_FAMILIES };
+  var KNOWN_AS = { ...underKeys("v8", V8_KNOWN_AS), ...underKeys("linux", LINUX_KNOWN_AS), v8: "o motor de JavaScript", linux: "o kernel" };
+  var journeys = (project, list) => list.map(([code2, name]) => [code2, name, project]);
+  var JOURNEYS = [...journeys("v8", V8_JOURNEYS), ...journeys("linux", LINUX_JOURNEYS)];
+  var TIERS_OF = { v8: V8_TIERS, linux: LINUX_TIERS };
+  var tiersFor = (path) => TIERS_OF[projectOf(path).name];
+  var SECTIONS = [...V8_SECTIONS, ...LINUX_SECTIONS];
+  var RAIL_OF = { v8: rail("v8", V8_RAIL), linux: rail("linux", LINUX_RAIL) };
 
   // src/data/essentials.ts
   var V8_ESSENTIALS = {
@@ -2683,7 +2712,7 @@ ${f.path}:${f.line}`, children: [
       ["v8-script.h", "Compila e roda scripts"]
     ]
   };
-  var ESSENTIALS = linux ? LINUX_ESSENTIALS : V8_ESSENTIALS;
+  var ESSENTIALS = { ...underKeys("v8", V8_ESSENTIALS), ...underKeys("linux", LINUX_ESSENTIALS) };
 
   // src/ui/list.ts
   var List2 = class {
@@ -2783,28 +2812,29 @@ ${f.path}:${f.line}`, children: [
   var ExtLinks = ({ files, but = "" }) => /* @__PURE__ */ jsx(Fragment, { children: files.filter((f) => f[1] !== but).map(([ext, p]) => /* @__PURE__ */ jsx("a", { class: `ext-${tintOf(p)}`, href: urlOf(p), children: ext })) });
 
   // src/sidebar/Rail.tsx
-  var rail = { path: "", dir: "", on: null, box: null };
+  var rail2 = { path: "", dir: "", on: null, box: null };
   var cutOf = ([top, bottom]) => `inset(${top}px 0 ${$("spot").offsetHeight - bottom}px 0 round 10px)`;
   function pickStage(dir) {
-    rail.dir = dir;
+    rail2.dir = dir;
     drawSide();
   }
   function drawSide() {
-    const path = decodeURIComponent(location.pathname).slice(1).replace(/\/$/, "").replace(/^src\/ast\b/, "src/parsing");
-    if (rail.path !== path) {
-      rail.path = path;
-      rail.dir = "";
+    here.value = current().name;
+    const path = decodeURIComponent(location.pathname).slice(1).replace(/\/$/, "").replace(/^v8\/src\/ast\b/, "v8/src/parsing");
+    if (rail2.path !== path) {
+      rail2.path = path;
+      rail2.dir = "";
     }
-    const stages = [...$("stages").children], all = $("all-bytecodes");
-    const on = stages.find((b) => rail.dir ? b.dataset.dir === rail.dir : within(path, b.dataset.dir)) || (path === project.indexPage ? all : null);
-    for (const b of [...stages, all]) {
+    const stages2 = [...$("stages").children], all = $("all-bytecodes");
+    const on = stages2.find((b) => rail2.dir ? b.dataset.dir === rail2.dir : within(path, b.dataset.dir ?? "")) || (/^(bytecodes|syscalls)$/.test(path) ? all : null);
+    for (const b of [...stages2, all]) {
       b.classList.toggle("here", b === on);
       if (b === on) b.setAttribute("aria-current", "true");
       else b.removeAttribute("aria-current");
     }
-    const spot2 = $("spot"), was = rail.on, from = rail.box, to = on && [on.offsetTop, on.offsetTop + on.offsetHeight];
-    rail.on = on;
-    rail.box = to;
+    const spot2 = $("spot"), was = rail2.on, from = rail2.box, to = on && [on.offsetTop, on.offsetTop + on.offsetHeight];
+    rail2.on = on;
+    rail2.box = to;
     spot2.style.opacity = on ? "1" : "0";
     if (!on || !to) return;
     const moving2 = spot2.getAnimations().length ? getComputedStyle(spot2).clipPath : "";
@@ -2824,10 +2854,10 @@ ${f.path}:${f.line}`, children: [
         ],
         { duration }
       );
-      const a = was ? stages.indexOf(was) : -1, b = stages.indexOf(on), step2 = Math.sign(b - a);
+      const a = was ? stages2.indexOf(was) : -1, b = stages2.indexOf(on), step2 = Math.sign(b - a);
       if (a >= 0 && b >= 0)
         for (let k = a + step2, n = 1; k !== b; k += step2, n++) {
-          stages[k].firstElementChild?.animate(
+          stages2[k].firstElementChild?.animate(
             { color: ["var(--soft)", "#fff", "var(--soft)"], transform: ["none", `translateY(${step2 * 3}px)`, "none"] },
             { duration: 260, delay: duration * 0.34 * n / Math.abs(b - a), easing: "ease-out" }
           );
@@ -2849,7 +2879,6 @@ ${f.path}:${f.line}`, children: [
     if (!repo.dirs) return;
     if (!sideOpen.value) toggleSide();
     for (let i2 = dir.indexOf("/"); i2 > 0; i2 = dir.indexOf("/", i2 + 1)) opened.add(dir.slice(0, i2));
-    if (!linux) opened.add("src");
     opened.add(dir);
     drawTree();
     const i = tree.items.findIndex((x) => x.path === dir);
@@ -2883,9 +2912,9 @@ ${f.path}:${f.line}`, children: [
       /* @__PURE__ */ jsx("path", { class: "tip", d: "M5 10h6v5H5z" })
     ] }) }),
     /* @__PURE__ */ jsx("button", { type: "button", id: "toggle", "data-name": "Arquivos (Ctrl B)", "aria-label": "Árvore de arquivos", "aria-pressed": sideOpen, onClick: toggleSide, children: /* @__PURE__ */ jsx(Icon, { name: "files" }) }),
-    /* @__PURE__ */ jsx("div", { id: "stages", children: RAIL.map(([name, label2, dir]) => /* @__PURE__ */ jsx("button", { type: "button", "data-dir": dir, "data-name": label2, "aria-label": label2, onClick: () => openStage(dir), children: /* @__PURE__ */ jsx(Icon, { name }) })) }),
-    /* @__PURE__ */ jsx("a", { id: "all-bytecodes", href: `/${project.indexPage}`, "data-name": project.indexTitle, "aria-label": project.indexTitle, children: /* @__PURE__ */ jsx(Icon, { name: "bytes" }) }),
-    /* @__PURE__ */ jsx("a", { id: "lab", href: "/run", "data-name": "Laboratório", "aria-label": "Laboratório", hidden: linux, children: /* @__PURE__ */ jsx(Icon, { name: "play" }) }),
+    /* @__PURE__ */ jsx("div", { id: "stages", children: () => RAIL_OF[here.value].map(([name, label2, dir]) => /* @__PURE__ */ jsx("button", { type: "button", "data-dir": dir, "data-name": label2, "aria-label": label2, onClick: () => openStage(dir), children: /* @__PURE__ */ jsx(Icon, { name }) })) }),
+    /* @__PURE__ */ jsx("a", { id: "all-bytecodes", href: () => `/${PROJECTS[here.value].indexPage}`, "data-name": () => PROJECTS[here.value].indexTitle, "aria-label": () => PROJECTS[here.value].indexTitle, children: /* @__PURE__ */ jsx(Icon, { name: "bytes" }) }),
+    /* @__PURE__ */ jsx("a", { id: "lab", href: "/run", "data-name": "Laboratório", "aria-label": "Laboratório", children: /* @__PURE__ */ jsx(Icon, { name: "play" }) }),
     /* @__PURE__ */ jsx(
       "button",
       {
@@ -2930,13 +2959,13 @@ ${f.path}:${f.line}`, children: [
   }
 
   // src/sidebar/tree.ts
-  var opened = new Set(JSON.parse(sessionStorage.opened || '["src"]'));
+  var opened = new Set(JSON.parse(sessionStorage.opened || '["v8", "v8/src"]'));
   var ROW = 30;
   var CHEVRON = '<svg class="chevron" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
   function markOf(x) {
     const { name, steps } = marked.peek(), mine = steps.filter((m2) => x.dir ? within(m2.path, x.path) : x.files.some((f) => f[1] === m2.path));
     const m = mine.find((m2) => m2.label !== "Declaração" && m2.label !== "Emissão") || mine[0];
-    return m && (!x.dir || x.path !== "src" && !opened.has(x.path)) ? `<a class="mark" href="${urlOf(m.path, m.line)}" title="${escapeHTML(name)}, ${escapeHTML(m.label)}">${m.line}</a>` : "";
+    return m && (!x.dir || x.path !== "v8/src" && !opened.has(x.path)) ? `<a class="mark" href="${urlOf(m.path, m.line)}" title="${escapeHTML(name)}, ${escapeHTML(m.label)}">${m.line}</a>` : "";
   }
   var essentialOf = (x) => x.essential ? x.files.map((f) => essentials.get(f[1])).find(Boolean) : void 0;
   var tree;
@@ -2991,21 +3020,21 @@ ${essentialOf(x).what}` : "")
     if (!repo.dirs) return;
     sessionStorage.opened = JSON.stringify([...opened]);
     const all = repo.dirs, items = [];
-    const folder = (path, label2, depth2, inner) => {
+    const folder = (path, label2, depth2, inner2) => {
       items.push({ path, label: label2, depth: depth2, dir: true, files: [], parent: -1 });
-      if (opened.has(path)) inner();
+      if (opened.has(path)) inner2();
     };
     const walk = (path, depth2) => {
       const d = all.get(path);
       if (!d) return;
       const first = (name) => (a, b) => +(b === name) - +(a === name);
-      const dirs2 = depth2 ? d.dirs : [...d.dirs].sort((a, b) => first("src")(a, b) || first("include")(a, b));
+      const dirs2 = path === "v8" ? [...d.dirs].sort((a, b) => first("v8/src")(a, b) || first("v8/include")(a, b)) : d.dirs;
       const sub = (x, deep) => folder(x, baseName(x), deep, () => walk(x, deep + 1));
-      if (path === "src") {
+      if (path === "v8/src") {
         const left = new Set(dirs2);
         for (const [label2, names] of [...SECTIONS, ["Infraestrutura", null]]) {
           items.push({ section: true, label: label2, depth: depth2, path: "", files: [], parent: -1 });
-          for (const x of names ? names.map((n) => `src/${n}`).filter((x2) => left.has(x2) || x2 === LIFTED && all.has(x2)) : [...left]) {
+          for (const x of names ? names.map((n) => `v8/src/${n}`).filter((x2) => left.has(x2) || x2 === LIFTED && all.has(x2)) : [...left]) {
             left.delete(x);
             sub(x, depth2);
           }
@@ -3017,7 +3046,7 @@ ${essentialOf(x).what}` : "")
         const path2 = x.files.some((f) => f[1] === at.peek()) ? at.peek() : x.path;
         items.push({ ...x, path: path2, depth: depth2, parent: -1, edge: x.essential && list[i + 1] && !list[i + 1].essential });
       });
-      if (path !== "src") {
+      if (path !== "v8/src") {
         for (const x of dirs2) if (late(x)) sub(x, depth2);
       }
     };
@@ -3128,16 +3157,16 @@ ${essentialOf(x).what}` : "")
     const known3 = weighing.get(dir);
     if (known3) return known3;
     const files = repo.dirs?.get(dir)?.files;
-    if (!files || !/^(src|include)(\/|$)/.test(dir)) return Promise.resolve();
+    if (!files || !/^v8\/(src|include)(\/|$)/.test(dir)) return Promise.resolve();
     const names = files.map(baseName), uses = /* @__PURE__ */ new Map(), bodies = /* @__PURE__ */ new Map();
     const add = (map, path, n) => map.set(stemOf(path), (map.get(stemOf(path)) || 0) + n);
     const plain = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const work = Promise.all([
       gather(
         names,
-        (start) => getJSON("search", { q: `#include "${plain(`${dir}/${start}`)}[^/"]*"`, re: true, case: true }),
+        (start) => getJSON("search", { q: `#include "${plain(`${inner(dir)}/${start}`)}[^/"]*"`, re: true, case: true, path: "v8" }),
         (r) => {
-          for (const f of r.files) for (const h of f.hits) add(uses, /"([^"]+)"/.exec(h[3])?.[1] || "", 1);
+          for (const f of r.files) for (const h of f.hits) add(uses, `v8/${/"([^"]+)"/.exec(h[3])?.[1] || ""}`, 1);
         }
       ),
       gather(
@@ -3284,7 +3313,7 @@ ${essentialOf(x).what}` : "")
   var linkedTimer = 0;
   var linked = signal(false);
   async function copyPermalink() {
-    const file = reading(), rev = file.rev || head.peek();
+    const file = reading(), rev = file.rev || headOf(file.path);
     await navigator.clipboard.writeText(`${location.origin}${urlOf(file.path)}?rev=${rev}${rangeText(view.range, "#L", "-L")}`);
     linked.value = true;
     clearTimeout(linkedTimer);
@@ -3340,7 +3369,7 @@ ${essentialOf(x).what}` : "")
       class: "out",
       target: "_blank",
       rel: "noreferrer",
-      href: () => spot.value && `https://github.com/${project.github}/blob/${view.file?.rev || head.value}/${spot.value.path}${rangeText(spot.value.range, "#L", "-L")}`,
+      href: () => spot.value && `https://github.com/${projectOf(spot.value.path).github}/blob/${view.file?.rev || head.value && headOf(spot.value.path)}/${inner(spot.value.path)}${rangeText(spot.value.range, "#L", "-L")}`,
       children: [
         "GitHub",
         /* @__PURE__ */ jsx("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M5 11 11.5 4.5M6 4h6v6" }) })
@@ -3404,7 +3433,7 @@ ${essentialOf(x).what}` : "")
     const path = repo.files[i], low = repo.lower[i];
     if (q.length > low.length) return -1;
     const at2 = low.lastIndexOf(q), base = low.lastIndexOf("/") + 1;
-    let n = -path.length / 4 + (low.startsWith("src/") || low.startsWith("include/") ? 60 : 0) - (low.startsWith("test/") ? 60 : 0);
+    let n = -path.length / 4 + (/^(v8\/(src|include)|linux\/(kernel|mm|fs|include\/linux|net|block|arch\/x86))\//.test(low) ? 60 : 0) - (/^(v8\/test|linux\/tools\/testing)\//.test(low) ? 60 : 0);
     if (/(^|[/_.-])(arm|arm64|ia32|riscv|riscv32|riscv64|loong64|mips64|ppc|s390)([/_.-]|$)/.test(low)) n -= 30;
     if (at2 >= 0) return n + 400 + (at2 === base ? 200 : at2 > base ? 100 : 0);
     let j = q.length - 1, last2 = -2;
@@ -3436,7 +3465,7 @@ ${essentialOf(x).what}` : "")
     return hits.map((x) => [full(x), x[1]]).sort((a, b) => b[0] - a[0]).map(([, path]) => path);
   }
   var subsystem = (q) => {
-    const low = q.toLowerCase().replace(/^src\/|\/$/g, "");
+    const low = q.toLowerCase().replace(/^(v8\/)?(src\/)?|\/$/g, "");
     if (low.length < 3) return "";
     const names = (dir) => [baseName(dir), KNOWN_AS[dir] || ""].map((x) => x.toLowerCase());
     return Object.keys(ESSENTIALS).find((dir) => names(dir).includes(low)) || Object.keys(ESSENTIALS).find((dir) => names(dir).some((x) => x.startsWith(low) && low.length > x.length * 0.6)) || "";
@@ -3484,8 +3513,8 @@ ${essentialOf(x).what}` : "")
   // src/search/locator.ts
   var CITED = /([\w./+-]+\.(?:cc|cpp|c|h|tq|js|mjs|py|gn|gni|md))(?::|#L|\(|\s+(?:linha\s+|line\s+|L)?)(\d+)(?:-L?(\d+))?/;
   function locator(q) {
-    const inner = /^([^\s@]*)@([\w~:$]*)$/.exec(q);
-    if (inner) return { name: inner[1], inner: inner[2] };
+    const inner2 = /^([^\s@]*)@([\w~:$]*)$/.exec(q);
+    if (inner2) return { name: inner2[1], inner: inner2[2] };
     let m = /^([^\s:#@()]*)(?::|#L?)(\d*)(?:-L?(\d*)|:\d*)?:?$/.exec(q);
     if (m && !m[2] && m[1] && !m[1].includes(".")) m = null;
     m ||= CITED.exec(q);
@@ -3507,7 +3536,7 @@ ${essentialOf(x).what}` : "")
   }
   function foldersNamed(name, limit) {
     const q = name.toLowerCase().replace(/^\/|\/$/g, "");
-    return q.length < 2 ? [] : [...dirs().keys()].filter((d) => d && (q.includes("/") ? `/${d}`.includes(`/${q}`) : baseName(d).startsWith(q))).sort((a, b) => +b.startsWith("src") - +a.startsWith("src") || a.length - b.length).slice(0, limit).map((d) => ({ icon: icon(FOLDER_ICONS[d] || "folder"), href: `/${d}/`, name: `${baseName(d)}/`, note: dirName(d).slice(0, -1) }));
+    return q.length < 2 ? [] : [...dirs().keys()].filter((d) => d && (q.includes("/") ? `/${d}`.includes(`/${q}`) : baseName(d).startsWith(q))).sort((a, b) => +b.startsWith("v8/src") - +a.startsWith("v8/src") || a.length - b.length).slice(0, limit).map((d) => ({ icon: icon(FOLDER_ICONS[d] || "folder"), href: `/${d}/`, name: `${baseName(d)}/`, note: dirName(d).slice(0, -1) }));
   }
   function innerChoices(file, q) {
     const low = q.toLowerCase(), full = (s) => `${s.scope}::${s.name}`.toLowerCase();
@@ -3702,7 +3731,7 @@ ${essentialOf(x).what}` : "")
     [`${sample}@`, "funções e classes do arquivo"],
     [":", "linha no último arquivo", ":"],
     ["@", "função no último arquivo", "@"],
-    ["src/heap/", "abre uma pasta"]
+    ["v8/src/heap/", "abre uma pasta"]
   ];
   var Start = ({ list, sample }) => /* @__PURE__ */ jsxs(Fragment, { children: [
     list.length > 0 && /* @__PURE__ */ jsxs("div", { children: [
@@ -3782,7 +3811,7 @@ ${essentialOf(x).what}` : "")
           Start,
           {
             list: recent().filter((x) => repo.set.has(x)).slice(0, 12),
-            sample: baseName(lastFile() || "src/heap/heap.cc")
+            sample: baseName(lastFile() || "v8/src/heap/heap.cc")
           }
         )
       );
@@ -4162,8 +4191,8 @@ ${essentialOf(x).what}` : "")
     return mine.updateCallbackDone;
   }
   var motion = { next: "", shown: false };
-  var pageIcon = (title2) => location.pathname.startsWith("/search") ? icon("lens") : location.pathname === `/${project.indexPage}` ? icon("bytes") : location.pathname === "/run" ? icon("play") : location.pathname.startsWith("/symbol") ? icon("cube") : placeIcon(title2);
-  function page(body, name, top, trail2 = name ? `<a href="/">${project.name}</a>` : `${count(repo.files.length, "arquivo", "arquivos")} na revisão ${head.peek().slice(0, 12)}`) {
+  var pageIcon = (title2) => location.pathname.startsWith("/search") ? icon("lens") : /^\/(bytecodes|syscalls)$/.test(location.pathname) ? icon("bytes") : location.pathname === "/run" ? icon("play") : location.pathname.startsWith("/symbol") ? icon("cube") : placeIcon(title2);
+  function page(body, name, top, trail2 = name ? '<a href="/">exodon</a>' : `${count(repo.files.length, "arquivo", "arquivos")} em ${Object.keys(repo.heads).join(" e ")}`) {
     $("file").hidden = $("find").hidden = true;
     view.file = null;
     listing.value = "";
@@ -4186,21 +4215,38 @@ ${essentialOf(x).what}` : "")
   }
 
   // src/pages/bytecodes.tsx
-  var Bytecodes = ({ groups }) => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsx("h1", { children: project.indexTitle }),
-    /* @__PURE__ */ jsx("p", { class: "lead", children: linux ? "As chamadas de sistema que o kernel oferece. Cada uma leva do número na tabela até a função que faz o trabalho." : "As instruções que o Ignition executa. Cada uma leva à implementação dela em todos os compiladores." }),
-    FAMILIES.filter(([f]) => groups.has(f)).map(([f]) => /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx("h2", { children: f }),
-      /* @__PURE__ */ jsx("ul", { class: "names", children: groups.get(f).map((n) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("a", { href: symbolURL(n), children: n }) })) })
-    ] }))
+  var LEADS = {
+    v8: "As instruções que o Ignition executa. Cada uma leva à implementação dela em todos os compiladores.",
+    linux: "As chamadas de sistema que o kernel oferece. Cada uma leva do número na tabela até a função que faz o trabalho."
+  };
+  var Family = ({ title: title2, names }) => /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx("h2", { children: title2 }),
+    /* @__PURE__ */ jsx("ul", { class: "names", children: names.map((n) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("a", { href: symbolURL(n), children: n }) })) })
   ] });
+  var Bytecodes = ({ project: { name, indexTitle }, groups }) => {
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("h1", { children: indexTitle }),
+      /* @__PURE__ */ jsx("p", { class: "lead", children: LEADS[name] }),
+      FAMILIES_OF[name].map(([title2]) => {
+        const names = groups.get(title2);
+        return names && /* @__PURE__ */ jsx(Family, { title: title2, names });
+      })
+    ] });
+  };
+  var USUAL = {
+    v8: (n) => !/^(Star\d|DebugBreak|Wide|ExtraWide|Illegal)/.test(n),
+    linux: (n) => /^sys_[a-z]/.test(n) && !/^sys_(32|64)_/.test(n)
+  };
   async function bytecodes(top) {
     const visit2 = begin();
     await booted;
     if (stale(visit2)) return;
-    const usual = repo.bytecodes.map((b) => b[0]).filter((n) => linux ? /^sys_[a-z]/.test(n) && !/^sys_(32|64)_/.test(n) : !/^(Star\d|DebugBreak|Wide|ExtraWide|Illegal)/.test(n));
-    const groups = Map.groupBy(usual, (n) => FAMILIES.find(([, re]) => re.test(n))[0]);
-    return swap(() => !stale(visit2) && page(/* @__PURE__ */ jsx(Bytecodes, { groups }), project.indexTitle, top));
+    const project = current();
+    const { name } = project;
+    const usual = repo.entries[name].map(([n]) => n).filter(USUAL[name]);
+    const familyOf = (n) => FAMILIES_OF[name].find(([, re]) => re.test(n))?.[0] ?? "Outros";
+    const groups = Map.groupBy(usual, familyOf);
+    return swap(() => !stale(visit2) && page(/* @__PURE__ */ jsx(Bytecodes, { project, groups }), project.indexTitle, top));
   }
 
   // src/reader/Excerpt.tsx
@@ -4231,12 +4277,14 @@ ${essentialOf(x).what}` : "")
   }
 
   // src/pages/home.tsx
+  var projectOfJourney = (name) => JOURNEYS.find((j) => j[1] === name)?.[2] ?? "v8";
   async function journey(name) {
     const s = await getJSON("symbol", { name });
-    const steps = (s.trail?.steps || []).filter((x) => x.label in TIERS).slice(linux ? 0 : 2);
+    const linux = projectOfJourney(name) === "linux", TIERS2 = TIERS_OF[linux ? "linux" : "v8"];
+    const steps = (s.trail?.steps || []).filter((x) => x.label in TIERS2).slice(linux ? 0 : 2);
     const files = await Promise.all(steps.map((x) => loaded(x.path)));
     return /* @__PURE__ */ jsxs(Fragment, { children: [
-      steps.map((x, i) => /* @__PURE__ */ jsx(Excerpt, { file: files[i], line: x.line, most: 9, title: x.label, note: TIERS[x.label] })),
+      steps.map((x, i) => /* @__PURE__ */ jsx(Excerpt, { file: files[i], line: x.line, most: 9, title: x.label, note: TIERS2[x.label] })),
       /* @__PURE__ */ jsxs("p", { class: "lead", children: [
         linux ? "A syscall aqui é " : "O bytecode aqui é ",
         /* @__PURE__ */ jsx("a", { href: symbolURL(name), children: name }),
@@ -4252,23 +4300,26 @@ ${essentialOf(x).what}` : "")
       if (stale(visit2) || sessionStorage.journey !== name) return;
       $("journey")?.replaceChildren(body);
       markTiers(name);
-      $("expression").textContent = button.firstChild.textContent;
+      const project = projectOfJourney(name);
+      $("expression")?.replaceChildren(button.querySelector("strong")?.textContent ?? "");
+      $("who")?.replaceChildren(PROJECTS[project].title);
+      $("hero")?.querySelector("v8-art")?.setAttribute("data-shape", project);
       for (const x of document.querySelectorAll("[data-journey]")) x.setAttribute("aria-pressed", String(x === button));
     }, "journey");
   }
   var Home = ({ code: code2, name, body }) => /* @__PURE__ */ jsxs(Fragment, { children: [
     /* @__PURE__ */ jsxs("section", { id: "hero", children: [
-      /* @__PURE__ */ jsx("v8-art", { "aria-hidden": "true", children: /* @__PURE__ */ jsx("canvas", {}) }),
+      /* @__PURE__ */ jsx("v8-art", { "aria-hidden": "true", "data-shape": projectOfJourney(name), children: /* @__PURE__ */ jsx("canvas", {}) }),
       /* @__PURE__ */ jsxs("h1", { children: [
         "O que o ",
-        project.title,
+        /* @__PURE__ */ jsx("span", { id: "who", children: PROJECTS[projectOfJourney(name)].title }),
         /* @__PURE__ */ jsx("br", {}),
         "faz com",
         /* @__PURE__ */ jsx("br", {}),
         /* @__PURE__ */ jsx("span", { id: "expression", children: code2 }),
         /* @__PURE__ */ jsx("i", { class: "caret" })
       ] }),
-      /* @__PURE__ */ jsx("p", { class: "lead", children: linux ? "Uma chamada de sistema atravessa várias camadas do kernel. Escolha uma e leia o trecho real de cada uma delas." : "Quanto mais o código roda, mais compiladores entram em cena. Escolha uma expressão e leia o trecho real de cada um deles." }),
+      /* @__PURE__ */ jsx("p", { class: "lead", children: "Uma expressão de JavaScript passa pelos compiladores do V8, e uma chamada de sistema atravessa as camadas do Linux. Escolha uma e leia o trecho real de cada etapa." }),
       /* @__PURE__ */ jsx("ul", { id: "menu", children: JOURNEYS.map(([js, n]) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { type: "button", "data-journey": n, "aria-pressed": n === name, onClick: (e) => pick(n, e.currentTarget), children: [
         /* @__PURE__ */ jsx("strong", { children: js }),
         /* @__PURE__ */ jsx("span", { children: n })
@@ -4300,7 +4351,7 @@ ${essentialOf(x).what}` : "")
   }
 
   // src/data/lab.ts
-  var TIERS2 = {
+  var TIERS = {
     ignition: {
       name: "Ignition",
       what: "O interpretador. Toda função começa aqui: o V8 traduz o JavaScript para bytecode e executa uma instrução por vez. É lento, mas começa na hora e, enquanto roda, anota os tipos que viu em cada operação (o feedback)."
@@ -4865,7 +4916,7 @@ print(count(10000000));
   function stops(steps) {
     const out = [{ title: "Ignition", sub: "interpretada", kind: "" }];
     for (const s of steps) {
-      if (s.kind === "up") out.push({ title: TIERS2[s.tier].name, sub: `${s.osr ? "OSR · " : ""}${ms(s.ms)}`, kind: "" });
+      if (s.kind === "up") out.push({ title: TIERS[s.tier].name, sub: `${s.osr ? "OSR · " : ""}${ms(s.ms)}`, kind: "" });
       else out.push({ title: "Desotimizou", sub: `${s.reason} · @${s.offset}`, kind: "bad" });
     }
     const top = out.findLastIndex((s) => s.kind !== "bad");
@@ -4912,7 +4963,7 @@ print(count(10000000));
       ] : []
     ) });
   }
-  var nameLink = (name, at2, cls = "") => `<a data-name="${name}"${cls ? ` class="${cls}"` : ""} href="${at2.path === "src/interpreter/bytecodes.h" ? symbolURL(name) : urlOf(at2.path, at2.line)}">${name}</a>`;
+  var nameLink = (name, at2, cls = "") => `<a data-name="${name}"${cls ? ` class="${cls}"` : ""} href="${at2.path === "v8/src/interpreter/bytecodes.h" ? symbolURL(name) : urlOf(at2.path, at2.line)}">${name}</a>`;
   var linkNames = (text, run) => escapeHTML(text).replace(/\b[A-Z][A-Za-z0-9_]*\b/g, (w) => run.names[w] ? nameLink(w, run.names[w]) : w);
   var OP = /^\s*(?:\d+ [SE]> )?\s*0x[0-9a-f]+ @\s*(\d+) : (?:[0-9a-f]{2} )*\s*([A-Z]\w*)((?:\.\w+)*)(.*)$/;
   function bytecodeHTML(text, run) {
@@ -5305,7 +5356,7 @@ print(count(10000000));
     /* @__PURE__ */ jsx(Origin, { from }),
     /* @__PURE__ */ jsx("h1", { class: "quiet", children: name }),
     /* @__PURE__ */ jsx(Lead, { name, found, files }),
-    steps.length > 0 && /* @__PURE__ */ jsx("div", { class: "steps", children: steps.map(([x, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: x.line, most: 28, title: x.label, note: TIERS[x.label] || x.note })) }),
+    steps.length > 0 && /* @__PURE__ */ jsx("div", { class: "steps", children: steps.map(([x, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: x.line, most: 28, title: x.label, note: tiersFor(x.path)[x.label] || x.note })) }),
     shown2.map(([d, file]) => file && /* @__PURE__ */ jsx(Excerpt, { file, line: d.line, most: 28, end: d.end, title: scopeOf(d) || d.kind })),
     others.length > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [
       /* @__PURE__ */ jsx("h2", { children: steps.length || shown2.length ? "Outras definições" : "Definições" }),
@@ -5353,16 +5404,12 @@ print(count(10000000));
         /* @__PURE__ */ jsxs(Fragment, { children: [
           /* @__PURE__ */ jsx(Origin, { from: at2 }),
           /* @__PURE__ */ jsx("h1", { children: name }),
-          /* @__PURE__ */ jsxs("p", { children: [
-            "Este nome não aparece no código do ",
-            project.title,
-            "."
-          ] })
+          /* @__PURE__ */ jsx("p", { children: "Este nome não aparece no código do V8 nem no do Linux." })
         ] }),
         name
       );
     const all = localStorage.everywhere === "1";
-    const mine = (x) => all || (!x.arch || x.arch === "x64") && !x.test && !x.path.startsWith("test/");
+    const mine = (x) => all || (!x.arch || x.arch === projectOf(x.path).mainArch) && !x.test && !inner(x.path).startsWith("test/");
     const steps = found.trail ? found.trail.steps.filter((x) => all || !FOREIGN.test(x.note)) : [];
     const defs = found.defs.filter(mine).filter((d) => !steps.some((x) => x.path === d.path && x.line === d.line));
     const real = defs.filter((d) => !d.decl), shown2 = steps.length ? [] : (real.length ? real : defs).slice(0, 3);
@@ -5397,7 +5444,7 @@ print(count(10000000));
         top
       );
       const code2 = name.replace(/^(Visit|k)(?=[A-Z])/, "");
-      if (repo.bytecodes.some((b) => b[0] === code2)) markTiers(code2);
+      if (repo.entries.v8.some((b) => b[0] === code2)) markTiers(code2);
     });
   }
 
@@ -5468,7 +5515,7 @@ print(count(10000000));
   function route(state3) {
     hideCard();
     if (innerWidth <= 900 && !document.activeElement?.matches("#q")) sideOpen.value = false;
-    const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/|torvalds\/linux\/)?(blob\/[^/]+\/)?/, "");
+    const path = decodeURIComponent(location.pathname).slice(1);
     const range = /^#L?(\d+)(?:-L?(\d+))?/.exec(location.hash);
     const top = state3?.top, params = Object.fromEntries(new URLSearchParams(location.search));
     if (path !== "search") {
@@ -5477,8 +5524,8 @@ print(count(10000000));
     }
     if (!path) return home(top);
     if (path === "search") return openSearch(params, top);
-    if (path === project.indexPage) return bytecodes(top);
-    if (!linux && (path === "run" || path === "lab")) return lab(top);
+    if (path === "bytecodes" || path === "syscalls") return bytecodes(top);
+    if (path === "run" || path === "lab") return lab(top);
     if (path.startsWith("symbol/")) return symbol(path.slice(7), params, top);
     if (path.endsWith("/")) return directory(path.slice(0, -1), top);
     const rev = params.rev && /^[0-9a-f]{7,40}$/i.test(params.rev) ? params.rev : "";
@@ -5487,7 +5534,7 @@ print(count(10000000));
     return go(path, range ? +range[1] : 0, { replace: true, top, end: range?.[2] ? +range[2] : 0, response, rev });
   }
   var saveTimer = 0;
-  var isPage = (path) => !path || /^(search|bytecodes|syscalls|run|symbol\/.*|.*\/)$/.test(path);
+  var isPage = (path) => !path || /^(search|bytecodes|syscalls|run|lab|symbol\/.*|.*\/)$/.test(path);
   function listenToNavigation() {
     addEventListener("popstate", (e) => {
       motion.next = "back";
@@ -5561,7 +5608,7 @@ print(count(10000000));
     let out = "", last2 = 0;
     for (const m of s.matchAll(/https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:)\]]|\bcrbug\.com\/[\w/]+|\bv8:\d{3,}/g)) {
       const href = m[0].startsWith("v8:") ? `https://crbug.com/v8/${m[0].slice(3)}` : m[0].startsWith("http") ? m[0] : `https://${m[0]}`, inside2 = CRSRC.exec(href);
-      out += `${escapeHTML(s.slice(last2, m.index))}${inside2 ? `<a href="${urlOf(inside2[1], +inside2[2])}" title="Abrir ${escapeHTML(inside2[1])}:${inside2[2]}">` : `<a href="${escapeHTML(href)}" target="_blank" rel="noreferrer">`}${escapeHTML(m[0])}</a>`;
+      out += `${escapeHTML(s.slice(last2, m.index))}${inside2 ? `<a href="${urlOf(`v8/${inside2[1]}`, +inside2[2])}" title="Abrir ${escapeHTML(inside2[1])}:${inside2[2]}">` : `<a href="${escapeHTML(href)}" target="_blank" rel="noreferrer">`}${escapeHTML(m[0])}</a>`;
       last2 = m.index + m[0].length;
     }
     return out + escapeHTML(s.slice(last2));
@@ -5863,9 +5910,14 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
 
   // src/boot.ts
   async function boot() {
-    const b = await getJSON("boot", {});
-    head.value = b.head;
-    Object.assign(repo, { files: b.files, bytecodes: b.bytecodes, set: new Set(b.files), lower: b.files.map((f) => f.toLowerCase()) });
+    const projects = await getJSON("boot", {});
+    const files = projects.flatMap((p) => p.files.map((f) => under(p.name, f)));
+    repo.files = files;
+    repo.set = new Set(files);
+    repo.lower = files.map((f) => f.toLowerCase());
+    repo.heads = Object.fromEntries(projects.map((p) => [p.name, p.head]));
+    for (const p of projects) repo.entries[p.name] = p.entries;
+    head.value = headToken(repo.heads);
     buildDirs();
     if (view.file) {
       drawHeader(view.file);
@@ -5878,7 +5930,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
   var booted;
   function launch() {
     addEventListener("focus", async () => {
-      const now = await fetch("/api/head").then((r) => r.text()).catch(() => head.peek());
+      const now = await getJSON("head", {}).then(headToken).catch(() => head.peek());
       if (!head.peek() || now === head.peek()) return;
       cache.clear();
       await boot();
@@ -6112,7 +6164,8 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
 
   // src/pages/art.ts
   var SHADES = { dark: ["#16306f", "#1f4bb8", "#2f6bff", "#6fa6ff", "#b8d6ff", "#f2f8ff"], light: ["#d3e0fb", "#a9c3fa", "#7ba4f8", "#4a80f6", "#1c59f5", "#0b2f94"] };
-  var solid = (() => {
+  var FALLBACK_WORDS = { v8: "Ldar Star Add Return ", linux: "read write openat mmap clone " };
+  var build = (name) => {
     const TUBE = 0.2, SIDES2 = 40, out = [];
     const stroke = (curve, steps) => {
       for (let i = 0; i < steps; i++) {
@@ -6129,7 +6182,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
         }
       }
     };
-    if (linux)
+    if (name === "linux")
       stroke((t) => {
         const a = t * Math.PI * 2;
         return [0.3 * (Math.sin(a) + 2 * Math.sin(2 * a)), 0.3 * (Math.cos(a) - 2 * Math.cos(2 * a)), -0.3 * Math.sin(3 * a)];
@@ -6143,18 +6196,23 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
       }, 360);
     }
     return new Float32Array(out);
-  })();
+  };
+  var SOLIDS = { v8: build("v8"), linux: build("linux") };
   function defineArt() {
     customElements.define(
       "v8-art",
       class extends HTMLElement {
         words = "";
+        shape = "";
         stop = () => {
         };
         connectedCallback() {
           const canvas2 = this.firstElementChild, g = canvas2.getContext("2d"), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
           let cols = 0, rows = 0, cw = 0, ch = 0, W2 = 0, H2 = 0, raf = 0, last2 = 0, seen = false, depth2 = new Float32Array(0), light = new Int8Array(0), tx = 0, ty = 0, gx = 0, gy = 0;
-          const text = () => repo.bytecodes.length ? `${repo.bytecodes.map((b) => b[0].replace(/^sys_/, "")).join(" ")} ` : linux ? "read write openat mmap clone " : "Ldar Star Add Return ";
+          const text = (name) => {
+            const list = repo.entries[name];
+            return list.length ? `${list.map((b) => b[0].replace(/^sys_/, "")).join(" ")} ` : FALLBACK_WORDS[name];
+          };
           const draw3 = (ms2) => {
             raf = seen && !still ? requestAnimationFrame(draw3) : 0;
             if (ms2 - last2 < 32 && !still) return;
@@ -6164,6 +6222,11 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
             gy += (ty - gy) * 0.06;
             const a = Math.sin(s * 0.5) * 0.55 + gx * 0.3, b = 0.14 + Math.sin(s * 0.37) * 0.14 + gy * 0.2;
             const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), k = Math.min(W2 / 4.2, H2 / 2.7) * 4;
+            const shape = this.dataset.shape ?? "", name = isProjectName(shape) ? shape : "v8", solid = SOLIDS[name];
+            if (this.shape !== this.dataset.shape) {
+              this.shape = this.dataset.shape ?? "";
+              this.words = "";
+            }
             depth2.fill(-9);
             light.fill(-1);
             for (let i = 0; i < solid.length; i += 6) {
@@ -6179,7 +6242,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
               light[q] = Math.min(5, Math.max(0, 0.08 + 0.92 * (-0.45 * nx + 0.6 * ny + 0.66 * nz)) * 6 | 0);
             }
             g.clearRect(0, 0, W2, H2);
-            const shades = SHADES[document.documentElement.dataset.theme ?? "dark"], words = this.words ||= text(), shift = still ? 0 : s * 2 | 0;
+            const shades = SHADES[document.documentElement.dataset.theme ?? "dark"], words = this.words ||= text(name), shift = still ? 0 : s * 2 | 0;
             for (let r = 0; r < rows; r++) {
               for (let c = 0; c < cols; ) {
                 const shade = light[r * cols + c], from = c;
@@ -6268,10 +6331,10 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
       /* @__PURE__ */ jsx("input", { id: "q", placeholder: "Arquivo:linha, símbolo ou texto", "aria-label": "Buscar arquivo, linha, símbolo ou texto", autocomplete: "off", spellcheck: "false" }),
       /* @__PURE__ */ jsx("kbd", { children: "/" })
     ] }),
-    /* @__PURE__ */ jsx("div", { id: "tree", "aria-label": `Arquivos do ${project.title}` }),
+    /* @__PURE__ */ jsx("div", { id: "tree", "aria-label": "Arquivos do V8 e do Linux" }),
     /* @__PURE__ */ jsxs("div", { id: "foot", children: [
       /* @__PURE__ */ jsx(Tracked, {}),
-      /* @__PURE__ */ jsx("span", { id: "head", children: () => head.value && `${project.name} @ ${head.value.slice(0, 12)}` }),
+      /* @__PURE__ */ jsx("span", { id: "head", children: () => head.value && Object.entries(repo.heads).map(([name, h]) => `${name} @ ${h.slice(0, 7)}`).join(" · ") }),
       /* @__PURE__ */ jsx("div", { id: "tree-order", children: /* @__PURE__ */ jsx(OrderSwitch, {}) }),
       /* @__PURE__ */ jsx("button", { type: "button", id: "help", title: "Atalhos (?)", "aria-label": "Atalhos do teclado", onClick: () => $("keys").showModal(), children: /* @__PURE__ */ jsx("kbd", { children: "?" }) })
     ] })

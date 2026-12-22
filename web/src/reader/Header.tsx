@@ -1,7 +1,7 @@
-import { project } from '../project.ts';
+import { inner, projectOf } from '../project.ts';
 import { visit } from '../router.tsx';
 import { ask } from '../search/ask.ts';
-import { enclosing, head, progress, reading, view } from '../state.ts';
+import { enclosing, head, headOf, progress, reading, view } from '../state.ts';
 import type { SourceFile } from '../types.ts';
 import { $, baseName, urlOf } from '../ui/dom.ts';
 import { crumbs } from '../ui/format.ts';
@@ -71,7 +71,7 @@ const linked = signal(false);
 
 async function copyPermalink() {
   const file = reading(),
-    rev = file.rev || head.peek();
+    rev = file.rev || headOf(file.path);
   await navigator.clipboard.writeText(`${location.origin}${urlOf(file.path)}?rev=${rev}${rangeText(view.range, '#L', '-L')}`);
   linked.value = true;
   clearTimeout(linkedTimer);
@@ -141,7 +141,10 @@ const GitHub = () => (
     class="out"
     target="_blank"
     rel="noreferrer"
-    href={() => spot.value && `https://github.com/${project.github}/blob/${view.file?.rev || head.value}/${spot.value.path}${rangeText(spot.value.range, '#L', '-L')}`}
+    href={() =>
+      spot.value &&
+      `https://github.com/${projectOf(spot.value.path).github}/blob/${view.file?.rev || (head.value && headOf(spot.value.path))}/${inner(spot.value.path)}${rangeText(spot.value.range, '#L', '-L')}`
+    }
   >
     GitHub
     <svg aria-hidden="true" viewBox="0 0 16 16">

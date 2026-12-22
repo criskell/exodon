@@ -61,6 +61,8 @@ interface Drawn {
   listing: HTMLUListElement;
   journey: HTMLDivElement;
   expression: HTMLSpanElement;
+  who: HTMLSpanElement;
+  hero: HTMLElement;
   within: HTMLAnchorElement;
   copy: HTMLButtonElement;
   arch: HTMLSelectElement;

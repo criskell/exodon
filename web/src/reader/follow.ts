@@ -1,3 +1,4 @@
+import { projectOf } from '../project.ts';
 import { isCompilerName, lessonFor } from '../data/cpp.ts';
 import { lessonAt } from './lesson.tsx';
 import { getJSON } from '../model/api.ts';
@@ -9,6 +10,8 @@ import { symbolURL } from '../ui/format.ts';
 import { hideCard, pinLesson } from './card.tsx';
 import { code, locate, pointAt, repaintMarks } from './code.ts';
 import { openRefs } from './refs.tsx';
+
+const LINUX_SEARCH = ['include/', 'arch/x86/include/', 'arch/x86/include/generated/', 'include/uapi/', 'arch/x86/include/uapi/', 'arch/x86/include/generated/uapi/'];
 
 const SEARCH = [
   '',
@@ -41,9 +44,9 @@ function searchRoots() {
   let gen = '',
     clang = '';
   for (const p of repo.set) {
-    const g = /^out\/[^/]+\/gen\//.exec(p)?.[0];
+    const g = /^v8\/out\/[^/]+\/gen\//.exec(p)?.[0];
     if (g && (!gen || g.length < gen.length || (g.length === gen.length && g < gen))) gen = g;
-    clang ||= /^third_party\/llvm-build\/Release\+Asserts\/lib\/clang\/([^/]+)\//.exec(p)?.[1] ?? '';
+    clang ||= /^v8\/third_party\/llvm-build\/Release\+Asserts\/lib\/clang\/([^/]+)\//.exec(p)?.[1] ?? '';
   }
   return (roots = { gen, clang });
 }
@@ -53,13 +56,14 @@ export function includeTarget(name: string, from: string): string | undefined {
     bare = name.replace(/^(\.\.\/)+/, '');
   const near = dirName(from) + name;
   if (repo.set.has(near)) return near;
-  for (const root of SEARCH) {
-    const dir = root === 'GEN' ? gen : root.replace('VERSION', clang);
+  const pre = projectOf(from).name;
+  for (const root of pre === 'linux' ? LINUX_SEARCH : SEARCH) {
+    const dir = root === 'GEN' ? gen : `${pre}/${root.replace('VERSION', clang)}`;
     if ((root === 'GEN' && !gen) || (root.includes('VERSION') && !clang)) continue;
     if (repo.set.has(dir + bare)) return dir + bare;
   }
   let best: string | undefined;
-  for (const p of repo.set) if (p.endsWith(`/${bare}`) && (!best || p.length < best.length)) best = p;
+  for (const p of repo.set) if (p.startsWith(`${pre}/`) && p.endsWith(`/${bare}`) && (!best || p.length < best.length)) best = p;
   return best;
 }
 
