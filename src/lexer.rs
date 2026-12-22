@@ -55,7 +55,7 @@ static CPP: LazyLock<Words> = LazyLock::new(|| {
 });
 static TORQUE: LazyLock<Words> = LazyLock::new(|| {
     words(
-        "bitfield break builtin class const constexpr continue debug deferred else enum export extends extern
+        "bit bitfield bits break builtin class const constexpr continue debug deferred else enum export extends extern
         false for generates goto if implicit import intrinsic javascript js label labels let macro namespace never new
         operator otherwise return runtime shape static struct tail this transient transitioning true try type
         typeswitch unreachable weak while case of",

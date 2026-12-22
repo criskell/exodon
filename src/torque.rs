@@ -8,6 +8,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 pub const SERVER: &str = "torque-language-server";
+pub const GENERATED: &str = "/gen/torque-generated/";
+const LINK: &[u8] = b"crsrc.org/c/v8/";
+const POSITION: &[u8] = b"SetSourcePosition(\"";
 const FIRST_QUESTION: u64 = 10;
 
 pub struct Script {
@@ -27,6 +30,90 @@ pub fn sources(repo: &Path) -> Vec<String> {
     let list = Command::new("git").arg("-C").arg(repo).args(["ls-files", "src/*.tq", "third_party/v8/*.tq"]).output();
     let list = list.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     list.lines().filter(|p| repo.join(p).is_file()).map(String::from).collect()
+}
+
+pub fn generated(repo: &Path, headers: &[String]) -> Vec<String> {
+    let Some(root) = headers.iter().find_map(|h| h.find(GENERATED).map(|i| &h[..i + GENERATED.len()])) else { return vec![] };
+    let (mut out, mut dirs) = (vec![], vec![repo.join(root)]);
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            match entry.file_type() {
+                Ok(t) if t.is_dir() => dirs.push(entry.path()),
+                Ok(t) if t.is_file() => out.extend(entry.path().strip_prefix(repo).ok().map(|p| p.to_string_lossy().into_owned())),
+                _ => {}
+            }
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+fn number(text: &[u8]) -> Option<u32> {
+    let digits = text.iter().position(|b| !b.is_ascii_digit()).unwrap_or(text.len());
+    std::str::from_utf8(&text[..digits]).ok()?.parse().ok()
+}
+
+fn script_path(text: &[u8]) -> Option<String> {
+    let mut path = std::str::from_utf8(text).ok()?;
+    while let Some(rest) = path.strip_prefix("../") {
+        path = rest;
+    }
+    path.ends_with(".tq").then(|| path.to_string())
+}
+
+pub fn origins(src: &[u8]) -> Vec<(u32, String, u32)> {
+    let mut out: Vec<(u32, String, u32)> = vec![];
+    for (n, line) in src.split(|&b| b == b'\n').enumerate() {
+        let n = n as u32 + 1;
+        let found = if let Some(i) = memchr::memmem::find(line, LINK) {
+            let rest = &line[i + LINK.len()..];
+            memchr::memmem::find(rest, b"?l=").and_then(|q| Some((script_path(&rest[..q])?, number(&rest[q + 3..])?, if line.trim_ascii_start().starts_with(b"//") { n + 1 } else { n })))
+        } else if let Some(i) = memchr::memmem::find(line, POSITION) {
+            let rest = &line[i + POSITION.len()..];
+            memchr::memchr(b'"', rest).and_then(|q| Some((script_path(&rest[..q])?, number(rest[q + 1..].trim_ascii_start().strip_prefix(b",")?.trim_ascii_start())?, n)))
+        } else {
+            None
+        };
+        let Some((path, to, at)) = found else { continue };
+        if out.last().is_some_and(|o| o.1 == path && o.2 == to) {
+            continue;
+        }
+        out.push((at, path, to));
+    }
+    out
+}
+
+pub fn file_origins(ix: &Index, path: &str) -> Vec<(u32, String, u32)> {
+    let Some(&i) = ix.by_path.get(path).filter(|_| path.contains(GENERATED)) else { return vec![] };
+    let src = ix.src(&ix.files[i as usize]);
+    let mut out: Vec<(u32, String, u32)> = origins(src).into_iter().filter(|o| ix.by_path.contains_key(&o.1)).collect();
+    for (n, line) in src.split(|&b| b == b'\n').enumerate() {
+        let Some(name) = line.strip_prefix(b"TF_BUILTIN(").and_then(|l| std::str::from_utf8(&l[..l.iter().position(|&b| !is_word(b))?]).ok()) else { continue };
+        if let Some((to, at)) = by_name(ix, name) {
+            out.push((n as u32 + 1, to.to_string(), at));
+        }
+    }
+    out.sort_unstable_by_key(|o| o.0);
+    out
+}
+
+fn by_name<'a>(ix: &'a Index, name: &str) -> Option<(&'a str, u32)> {
+    let mangled = name.rsplit_once('_').filter(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).and_then(|(head, _)| head.split('_').next());
+    let guesses = [name.strip_prefix("TorqueStruct"), name.strip_prefix("TorqueGenerated").map(|n| n.strip_suffix("Asserts").unwrap_or(n)), mangled, Some(name)];
+    guesses
+        .into_iter()
+        .flatten()
+        .filter(|g| !g.is_empty())
+        .find_map(|g| ix.defs_of(g).filter(|s| ix.path(s).ends_with(".tq") && !s.decl).min_by_key(|s| (ix.path(s), s.line)).map(|s| (ix.path(s), s.line)))
+}
+
+pub fn origin<'a>(ix: &'a Index, path: &str, line: u32, name: &str) -> Option<(&'a str, u32)> {
+    if !path.contains(GENERATED) {
+        return None;
+    }
+    let f = &ix.files[*ix.by_path.get(path)? as usize];
+    let marked = origins(ix.src(f)).into_iter().find(|o| o.0 == line).and_then(|o| Some((ix.by_path.get_key_value(&o.1)?.0.as_str(), o.2)));
+    marked.or_else(|| by_name(ix, name))
 }
 
 fn lines(text: &[u8]) -> Vec<u32> {
@@ -172,6 +259,14 @@ mod tests {
         let text = b"const a: Smi = 1x; // no\nfoo('no', \"no\"); /* no */ b2";
         let found: Vec<&[u8]> = names(text).into_iter().map(|i| crate::exact::word_at(text, i)).collect();
         assert_eq!(found, [&b"const"[..], b"a", b"Smi", b"foo", b"b2"]);
+    }
+
+    #[test]
+    fn generated_lines_point_back_to_their_script() {
+        let text = b"// https://crsrc.org/c/v8/src/builtins/symbol.tq?l=9&c=1\nTNode<Symbol> ThisSymbolValue_0() {\n  ca_.SetSourcePosition(\"../../src/builtins/symbol.tq\", 13);\n  ca_.SetSourcePosition(\"../../src/builtins/symbol.tq\", 13);\n  V(SYMBOL_TYPE, 128) /* https://crsrc.org/c/v8/src/objects/name.tq?l=42&c=1 */\n  ca_.SetSourcePosition(\"../../src/foo.cc\", 3);";
+        let found = origins(text);
+        let found: Vec<(u32, &str, u32)> = found.iter().map(|o| (o.0, o.1.as_str(), o.2)).collect();
+        assert_eq!(found, [(2, "src/builtins/symbol.tq", 9), (3, "src/builtins/symbol.tq", 13), (5, "src/objects/name.tq", 42)]);
     }
 
     #[test]

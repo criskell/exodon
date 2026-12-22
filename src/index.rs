@@ -99,7 +99,9 @@ impl Index {
         let t = Instant::now();
         let head = head_of(repo)?;
         let stored = Exact::read(repo);
-        let (blob, files) = load(repo, &stored.headers())?;
+        let mut headers = stored.headers();
+        headers.extend(crate::torque::generated(repo, &headers));
+        let (blob, files) = load(repo, &headers)?;
         let mut ix = Index {
             head,
             blob,

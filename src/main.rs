@@ -64,11 +64,26 @@ struct SymOut<'a> {
     exact: bool,
     #[serde(skip_serializing_if = "str::is_empty")]
     why: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tq: Option<(&'a str, u32)>,
 }
 
 fn sym_out<'a>(ix: &'a Index, s: &'a Sym) -> SymOut<'a> {
     let f = &ix.files[s.file as usize];
-    SymOut { name: &s.name, kind: s.kind, scope: &s.scope, sig: &s.sig, path: &f.path, line: s.line, end: s.end, decl: s.decl, arch: f.arch, exact: false, why: "" }
+    SymOut {
+        name: &s.name,
+        kind: s.kind,
+        scope: &s.scope,
+        sig: &s.sig,
+        path: &f.path,
+        line: s.line,
+        end: s.end,
+        decl: s.decl,
+        arch: f.arch,
+        exact: false,
+        why: "",
+        tq: torque::origin(ix, &f.path, s.line, &s.name),
+    }
 }
 
 async fn boot(State(app): State<App>) -> Response {
@@ -129,6 +144,7 @@ fn file_payload(ix: &Index, i: u32) -> Vec<u8> {
         "arch": f.arch,
         "layer": f.layer,
         "dead": dead_lines(ix, f),
+        "torque": torque::file_origins(ix, &f.path),
     });
     payload(ix, ix.src(f), f.lang, meta)
 }
@@ -251,7 +267,7 @@ fn place_out<'a>(ix: &'a Index, name: &'a str, p: &Place<'a>) -> SymOut<'a> {
     let known = ix.file_syms(ix.by_path[p.path]).iter().filter(|s| s.line == p.line).max_by_key(|s| (&*s.name == name, s.end));
     match known {
         Some(s) => SymOut { name, exact: p.sure, ..sym_out(ix, s) },
-        None => SymOut { name, kind: "", scope: "", sig: "", path: p.path, line: p.line, end: p.line, decl: false, arch: "", exact: p.sure, why: "" },
+        None => SymOut { name, kind: "", scope: "", sig: "", path: p.path, line: p.line, end: p.line, decl: false, arch: "", exact: p.sure, why: "", tq: torque::origin(ix, p.path, p.line, name) },
     }
 }
 
