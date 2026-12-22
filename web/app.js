@@ -4742,17 +4742,17 @@ print(count(10000000));
   function jump(e) {
     document.getElementById(e.currentTarget.dataset.to)?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
-  function Index({ fns }) {
-    return /* @__PURE__ */ jsxs("nav", { class: "lab-index", "aria-label": "Funções", children: [
-      /* @__PURE__ */ jsx("p", { children: "Índice" }),
-      /* @__PURE__ */ jsx("ol", { children: fns.map((fn) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { type: "button", "data-to": anchor(fn), onClick: jump, children: [
+  function Toc({ fns }) {
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { type: "button", "data-to": "lab-top", onClick: jump, children: [
+        /* @__PURE__ */ jsx("strong", { children: "Código" }),
+        /* @__PURE__ */ jsx("span", { children: "editor e saída" })
+      ] }) }),
+      fns.map((fn) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { type: "button", "data-to": anchor(fn), onClick: jump, children: [
         /* @__PURE__ */ jsx("strong", { children: fn.title || "Script" }),
         /* @__PURE__ */ jsx("span", { class: fn.steps.some((s) => s.kind === "down") ? "fell" : "", children: summary(fn) })
-      ] }) })) })
+      ] }) }))
     ] });
-  }
-  function Rail2({ fns }) {
-    return /* @__PURE__ */ jsx("nav", { class: "lab-rail", id: "lab-rail", "aria-label": "Pular para uma função", children: /* @__PURE__ */ jsx("ul", { children: fns.map((fn) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("button", { type: "button", "data-to": anchor(fn), "aria-label": fn.title || "Script", onClick: jump, children: /* @__PURE__ */ jsx("span", { children: fn.title || "Script" }) }) })) }) });
   }
   var watching;
   function watch2() {
@@ -4761,15 +4761,12 @@ print(count(10000000));
     watching = new IntersectionObserver(
       (entries) => {
         for (const e of entries) seen.set(e.target.id, e.isIntersecting);
-        const on = [...document.querySelectorAll(".lab-fn")].find((el) => seen.get(el.id))?.id;
-        const rail2 = $("lab-rail");
-        if (!rail2) return;
-        rail2.classList.toggle("show", !!on || scrollY > 400);
-        for (const a of rail2.querySelectorAll("button")) a.classList.toggle("on", a.dataset.to === on);
+        const on = [...document.querySelectorAll("#lab-top, .lab-fn")].find((el) => seen.get(el.id))?.id;
+        for (const a of document.querySelectorAll("#lab-toc button")) a.classList.toggle("on", a.dataset.to === on);
       },
       { rootMargin: "-120px 0px -45% 0px" }
     );
-    for (const el of document.querySelectorAll(".lab-fn")) watching.observe(el);
+    for (const el of document.querySelectorAll("#lab-top, .lab-fn")) watching.observe(el);
   }
   function FnPart({ fn, run }) {
     const has = (kind) => fn.sections.some((s) => s.kind === (kind === "graph" ? "maglev" : kind) && (kind !== "graph" || parseGraph(s.text)));
@@ -4859,6 +4856,7 @@ print(count(10000000));
       last = null;
       $("lab-print").replaceChildren(/* @__PURE__ */ jsx("span", { class: "fail", children: answer }));
       $("lab-time").textContent = "";
+      $("lab-toc").replaceChildren();
       out.replaceChildren();
       return;
     }
@@ -4867,12 +4865,9 @@ print(count(10000000));
     $("lab-print").textContent = printed || "(nada impresso)";
     $("lab-time").textContent = answer.timeout ? "parou em 10 s" : `${answer.ms.toLocaleString("pt-BR")} ms${answer.truncated ? " · saída cortada" : ""}`;
     const fns = functionsOf(answer);
+    $("lab-toc").replaceChildren(/* @__PURE__ */ jsx(Toc, { fns }));
     out.replaceChildren(
-      /* @__PURE__ */ jsxs(Fragment, { children: [
-        fns.length > 1 && /* @__PURE__ */ jsx(Index, { fns }),
-        fns.length > 1 && /* @__PURE__ */ jsx(Rail2, { fns }),
-        fns.map((fn) => /* @__PURE__ */ jsx(FnPart, { fn, run: answer }))
-      ] })
+      /* @__PURE__ */ jsx(Fragment, { children: fns.map((fn) => /* @__PURE__ */ jsx(FnPart, { fn, run: answer })) })
     );
     watch2();
   }
@@ -4896,31 +4891,37 @@ print(count(10000000));
     execute();
   }
   var Lab = () => /* @__PURE__ */ jsxs("div", { class: "lab", id: "lab", children: [
-    /* @__PURE__ */ jsxs("div", { class: "lab-hero", children: [
-      /* @__PURE__ */ jsx("p", { class: "lab-kicker", children: "d8 · Ignition · Sparkplug · Maglev · TurboFan" }),
-      /* @__PURE__ */ jsx("h1", { children: "Laboratório" }),
-      /* @__PURE__ */ jsx("p", { children: "Escreva JavaScript, rode no d8 deste V8 e veja cada função subir de nível, ser otimizada e, às vezes, cair de volta." })
+    /* @__PURE__ */ jsxs("nav", { class: "lab-side", "aria-label": "Índice", children: [
+      /* @__PURE__ */ jsx("p", { children: "Índice" }),
+      /* @__PURE__ */ jsx("ol", { id: "lab-toc" })
     ] }),
-    /* @__PURE__ */ jsxs("section", { class: "lab-box lab-editor", children: [
-      /* @__PURE__ */ jsxs("div", { class: "lab-bar", id: "lab-example", role: "group", "aria-label": "Exemplos", children: [
-        EXAMPLES.map((x) => /* @__PURE__ */ jsx("button", { type: "button", "data-example": x.id, "aria-pressed": String(localStorage.lab === x.code || !localStorage.lab && x === EXAMPLES[0]), onClick: () => pick2(x.id), children: x.label })),
-        /* @__PURE__ */ jsx("button", { type: "button", id: "lab-run", class: "primary", onClick: execute, children: "Executar" }),
-        /* @__PURE__ */ jsx("kbd", { children: "Ctrl ↵" })
+    /* @__PURE__ */ jsxs("div", { class: "lab-main", children: [
+      /* @__PURE__ */ jsxs("div", { class: "lab-hero", id: "lab-top", children: [
+        /* @__PURE__ */ jsx("p", { class: "lab-kicker", children: "d8 · Ignition · Sparkplug · Maglev · TurboFan" }),
+        /* @__PURE__ */ jsx("h1", { children: "Laboratório" }),
+        /* @__PURE__ */ jsx("p", { children: "Escreva JavaScript, rode no d8 deste V8 e veja cada função subir de nível, ser otimizada e, às vezes, cair de volta." })
       ] }),
-      /* @__PURE__ */ jsxs("div", { class: "lab-code", children: [
-        /* @__PURE__ */ jsx("pre", { id: "lab-lines", "aria-hidden": "true" }),
-        /* @__PURE__ */ jsxs("div", { class: "lab-text", children: [
-          /* @__PURE__ */ jsx("pre", { id: "lab-paint", "aria-hidden": "true" }),
-          /* @__PURE__ */ jsx("textarea", { id: "lab-code", spellcheck: false, "aria-label": "Código JavaScript", onKeyDown: onKey2, onInput: repaint2, children: localStorage.lab || EXAMPLES[0].code })
+      /* @__PURE__ */ jsxs("section", { class: "lab-box lab-editor", children: [
+        /* @__PURE__ */ jsxs("div", { class: "lab-bar", id: "lab-example", role: "group", "aria-label": "Exemplos", children: [
+          EXAMPLES.map((x) => /* @__PURE__ */ jsx("button", { type: "button", "data-example": x.id, "aria-pressed": String(localStorage.lab === x.code || !localStorage.lab && x === EXAMPLES[0]), onClick: () => pick2(x.id), children: x.label })),
+          /* @__PURE__ */ jsx("button", { type: "button", id: "lab-run", class: "primary", onClick: execute, children: "Executar" }),
+          /* @__PURE__ */ jsx("kbd", { children: "Ctrl ↵" })
+        ] }),
+        /* @__PURE__ */ jsxs("div", { class: "lab-code", children: [
+          /* @__PURE__ */ jsx("pre", { id: "lab-lines", "aria-hidden": "true" }),
+          /* @__PURE__ */ jsxs("div", { class: "lab-text", children: [
+            /* @__PURE__ */ jsx("pre", { id: "lab-paint", "aria-hidden": "true" }),
+            /* @__PURE__ */ jsx("textarea", { id: "lab-code", spellcheck: false, "aria-label": "Código JavaScript", onKeyDown: onKey2, onInput: repaint2, children: localStorage.lab || EXAMPLES[0].code })
+          ] })
+        ] }),
+        /* @__PURE__ */ jsxs("div", { class: "lab-output", children: [
+          /* @__PURE__ */ jsx("span", { children: "Saída" }),
+          /* @__PURE__ */ jsx("pre", { id: "lab-print" }),
+          /* @__PURE__ */ jsx("span", { id: "lab-time" })
         ] })
       ] }),
-      /* @__PURE__ */ jsxs("div", { class: "lab-output", children: [
-        /* @__PURE__ */ jsx("span", { children: "Saída" }),
-        /* @__PURE__ */ jsx("pre", { id: "lab-print" }),
-        /* @__PURE__ */ jsx("span", { id: "lab-time" })
-      ] })
-    ] }),
-    /* @__PURE__ */ jsx("div", { id: "lab-out" })
+      /* @__PURE__ */ jsx("div", { id: "lab-out" })
+    ] })
   ] });
   function lab(top) {
     begin();

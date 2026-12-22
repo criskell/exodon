@@ -258,37 +258,24 @@ function jump(e: MouseEvent) {
   document.getElementById((e.currentTarget as HTMLElement).dataset.to!)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-function Index({ fns }: { fns: Fn[] }) {
+function Toc({ fns }: { fns: Fn[] }) {
   return (
-    <nav class="lab-index" aria-label="Funções">
-      <p>Índice</p>
-      <ol>
-        {fns.map(fn => (
-          <li>
-            <button type="button" data-to={anchor(fn)} onClick={jump}>
-              <strong>{fn.title || 'Script'}</strong>
-              <span class={fn.steps.some(s => s.kind === 'down') ? 'fell' : ''}>{summary(fn)}</span>
-            </button>
-          </li>
-        ))}
-      </ol>
-    </nav>
-  );
-}
-
-function Rail({ fns }: { fns: Fn[] }) {
-  return (
-    <nav class="lab-rail" id="lab-rail" aria-label="Pular para uma função">
-      <ul>
-        {fns.map(fn => (
-          <li>
-            <button type="button" data-to={anchor(fn)} aria-label={fn.title || 'Script'} onClick={jump}>
-              <span>{fn.title || 'Script'}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </nav>
+    <>
+      <li>
+        <button type="button" data-to="lab-top" onClick={jump}>
+          <strong>Código</strong>
+          <span>editor e saída</span>
+        </button>
+      </li>
+      {fns.map(fn => (
+        <li>
+          <button type="button" data-to={anchor(fn)} onClick={jump}>
+            <strong>{fn.title || 'Script'}</strong>
+            <span class={fn.steps.some(s => s.kind === 'down') ? 'fell' : ''}>{summary(fn)}</span>
+          </button>
+        </li>
+      ))}
+    </>
   );
 }
 
@@ -300,15 +287,12 @@ function watch() {
   watching = new IntersectionObserver(
     entries => {
       for (const e of entries) seen.set(e.target.id, e.isIntersecting);
-      const on = [...document.querySelectorAll<HTMLElement>('.lab-fn')].find(el => seen.get(el.id))?.id;
-      const rail = $('lab-rail');
-      if (!rail) return;
-      rail.classList.toggle('show', !!on || scrollY > 400);
-      for (const a of rail.querySelectorAll<HTMLElement>('button')) a.classList.toggle('on', a.dataset.to === on);
+      const on = [...document.querySelectorAll<HTMLElement>('#lab-top, .lab-fn')].find(el => seen.get(el.id))?.id;
+      for (const a of document.querySelectorAll<HTMLElement>('#lab-toc button')) a.classList.toggle('on', a.dataset.to === on);
     },
     { rootMargin: '-120px 0px -45% 0px' },
   );
-  for (const el of document.querySelectorAll('.lab-fn')) watching.observe(el);
+  for (const el of document.querySelectorAll('#lab-top, .lab-fn')) watching.observe(el);
 }
 
 function FnPart({ fn, run }: { fn: Fn; run: Run }) {
@@ -447,6 +431,7 @@ async function execute() {
     last = null;
     $('lab-print')!.replaceChildren(<span class="fail">{answer}</span>);
     $('lab-time')!.textContent = '';
+    $('lab-toc')!.replaceChildren();
     out.replaceChildren();
     return;
   }
@@ -459,10 +444,9 @@ async function execute() {
   $('lab-print')!.textContent = printed || '(nada impresso)';
   $('lab-time')!.textContent = answer.timeout ? 'parou em 10 s' : `${answer.ms.toLocaleString('pt-BR')} ms${answer.truncated ? ' · saída cortada' : ''}`;
   const fns = functionsOf(answer);
+  $('lab-toc')!.replaceChildren(<Toc fns={fns} />);
   out.replaceChildren(
     <>
-      {fns.length > 1 && <Index fns={fns} />}
-      {fns.length > 1 && <Rail fns={fns} />}
       {fns.map(fn => (
         <FnPart fn={fn} run={answer} />
       ))}
@@ -494,39 +478,45 @@ function pick(id: string) {
 
 const Lab = () => (
   <div class="lab" id="lab">
-    <div class="lab-hero">
-      <p class="lab-kicker">d8 · Ignition · Sparkplug · Maglev · TurboFan</p>
-      <h1>Laboratório</h1>
-      <p>Escreva JavaScript, rode no d8 deste V8 e veja cada função subir de nível, ser otimizada e, às vezes, cair de volta.</p>
-    </div>
-    <section class="lab-box lab-editor">
-      <div class="lab-bar" id="lab-example" role="group" aria-label="Exemplos">
-        {EXAMPLES.map(x => (
-          <button type="button" data-example={x.id} aria-pressed={String(localStorage.lab === x.code || (!localStorage.lab && x === EXAMPLES[0]))} onClick={() => pick(x.id)}>
-            {x.label}
+    <nav class="lab-side" aria-label="Índice">
+      <p>Índice</p>
+      <ol id="lab-toc" />
+    </nav>
+    <div class="lab-main">
+      <div class="lab-hero" id="lab-top">
+        <p class="lab-kicker">d8 · Ignition · Sparkplug · Maglev · TurboFan</p>
+        <h1>Laboratório</h1>
+        <p>Escreva JavaScript, rode no d8 deste V8 e veja cada função subir de nível, ser otimizada e, às vezes, cair de volta.</p>
+      </div>
+      <section class="lab-box lab-editor">
+        <div class="lab-bar" id="lab-example" role="group" aria-label="Exemplos">
+          {EXAMPLES.map(x => (
+            <button type="button" data-example={x.id} aria-pressed={String(localStorage.lab === x.code || (!localStorage.lab && x === EXAMPLES[0]))} onClick={() => pick(x.id)}>
+              {x.label}
+            </button>
+          ))}
+          <button type="button" id="lab-run" class="primary" onClick={execute}>
+            Executar
           </button>
-        ))}
-        <button type="button" id="lab-run" class="primary" onClick={execute}>
-          Executar
-        </button>
-        <kbd>Ctrl ↵</kbd>
-      </div>
-      <div class="lab-code">
-        <pre id="lab-lines" aria-hidden="true" />
-        <div class="lab-text">
-          <pre id="lab-paint" aria-hidden="true" />
-          <textarea id="lab-code" spellcheck={false} aria-label="Código JavaScript" onKeyDown={onKey} onInput={repaint}>
-            {localStorage.lab || EXAMPLES[0].code}
-          </textarea>
+          <kbd>Ctrl ↵</kbd>
         </div>
-      </div>
-      <div class="lab-output">
-        <span>Saída</span>
-        <pre id="lab-print" />
-        <span id="lab-time" />
-      </div>
-    </section>
-    <div id="lab-out" />
+        <div class="lab-code">
+          <pre id="lab-lines" aria-hidden="true" />
+          <div class="lab-text">
+            <pre id="lab-paint" aria-hidden="true" />
+            <textarea id="lab-code" spellcheck={false} aria-label="Código JavaScript" onKeyDown={onKey} onInput={repaint}>
+              {localStorage.lab || EXAMPLES[0].code}
+            </textarea>
+          </div>
+        </div>
+        <div class="lab-output">
+          <span>Saída</span>
+          <pre id="lab-print" />
+          <span id="lab-time" />
+        </div>
+      </section>
+      <div id="lab-out" />
+    </div>
   </div>
 );
 

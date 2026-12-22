@@ -75,7 +75,7 @@ test('/lab opens the lab too', async t => {
   await page.waitForSelector(DONE);
 });
 
-test('the index and the side rail jump to a function', async t => {
+test('the sidebar index jumps to a function and follows the scroll', async t => {
   const { page } = await openReader(t, '/lab');
   page.setDefaultTimeout(15000);
   await page.evaluate(() => {
@@ -84,11 +84,11 @@ test('the index and the side rail jump to a function', async t => {
   await page.reload();
   await page.waitForSelector(DONE);
   if (await page.isVisible('.fail')) return t.skip('this clone has no d8 build');
-  assert.deepEqual(await page.locator('.lab-index strong').allTextContents(), ['add', 'mul', 'Script']);
-  await page.locator('.lab-index button[data-to="fn-mul"]').click();
-  await page.waitForSelector('.lab-rail.show button.on[data-to="fn-mul"]');
-  await page.locator('.lab-rail button[data-to="fn-add"]').click();
-  await page.waitForSelector('.lab-rail button.on[data-to="fn-add"]');
+  assert.deepEqual(await page.locator('#lab-toc strong').allTextContents(), ['Código', 'add', 'mul', 'Script']);
+  await page.locator('#lab-toc button[data-to="fn-mul"]').click();
+  await page.waitForSelector('#lab-toc button.on[data-to="fn-mul"]');
+  await page.locator('#lab-toc button[data-to="lab-top"]').click();
+  await page.waitForSelector('#lab-toc button.on[data-to="lab-top"]');
   assert.equal(new URL(page.url()).pathname, '/lab');
   await page.evaluate(() => localStorage.removeItem('lab'));
 });
