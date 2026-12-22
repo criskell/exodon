@@ -1,0 +1,69 @@
+#!/usr/bin/env ruby
+require 'fileutils'
+require 'net/http'
+
+ROOT = __dir__
+V8 = ENV.fetch('V8', File.expand_path('~/devel/v8-upstream/v8'))
+LINUX = ENV.fetch('LINUX', File.expand_path('~/devel/linux-upstream'))
+PORT = ENV.fetch('PORT', '4710')
+CACHE = ENV.fetch('XDG_CACHE_HOME', File.expand_path('~/.cache/exodon-4701'))
+STATE = File.join(ROOT, 'target', 'run')
+PID = File.join(STATE, 'exodon.pid')
+LOG = File.join(STATE, 'exodon.log')
+URL = "http://localhost:#{PORT}"
+
+def step(*command, dir: ROOT)
+  system(*command, chdir: dir, exception: true)
+end
+
+def running_pid
+  pid = Integer(File.read(PID), exception: false)
+  pid if pid && Process.kill(0, pid)
+rescue Errno::ENOENT, Errno::ESRCH
+  nil
+end
+
+def ready?
+  Net::HTTP.get_response(URI("#{URL}/api/head")).is_a?(Net::HTTPSuccess)
+rescue SystemCallError
+  false
+end
+
+def wait_until_ready(pid)
+  until ready?
+    abort "exodon parou; veja #{LOG}" unless Process.waitpid(pid, Process::WNOHANG).nil?
+    sleep 1
+  end
+end
+
+def start
+  abort "exodon já está rodando em #{URL}" if running_pid
+  step('pnpm', 'install', '--silent', dir: File.join(ROOT, 'web'))
+  step('node', 'build.js', dir: File.join(ROOT, 'web'))
+  step('cargo', 'build', '--release')
+  FileUtils.mkdir_p(STATE)
+  pid = spawn({ 'XDG_CACHE_HOME' => CACHE }, File.join(ROOT, 'target', 'release', 'exodon'), V8, LINUX, PORT, chdir: ROOT, out: LOG, err: LOG, pgroup: true)
+  File.write(PID, pid)
+  puts 'indexando o V8 e o Linux…'
+  wait_until_ready(pid)
+  Process.detach(pid)
+  puts "exodon no ar em #{URL}"
+end
+
+def stop
+  pid = running_pid
+  abort 'exodon não está rodando' unless pid
+  Process.kill('TERM', -Process.getpgid(pid))
+  sleep 0.2 while running_pid
+  File.delete(PID)
+  puts 'exodon desligado'
+end
+
+case ARGV.first
+when nil, 'start' then start
+when 'stop' then stop
+when 'restart'
+  stop if running_pid
+  start
+else abort 'uso: ./run.rb [start|stop|restart]'
+end
