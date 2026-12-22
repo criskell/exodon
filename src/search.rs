@@ -137,6 +137,53 @@ pub fn family<'a>(ix: &'a Index, w: &Where) -> Option<Family<'a>> {
     Some(Family { class, bases, derived, more })
 }
 
+const BUILTINS: &[&str] = &[
+    "__attribute__",
+    "__declspec",
+    "__asm__",
+    "__asm",
+    "__typeof__",
+    "__typeof",
+    "__restrict",
+    "__restrict__",
+    "__thread",
+    "__forceinline",
+    "__inline",
+    "__extension__",
+    "__alignof__",
+    "__int128",
+    "__VA_ARGS__",
+    "__VA_OPT__",
+    "__FILE__",
+    "__LINE__",
+    "__func__",
+    "__FUNCTION__",
+    "__PRETTY_FUNCTION__",
+    "__COUNTER__",
+    "__DATE__",
+    "__TIME__",
+    "__cplusplus",
+    "__clang__",
+    "__clang_major__",
+    "__GNUC__",
+    "__GNUC_MINOR__",
+    "_MSC_VER",
+    "_Pragma",
+    "__x86_64__",
+    "__aarch64__",
+    "__arm__",
+    "__i386__",
+    "__ELF__",
+    "__APPLE__",
+    "__linux__",
+    "_WIN32",
+    "_WIN64",
+];
+
+pub fn is_builtin(name: &str) -> bool {
+    ["__builtin_", "__has_", "__sync_", "__atomic_"].iter().any(|p| name.starts_with(p)) || BUILTINS.contains(&name)
+}
+
 pub fn click<'a>(ix: &'a Index, w: &Where) -> Click<'a> {
     let Some(&file) = ix.by_path.get(&w.path) else { return Click::Unknown };
     let f = &ix.files[file as usize];
@@ -172,6 +219,9 @@ pub fn click<'a>(ix: &'a Index, w: &Where) -> Click<'a> {
         return Click::Known(linked);
     }
     let Some(answer) = places.iter().find_map(|i| ix.exact.resolve(&w.path, start + i)) else {
+        if is_builtin(&w.name) && ix.defs_of(&w.name).next().is_none() {
+            return Click::Outside;
+        }
         let spot = places.first().and_then(|i| {
             let at = start + i;
             macros::parameter(ix, file, at, &w.name)
@@ -763,6 +813,16 @@ pub fn text<'a>(ix: &'a Index, q: &Query) -> Result<Hits<'a>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compiler_builtins_are_known() {
+        for name in ["__attribute__", "__builtin_expect", "__has_feature", "__FILE__", "_MSC_VER"] {
+            assert!(is_builtin(name), "{name}");
+        }
+        for name in ["V8_ALLOW_UNUSED", "attribute", "__foo", "V8_HAS_ATTRIBUTE_UNUSED"] {
+            assert!(!is_builtin(name), "{name}");
+        }
+    }
 
     #[test]
     fn code_search_filters_are_read_from_the_query() {

@@ -167,3 +167,12 @@ test('a guess says when the code around it is not compiled in any build', async 
   const [compiled] = await reader.definitionOf(BUILDER, await lineIn(BUILDER, 'MaglevGraphBuilder::BuildCheckSmi('), 'BuildCheckSmi');
   assert.equal(compiled?.why, undefined);
 });
+
+test('a compiler builtin has no definition to jump to', async t => {
+  const reader = await openReader(t, '/src/base/compiler-specific.h');
+  const path = 'src/base/compiler-specific.h';
+  const line = await lineIn(path, '#define V8_ALLOW_UNUSED __attribute__((unused))');
+  assert.deepEqual(await reader.definitionOf(path, line, '__attribute__'), []);
+  const [own] = await reader.definitionOf(path, line, 'V8_ALLOW_UNUSED');
+  assert.equal(own?.line, line);
+});
