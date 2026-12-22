@@ -40,3 +40,8 @@ test('typing in the editor stays there and control enter runs it', async t => {
   assert.equal(await page.locator('.lab-fn header h3 code').count(), 0);
   await page.evaluate(() => localStorage.removeItem('lab'));
 });
+
+test('/lab opens the lab too', async t => {
+  const { page } = await openReader(t, '/lab');
+  await page.waitForSelector(DONE);
+});

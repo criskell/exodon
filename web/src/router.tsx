@@ -118,7 +118,7 @@ export function route(state?: Visited | null): unknown {
   if (!path) return home(top);
   if (path === 'search') return openSearch(params, top);
   if (path === 'bytecodes') return bytecodes(top);
-  if (path === 'run') return lab(top);
+  if (path === 'run' || path === 'lab') return lab(top);
   if (path.startsWith('symbol/')) return symbol(path.slice(7), params, top);
   if (path.endsWith('/')) return directory(path.slice(0, -1), top);
   const rev = params.rev && /^[0-9a-f]{7,40}$/i.test(params.rev) ? params.rev : '';
