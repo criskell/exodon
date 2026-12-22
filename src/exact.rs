@@ -189,6 +189,12 @@ impl Exact {
         self.by_path.get(path).is_some_and(|&f| !self.files[f as usize].refs.is_empty())
     }
 
+    pub fn touched(&self, path: &str, from: usize, to: usize) -> bool {
+        let refs = self.by_path.get(path).map_or(&[][..], |&f| &self.files[f as usize].refs[..]);
+        let start = refs.partition_point(|r| (r.0 as usize) < from);
+        refs.get(start).is_some_and(|r| (r.0 as usize) < to)
+    }
+
     pub fn refs_between(&self, path: &str, from: usize, to: usize) -> impl Iterator<Item = (usize, u32)> + '_ {
         let refs = self.by_path.get(path).map_or(&[][..], |&f| &self.files[f as usize].refs[..]);
         let start = refs.partition_point(|r| (r.0 as usize) < from);

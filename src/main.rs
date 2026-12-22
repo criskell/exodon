@@ -1,5 +1,6 @@
 mod calls;
 mod clang;
+mod dead;
 mod exact;
 mod history;
 mod index;
@@ -106,6 +107,13 @@ async fn file(State(app): State<App>, Query(q): Query<FileQuery>) -> Response {
     }
 }
 
+fn dead_lines(ix: &Index, f: &index::File) -> Vec<(u32, u32)> {
+    if f.lang != lexer::Lang::Cpp || !ix.exact.compiles(&f.path) {
+        return vec![];
+    }
+    dead::dead(ix.src(f), |a, b| ix.exact.touched(&f.path, a, b))
+}
+
 fn file_payload(ix: &Index, i: u32) -> Vec<u8> {
     let f = &ix.files[i as usize];
     let outline: Vec<_> = ix
@@ -120,6 +128,7 @@ fn file_payload(ix: &Index, i: u32) -> Vec<u8> {
         "arches": v8::arch_siblings(ix, f),
         "arch": f.arch,
         "layer": f.layer,
+        "dead": dead_lines(ix, f),
     });
     payload(ix, ix.src(f), f.lang, meta)
 }
@@ -234,9 +243,7 @@ fn uncompiled(ix: &Index, w: &search::Where) -> &'static str {
     if w.line == 0 || w.line as usize > f.lines.len() {
         return "";
     }
-    let from = f.lines[w.line as usize - 1] as usize;
-    let to = f.lines.get(w.line as usize).map_or(ix.src(f).len(), |&o| o as usize);
-    if ix.exact.refs_between(&f.path, from, to).next().is_none() { "inactive" } else { "" }
+    if dead_lines(ix, f).iter().any(|&(a, b)| (a..=b).contains(&w.line)) { "inactive" } else { "" }
 }
 
 fn place_out<'a>(ix: &'a Index, name: &'a str, p: &Place<'a>) -> SymOut<'a> {
