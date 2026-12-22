@@ -24,3 +24,37 @@ test('a file that does not exist is refused', async () => {
   const response = await fetch(`${SERVER}/api/blame?path=src/nope.cc&from=1&to=2`);
   assert.equal(response.status, 404);
 });
+
+interface Change {
+  hash: string;
+  summary: string;
+  review: string;
+  time: number;
+  added: number;
+  removed: number;
+  path: string;
+}
+
+const log = async (path: string, skip = 0): Promise<Change[]> => (await fetch(`${SERVER}/api/log?${new URLSearchParams({ path, skip: String(skip) })}`)).json();
+
+test('a file log lists its commits newest first, with sizes and reviews', async () => {
+  const changes = await log('src/maglev/maglev-ir.h');
+  assert.equal(changes.length, 100);
+  assert.ok(changes.every((c, i) => i === 0 || c.time <= changes[i - 1].time));
+  assert.ok(changes.every(c => c.hash.length === 40 && c.added + c.removed > 0));
+  assert.ok(changes.some(c => c.review.startsWith('https://chromium-review.googlesource.com/')));
+  const next = await log('src/maglev/maglev-ir.h', 100);
+  assert.ok(next.length > 0 && next[0].hash !== changes[0].hash);
+});
+
+test('a diff shows what one commit changed in the file', async () => {
+  const [change] = await log('src/maglev/maglev-ir.h');
+  const diff = await (await fetch(`${SERVER}/api/diff?${new URLSearchParams({ path: 'src/maglev/maglev-ir.h', hash: change.hash })}`)).text();
+  assert.match(diff, /^diff --git a\/src\/maglev\/maglev-ir\.h/);
+  assert.equal(diff.split('\n').filter(l => l.startsWith('+') && !l.startsWith('+++')).length, change.added);
+});
+
+test('only a commit hash is passed to git', async () => {
+  const response = await fetch(`${SERVER}/api/diff?${new URLSearchParams({ path: 'src/maglev/maglev-ir.h', hash: '--output=/tmp/x' })}`);
+  assert.equal(response.status, 400);
+});
