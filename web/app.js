@@ -4280,9 +4280,9 @@ ${essentialOf(x).what}` : "")
   }
 
   // src/lab/Graph.tsx
-  var CH = 7.4;
-  var ROW2 = 20;
-  var HEAD2 = 30;
+  var CH = 7.9;
+  var ROW2 = 22;
+  var HEAD2 = 32;
   var PAD = 10;
   var GAP_X = 36;
   var GAP_Y = 46;
@@ -4398,8 +4398,8 @@ ${essentialOf(x).what}` : "")
         ] }),
         tags.map((t) => /* @__PURE__ */ jsx("span", { class: `g-tag${t.text === "laço" ? " loop" : ""}`, style: `left:${t.x}px;top:${t.y - 11}px`, children: t.text })),
         placed.map((p) => /* @__PURE__ */ jsxs("section", { class: "g-block", "data-block": p.block.id, style: `left:${p.x}px;top:${p.y}px;width:${p.w}px;height:${p.h}px`, children: [
-          /* @__PURE__ */ jsxs("header", { children: [
-            /* @__PURE__ */ jsx("b", { children: p.block.id }),
+          /* @__PURE__ */ jsxs("div", { class: "g-head", children: [
+            p.block.id,
             p.block.note && /* @__PURE__ */ jsx("span", { children: p.block.note })
           ] }),
           /* @__PURE__ */ jsx("ol", { children: p.block.rows.map(
@@ -4579,50 +4579,47 @@ print(count(10000000));
   }
   function Step({ step: step2, first, run }) {
     if (step2.kind === "up") {
-      const why = TIER_REASONS[step2.reason];
+      const name = TIERS2[step2.tier].name, osr = step2.osr && /* @__PURE__ */ jsxs(Fragment, { children: [
+        " ",
+        /* @__PURE__ */ jsx("abbr", { title: SECTIONS2.osr, children: "no meio do laço (OSR)" })
+      ] });
       return /* @__PURE__ */ jsxs("li", { class: "up", "data-tier": step2.tier, children: [
-        /* @__PURE__ */ jsx("b", { title: TIERS2[step2.tier].what, children: TIERS2[step2.tier].name }),
-        /* @__PURE__ */ jsxs("p", { children: [
-          first ? "Ficou quente e foi otimizada" : "Otimizada de novo",
-          step2.osr && /* @__PURE__ */ jsxs(Fragment, { children: [
-            " ",
-            /* @__PURE__ */ jsx("abbr", { title: SECTIONS2.osr, children: "no meio do laço (OSR)" })
-          ] }),
-          " ",
-          "em ",
-          ms(step2.ms),
-          ".",
-          first && why && /* @__PURE__ */ jsxs("small", { children: [
-            " ",
-            why
-          ] })
-        ] })
+        first ? /* @__PURE__ */ jsxs(Fragment, { children: [
+          "Ficou ",
+          /* @__PURE__ */ jsx("abbr", { title: TIER_REASONS[step2.reason] ?? step2.reason, children: "quente" }),
+          " e foi otimizada pelo ",
+          /* @__PURE__ */ jsx("b", { title: TIERS2[step2.tier].what, children: name })
+        ] }) : /* @__PURE__ */ jsxs(Fragment, { children: [
+          "Otimizada de novo pelo ",
+          /* @__PURE__ */ jsx("b", { title: TIERS2[step2.tier].what, children: name })
+        ] }),
+        osr,
+        " em ",
+        ms(step2.ms),
+        "."
       ] });
     }
     return /* @__PURE__ */ jsxs("li", { class: "down", children: [
-      /* @__PURE__ */ jsx("b", { title: SECTIONS2.deopt, children: "Desotimizou" }),
-      /* @__PURE__ */ jsxs("p", { children: [
-        deoptReason(step2.reason) ?? step2.reason,
-        " Voltou ao Ignition no ponto ",
-        step2.offset,
-        " do bytecode.",
-        /* @__PURE__ */ jsxs("small", { children: [
-          " ",
-          step2.tier ? `Saiu do ${TIERS2[step2.tier].name}, ` : "",
-          DEOPT_KINDS[step2.how] ?? step2.how,
-          ". Motivo no V8: ",
-          /* @__PURE__ */ jsx(Reason, { reason: step2.reason, run })
-        ] })
+      /* @__PURE__ */ jsx("b", { class: "warn", title: `${SECTIONS2.deopt} Desotimização ${DEOPT_KINDS[step2.how] ?? step2.how}.`, children: "Desotimizou" }),
+      step2.tier ? ` do ${TIERS2[step2.tier].name}. ` : ". ",
+      deoptReason(step2.reason) ?? step2.reason,
+      " Voltou ao bytecode no ponto ",
+      step2.offset,
+      ".",
+      /* @__PURE__ */ jsxs("span", { class: "lab-cite", children: [
+        "Motivo no V8: ",
+        /* @__PURE__ */ jsx(Reason, { reason: step2.reason, run })
       ] })
     ] });
   }
   function Track({ steps }) {
-    const took = /* @__PURE__ */ new Map([["ignition", 0]]);
-    for (const s of steps) if (s.kind === "up") took.set(s.tier, (took.get(s.tier) ?? 0) + s.ms);
+    const reached = /* @__PURE__ */ new Set(["ignition"]);
+    for (const s of steps) if (s.kind === "up") reached.add(s.tier);
     const fell = new Set(steps.flatMap((s) => s.kind === "down" && s.tier ? [s.tier] : []));
-    return /* @__PURE__ */ jsx("ol", { class: "lab-track", children: ORDER.filter((key) => took.has(key)).map((key) => /* @__PURE__ */ jsxs("li", { class: `on${fell.has(key) ? " fell" : ""}`, "data-tier": key, title: TIERS2[key].what, children: [
+    const shown2 = ORDER.filter((key) => reached.has(key)), top = shown2[shown2.length - 1];
+    return /* @__PURE__ */ jsx("ol", { class: "lab-track", children: shown2.map((key) => /* @__PURE__ */ jsxs("li", { class: key === top ? "top" : "", "data-tier": key, title: TIERS2[key].what, children: [
       TIERS2[key].name,
-      /* @__PURE__ */ jsx("span", { children: key === "ignition" ? "interpretada" : ms(took.get(key)) })
+      fell.has(key) && /* @__PURE__ */ jsx("span", { class: "warn", title: "Desotimizou deste nível", children: "↩" })
     ] })) });
   }
   var nameLink = (name, at2, cls = "") => `<a data-name="${name}"${cls ? ` class="${cls}"` : ""} href="${at2.path === "src/interpreter/bytecodes.h" ? symbolURL(name) : urlOf(at2.path, at2.line)}">${name}</a>`;
@@ -4649,8 +4646,9 @@ print(count(10000000));
       const graphs = sections.filter((s) => s.kind === "maglev").flatMap((s) => parseGraph(s.text) ?? []);
       return /* @__PURE__ */ jsxs(Fragment, { children: [
         /* @__PURE__ */ jsxs("p", { class: "lab-why", children: [
-          SECTIONS2.maglev,
-          " Passe o mouse num nó para ver de onde vêm as entradas dele e quem usa o resultado; o número laranja marca onde o código pode desotimizar."
+          "Passe o mouse num nó: as entradas acendem em azul, quem usa o resultado fica contornado. ",
+          /* @__PURE__ */ jsx("span", { class: "warn", children: "@N" }),
+          " marca onde o código verifica uma aposta e pode desotimizar."
         ] }),
         graphs.map((g, i) => /* @__PURE__ */ jsxs(Fragment, { children: [
           graphs.length > 1 && /* @__PURE__ */ jsxs("h4", { class: "lab-again", children: [
@@ -4673,21 +4671,19 @@ print(count(10000000));
     const views = VIEWS2.filter(([kind]) => has(kind));
     const open2 = views.some(([k]) => k === "graph") ? "graph" : "";
     return /* @__PURE__ */ jsxs("section", { class: "lab-fn", "data-fn": title2, children: [
-      /* @__PURE__ */ jsxs("header", { children: [
+      /* @__PURE__ */ jsxs("div", { class: "lab-fn-head", children: [
         /* @__PURE__ */ jsx("h3", { children: title2 ? /* @__PURE__ */ jsx("code", { children: title2 }) : "Script" }),
-        !title2 && /* @__PURE__ */ jsx("span", { class: "lab-aside", title: SECTIONS2.top, children: "código fora de funções" }),
+        !title2 && /* @__PURE__ */ jsx("span", { title: SECTIONS2.top, children: "código fora de funções" }),
         /* @__PURE__ */ jsx(Track, { steps })
       ] }),
-      /* @__PURE__ */ jsxs("ol", { class: "lab-story", children: [
+      /* @__PURE__ */ jsxs("ul", { class: "lab-story", children: [
         /* @__PURE__ */ jsxs("li", { class: "start", children: [
+          "Começou no ",
           /* @__PURE__ */ jsx("b", { title: TIERS2.ignition.what, children: "Ignition" }),
-          /* @__PURE__ */ jsx("p", { children: "Começou interpretada." })
+          ", interpretada."
         ] }),
         steps.map((step2, i) => /* @__PURE__ */ jsx(Step, { step: step2, first: i === firstUp, run })),
-        !steps.length && /* @__PURE__ */ jsxs("li", { class: "calm", children: [
-          /* @__PURE__ */ jsx("b", {}),
-          /* @__PURE__ */ jsx("p", { children: "Não ficou quente o bastante para ser otimizada." })
-        ] })
+        !steps.length && /* @__PURE__ */ jsx("li", { class: "calm", children: "Não ficou quente o bastante para ser otimizada." })
       ] }),
       views.length > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [
         /* @__PURE__ */ jsx("div", { class: "order lab-views", role: "group", "aria-label": "Visões", children: views.map(([kind, label2]) => /* @__PURE__ */ jsx("button", { type: "button", "data-view": kind, "aria-pressed": String(kind === open2), children: label2 })) }),
@@ -4704,7 +4700,7 @@ print(count(10000000));
     const order2 = [...fns.keys()].sort((a, b) => +!a - +!b);
     return /* @__PURE__ */ jsxs(Fragment, { children: [
       /* @__PURE__ */ jsxs("h2", { class: "part lab-head", children: [
-        "Saída",
+        /* @__PURE__ */ jsx("span", { children: "Saída" }),
         /* @__PURE__ */ jsxs("span", { class: "lab-status", children: [
           run.timeout ? "Passou de 10 s e foi encerrado." : `Rodou em ${run.ms.toLocaleString("pt-BR")} ms.`,
           run.truncated && " A saída foi cortada."
@@ -4771,7 +4767,7 @@ print(count(10000000));
     ).catch((e) => e.name === "AbortError" ? null : "Não consegui falar com o servidor.");
     if (signal2.aborted || answer === null || !$("lab-out")) return;
     out.removeAttribute("aria-busy");
-    $("lab-run").replaceChildren("Executar", /* @__PURE__ */ jsx("kbd", { children: "Ctrl" }), /* @__PURE__ */ jsx("kbd", { children: "Enter" }));
+    $("lab-run").replaceChildren("Executar", /* @__PURE__ */ jsx("kbd", { children: "Ctrl ↵" }));
     last = typeof answer === "string" ? null : answer;
     out.replaceChildren(typeof answer === "string" ? /* @__PURE__ */ jsx("p", { class: "lab-status fail", children: answer }) : /* @__PURE__ */ jsx(Result, { run: answer }));
   }
@@ -4798,7 +4794,7 @@ print(count(10000000));
     const lines = area.value.split("\n").length;
     $("lab-lines").textContent = Array.from({ length: lines }, (_, i) => i + 1).join("\n");
     area.style.height = "0";
-    area.style.height = `${Math.max(area.scrollHeight, 132)}px`;
+    area.style.height = `${Math.max(area.scrollHeight, 110)}px`;
   }
   var Lab = () => /* @__PURE__ */ jsxs("div", { class: "lab", children: [
     /* @__PURE__ */ jsx("h1", { children: "Laboratório" }),
@@ -4808,8 +4804,7 @@ print(count(10000000));
         /* @__PURE__ */ jsx("div", { class: "order", id: "lab-example", role: "group", "aria-label": "Exemplos", children: EXAMPLES.map((x) => /* @__PURE__ */ jsx("button", { type: "button", "data-example": x.id, "aria-pressed": "false", onClick: () => pick2(x.id), children: x.label })) }),
         /* @__PURE__ */ jsxs("button", { type: "button", id: "lab-run", onClick: execute, children: [
           "Executar",
-          /* @__PURE__ */ jsx("kbd", { children: "Ctrl" }),
-          /* @__PURE__ */ jsx("kbd", { children: "Enter" })
+          /* @__PURE__ */ jsx("kbd", { children: "Ctrl ↵" })
         ] })
       ] }),
       /* @__PURE__ */ jsxs("div", { class: "lab-text", children: [

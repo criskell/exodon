@@ -17,8 +17,8 @@ test('the lab tells how the example climbs the tiers and why it falls back', asy
 
   const add = page.locator('.lab-fn[data-fn="add"]');
   assert.deepEqual(await add.locator('.lab-track li').evaluateAll(l => l.map(x => (x as HTMLElement).dataset.tier)), ['ignition', 'maglev', 'turbofan']);
-  assert.match((await add.locator('.lab-track li[data-tier="maglev"] span').textContent()) ?? '', /^\d+(,\d+)? ms$/);
-  assert.match((await add.locator('.lab-story li.up').first().textContent()) ?? '', /Ficou quente e foi otimizada/);
+  assert.equal(await add.locator('.lab-track li.top').getAttribute('data-tier'), 'turbofan');
+  assert.match((await add.locator('.lab-story li.up').first().textContent()) ?? '', /^Ficou quente e foi otimizada pelo Maglev em \d+(,\d+)? ms\.$/);
   const fall = (await add.locator('.lab-story li.down').textContent()) ?? '';
   assert.ok(fall.includes(deoptReason('not a Smi')!), fall);
   assert.match((await add.locator('.lab-story li.down a.lab-reason').getAttribute('href')) ?? '', /deoptimize-reason\.h#L\d+$/);

@@ -3,9 +3,9 @@ import { urlOf } from '../ui/dom.ts';
 import { symbolURL } from '../ui/format.ts';
 import type { Block, Graph, GraphNode } from './maglev.ts';
 
-const CH = 7.4,
-  ROW = 20,
-  HEAD = 30,
+const CH = 7.9,
+  ROW = 22,
+  HEAD = 32,
   PAD = 10,
   GAP_X = 36,
   GAP_Y = 46,
@@ -171,10 +171,10 @@ export function GraphView({ graph, run }: { graph: Graph; run: Run }) {
         ))}
         {placed.map(p => (
           <section class="g-block" data-block={p.block.id} style={`left:${p.x}px;top:${p.y}px;width:${p.w}px;height:${p.h}px`}>
-            <header>
-              <b>{p.block.id}</b>
+            <div class="g-head">
+              {p.block.id}
               {p.block.note && <span>{p.block.note}</span>}
-            </header>
+            </div>
             <ol>
               {p.block.rows.map(r =>
                 r.kind === 'node' ? (

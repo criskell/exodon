@@ -98,48 +98,58 @@ function Reason({ reason, run }: { reason: string; run: Run }) {
 
 function Step({ step, first, run }: { step: Step; first: boolean; run: Run }) {
   if (step.kind === 'up') {
-    const why = TIER_REASONS[step.reason];
+    const name = TIERS[step.tier].name,
+      osr = step.osr && (
+        <>
+          {' '}
+          <abbr title={SECTIONS.osr}>no meio do laço (OSR)</abbr>
+        </>
+      );
     return (
       <li class="up" data-tier={step.tier}>
-        <b title={TIERS[step.tier].what}>{TIERS[step.tier].name}</b>
-        <p>
-          {first ? 'Ficou quente e foi otimizada' : 'Otimizada de novo'}
-          {step.osr && (
-            <>
-              {' '}
-              <abbr title={SECTIONS.osr}>no meio do laço (OSR)</abbr>
-            </>
-          )}{' '}
-          em {ms(step.ms)}.{first && why && <small> {why}</small>}
-        </p>
+        {first ? (
+          <>
+            Ficou <abbr title={TIER_REASONS[step.reason] ?? step.reason}>quente</abbr> e foi otimizada pelo <b title={TIERS[step.tier].what}>{name}</b>
+          </>
+        ) : (
+          <>
+            Otimizada de novo pelo <b title={TIERS[step.tier].what}>{name}</b>
+          </>
+        )}
+        {osr} em {ms(step.ms)}.
       </li>
     );
   }
   return (
     <li class="down">
-      <b title={SECTIONS.deopt}>Desotimizou</b>
-      <p>
-        {deoptReason(step.reason) ?? step.reason} Voltou ao Ignition no ponto {step.offset} do bytecode.
-        <small>
-          {' '}
-          {step.tier ? `Saiu do ${TIERS[step.tier].name}, ` : ''}
-          {DEOPT_KINDS[step.how] ?? step.how}. Motivo no V8: <Reason reason={step.reason} run={run} />
-        </small>
-      </p>
+      <b class="warn" title={`${SECTIONS.deopt} Desotimização ${DEOPT_KINDS[step.how] ?? step.how}.`}>
+        Desotimizou
+      </b>
+      {step.tier ? ` do ${TIERS[step.tier].name}. ` : '. '}
+      {deoptReason(step.reason) ?? step.reason} Voltou ao bytecode no ponto {step.offset}.
+      <span class="lab-cite">
+        Motivo no V8: <Reason reason={step.reason} run={run} />
+      </span>
     </li>
   );
 }
 
 function Track({ steps }: { steps: Step[] }) {
-  const took = new Map<TierKey, number>([['ignition', 0]]);
-  for (const s of steps) if (s.kind === 'up') took.set(s.tier, (took.get(s.tier) ?? 0) + s.ms);
+  const reached = new Set<TierKey>(['ignition']);
+  for (const s of steps) if (s.kind === 'up') reached.add(s.tier);
   const fell = new Set(steps.flatMap(s => (s.kind === 'down' && s.tier ? [s.tier] : [])));
+  const shown = ORDER.filter(key => reached.has(key)),
+    top = shown[shown.length - 1];
   return (
     <ol class="lab-track">
-      {ORDER.filter(key => took.has(key)).map(key => (
-        <li class={`on${fell.has(key) ? ' fell' : ''}`} data-tier={key} title={TIERS[key].what}>
+      {shown.map(key => (
+        <li class={key === top ? 'top' : ''} data-tier={key} title={TIERS[key].what}>
           {TIERS[key].name}
-          <span>{key === 'ignition' ? 'interpretada' : ms(took.get(key)!)}</span>
+          {fell.has(key) && (
+            <span class="warn" title="Desotimizou deste nível">
+              ↩
+            </span>
+          )}
         </li>
       ))}
     </ol>
@@ -185,7 +195,9 @@ function View({ kind, sections, run }: { kind: string; sections: RunSection[]; r
     const graphs = sections.filter(s => s.kind === 'maglev').flatMap(s => parseGraph(s.text) ?? []);
     return (
       <>
-        <p class="lab-why">{SECTIONS.maglev} Passe o mouse num nó para ver de onde vêm as entradas dele e quem usa o resultado; o número laranja marca onde o código pode desotimizar.</p>
+        <p class="lab-why">
+          Passe o mouse num nó: as entradas acendem em azul, quem usa o resultado fica contornado. <span class="warn">@N</span> marca onde o código verifica uma aposta e pode desotimizar.
+        </p>
         {graphs.map((g, i) => (
           <>
             {graphs.length > 1 && <h4 class="lab-again">{i + 1}ª compilação</h4>}
@@ -215,30 +227,20 @@ function Fn({ title, sections, run }: { title: string; sections: RunSection[]; r
   const open = views.some(([k]) => k === 'graph') ? 'graph' : '';
   return (
     <section class="lab-fn" data-fn={title}>
-      <header>
+      <div class="lab-fn-head">
         <h3>{title ? <code>{title}</code> : 'Script'}</h3>
-        {!title && (
-          <span class="lab-aside" title={SECTIONS.top}>
-            código fora de funções
-          </span>
-        )}
+        {!title && <span title={SECTIONS.top}>código fora de funções</span>}
         <Track steps={steps} />
-      </header>
-      <ol class="lab-story">
+      </div>
+      <ul class="lab-story">
         <li class="start">
-          <b title={TIERS.ignition.what}>Ignition</b>
-          <p>Começou interpretada.</p>
+          Começou no <b title={TIERS.ignition.what}>Ignition</b>, interpretada.
         </li>
         {steps.map((step, i) => (
           <Step step={step} first={i === firstUp} run={run} />
         ))}
-        {!steps.length && (
-          <li class="calm">
-            <b />
-            <p>Não ficou quente o bastante para ser otimizada.</p>
-          </li>
-        )}
-      </ol>
+        {!steps.length && <li class="calm">Não ficou quente o bastante para ser otimizada.</li>}
+      </ul>
       {views.length > 0 && (
         <>
           <div class="order lab-views" role="group" aria-label="Visões">
@@ -272,7 +274,7 @@ function Result({ run }: { run: Run }) {
   return (
     <>
       <h2 class="part lab-head">
-        Saída
+        <span>Saída</span>
         <span class="lab-status">
           {run.timeout ? 'Passou de 10 s e foi encerrado.' : `Rodou em ${run.ms.toLocaleString('pt-BR')} ms.`}
           {run.truncated && ' A saída foi cortada.'}
@@ -376,7 +378,7 @@ async function execute() {
     .catch((e: Error) => (e.name === 'AbortError' ? null : 'Não consegui falar com o servidor.'));
   if (signal.aborted || answer === null || !$('lab-out')) return;
   out.removeAttribute('aria-busy');
-  $('lab-run')!.replaceChildren('Executar', <kbd>Ctrl</kbd>, <kbd>Enter</kbd>);
+  $('lab-run')!.replaceChildren('Executar', <kbd>Ctrl ↵</kbd>);
   last = typeof answer === 'string' ? null : answer;
   out.replaceChildren(typeof answer === 'string' ? <p class="lab-status fail">{answer}</p> : <Result run={answer} />);
 }
@@ -406,7 +408,7 @@ function number(area: HTMLTextAreaElement) {
   const lines = area.value.split('\n').length;
   $('lab-lines')!.textContent = Array.from({ length: lines }, (_, i) => i + 1).join('\n');
   area.style.height = '0';
-  area.style.height = `${Math.max(area.scrollHeight, 132)}px`;
+  area.style.height = `${Math.max(area.scrollHeight, 110)}px`;
 }
 
 const Lab = () => (
@@ -423,8 +425,7 @@ const Lab = () => (
           ))}
         </div>
         <button type="button" id="lab-run" onClick={execute}>
-          Executar<kbd>Ctrl</kbd>
-          <kbd>Enter</kbd>
+          Executar<kbd>Ctrl ↵</kbd>
         </button>
       </div>
       <div class="lab-text">
