@@ -1,4 +1,7 @@
-export const ESSENTIALS: Record<string, [name: string, what: string][]> = {
+import { linux } from '../project.ts';
+import { LINUX_ESSENTIALS } from './linux.ts';
+
+const V8_ESSENTIALS: Record<string, [name: string, what: string][]> = {
   'src/parsing': [
     ['parser.cc', 'Monta a AST a partir dos tokens'],
     ['parser-base.h', 'A gramática, comum ao parser e ao preparser'],
@@ -188,3 +191,5 @@ export const ESSENTIALS: Record<string, [name: string, what: string][]> = {
     ['v8-script.h', 'Compila e roda scripts'],
   ],
 };
+
+export const ESSENTIALS = linux ? LINUX_ESSENTIALS : V8_ESSENTIALS;

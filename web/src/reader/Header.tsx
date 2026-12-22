@@ -1,3 +1,4 @@
+import { project } from '../project.ts';
 import { visit } from '../router.tsx';
 import { ask } from '../search/ask.ts';
 import { enclosing, head, progress, reading, view } from '../state.ts';
@@ -140,7 +141,7 @@ const GitHub = () => (
     class="out"
     target="_blank"
     rel="noreferrer"
-    href={() => spot.value && `https://github.com/v8/v8/blob/${view.file?.rev || head.value}/${spot.value.path}${rangeText(spot.value.range, '#L', '-L')}`}
+    href={() => spot.value && `https://github.com/${project.github}/blob/${view.file?.rev || head.value}/${spot.value.path}${rangeText(spot.value.range, '#L', '-L')}`}
   >
     GitHub
     <svg aria-hidden="true" viewBox="0 0 16 16">

@@ -1,3 +1,4 @@
+import { commitURL } from '../project.ts';
 import { getJSON } from '../model/api.ts';
 import { view } from '../state.ts';
 import type { Blame, Commit, SourceFile } from '../types.ts';
@@ -104,7 +105,7 @@ export const CommitCard = ({ commit }: { commit: Commit }) => (
           Gerrit
         </a>
       )}
-      <a href={`https://github.com/v8/v8/commit/${commit.hash}`} target="_blank" rel="noreferrer">
+      <a href={commitURL(commit.hash)} target="_blank" rel="noreferrer">
         GitHub
       </a>
     </p>

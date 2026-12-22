@@ -1,3 +1,5 @@
+import { LINUX_FOLDER_ICONS } from '../data/linux.ts';
+import { linux } from '../project.ts';
 import { raw } from './jsx-runtime.ts';
 
 export const ICONS: Record<string, string> = {
@@ -53,7 +55,7 @@ export const ICONS: Record<string, string> = {
   rows: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>',
   text: '<path d="M2.5 4h11M2.5 8h7M2.5 12h9"/>',
 };
-export const FOLDER_ICONS: Record<string, string> = {
+const V8_FOLDER_ICONS: Record<string, string> = {
   'src/parsing': 'scan',
   'src/ast': 'tree',
   'src/interpreter': 'flame',
@@ -102,6 +104,8 @@ export const FOLDER_ICONS: Record<string, string> = {
   tools: 'gear',
   docs: 'md',
 };
+
+export const FOLDER_ICONS = linux ? LINUX_FOLDER_ICONS : V8_FOLDER_ICONS;
 
 export const FILE_ICONS: Record<string, string> = { md: 'md', json: 'json', yaml: 'json', yml: 'json', sh: 'sh', gn: 'gear', gni: 'gear', bazel: 'gear', wasm: 'wasm' };
 export const icon = (name: string) => `<svg class="icon i-${name}" viewBox="0 0 16 16">${ICONS[name]}</svg>`;

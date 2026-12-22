@@ -1,3 +1,4 @@
+import { commitURL } from '../project.ts';
 import { getJSON } from '../model/api.ts';
 import { go } from '../router.tsx';
 import { view } from '../state.ts';
@@ -112,7 +113,7 @@ function diffHTML(text: string) {
 function Row({ c, most }: { c: Change; most: number }) {
   const scale = (n: number) => `${Math.max(n ? 2 : 0, Math.round((n / most) * 48))}px`;
   return (
-    <a class={`log-row${state?.chosen === c.hash ? ' on' : ''}`} href={c.review || `https://github.com/v8/v8/commit/${c.hash}`} data-hash={c.hash}>
+    <a class={`log-row${state?.chosen === c.hash ? ' on' : ''}`} href={c.review || commitURL(c.hash)} data-hash={c.hash}>
       <span class="log-top">
         <time title={DAY.format(c.time * 1000)}>{ago(c.time)}</time>
         <span class="log-size">

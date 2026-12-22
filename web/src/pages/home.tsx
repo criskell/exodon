@@ -1,3 +1,4 @@
+import { linux, project } from '../project.ts';
 import { booted } from '../boot.ts';
 import { JOURNEYS, STAGES, TIERS } from '../data/stages.ts';
 import { getJSON } from '../model/api.ts';
@@ -12,7 +13,7 @@ import { page, swap } from '../ui/page.ts';
 
 export async function journey(name: string): Promise<Node> {
   const s = await getJSON<SymbolInfo>('symbol', { name });
-  const steps = (s.trail?.steps || []).filter(x => x.label in TIERS).slice(2);
+  const steps = (s.trail?.steps || []).filter(x => x.label in TIERS).slice(linux ? 0 : 2);
   const files = await Promise.all(steps.map(x => loaded(x.path)));
   return (
     <>
@@ -20,7 +21,8 @@ export async function journey(name: string): Promise<Node> {
         <Excerpt file={files[i]} line={x.line} most={9} title={x.label} note={TIERS[x.label]} />
       ))}
       <p class="lead">
-        O bytecode aqui é <a href={symbolURL(name)}>{name}</a>. A página dele mostra o caminho completo e os usos.
+        {linux ? 'A syscall aqui é ' : 'O bytecode aqui é '}
+        <a href={symbolURL(name)}>{name}</a>. A página dele mostra o caminho completo e os usos.
       </p>
     </>
   );
@@ -47,14 +49,18 @@ const Home = ({ code, name, body }: { code: string; name: string; body: Node }) 
         <canvas />
       </v8-art>
       <h1>
-        O que o V8
+        O que o {project.title}
         <br />
         faz com
         <br />
         <span id="expression">{code}</span>
         <i class="caret" />
       </h1>
-      <p class="lead">Quanto mais o código roda, mais compiladores entram em cena. Escolha uma expressão e leia o trecho real de cada um deles.</p>
+      <p class="lead">
+        {linux
+          ? 'Uma chamada de sistema atravessa várias camadas do kernel. Escolha uma e leia o trecho real de cada uma delas.'
+          : 'Quanto mais o código roda, mais compiladores entram em cena. Escolha uma expressão e leia o trecho real de cada um deles.'}
+      </p>
       <ul id="menu">
         {JOURNEYS.map(([js, n]) => (
           <li>

@@ -218,6 +218,223 @@
   }
   var loaded = (path) => Promise.resolve(load(path));
 
+  // src/project.ts
+  var linux = document.documentElement.dataset.project === "linux";
+  var project = linux ? { name: "linux", title: "Linux", github: "torvalds/linux", source: "kernel", indexPage: "syscalls", indexTitle: "Syscalls" } : { name: "v8", title: "V8", github: "v8/v8", source: "src", indexPage: "bytecodes", indexTitle: "Bytecodes" };
+  var commitURL = (hash) => `https://github.com/${project.github}/commit/${hash}`;
+
+  // src/data/linux.ts
+  var LINUX_STAGES = [
+    ["Syscalls", "Da instrução syscall ao kernel", ["arch/x86/entry/entry_64.S", "arch/x86/entry/syscall_64.c", "kernel/entry/common.c", "include/linux/syscalls.h"]],
+    ["Escalonador", "Quem roda em cada CPU, e por quanto tempo", ["kernel/sched/core.c", "kernel/sched/fair.c", "kernel/sched/sched.h", "include/linux/sched.h"]],
+    ["Processos", "Criação, sinais e saída", ["kernel/fork.c", "kernel/exit.c", "kernel/signal.c", "fs/exec.c"]],
+    ["Memória", "Páginas, VMAs e faltas de página", ["mm/memory.c", "mm/page_alloc.c", "mm/mmap.c", "mm/vma.c", "mm/slub.c", "include/linux/mm_types.h"]],
+    ["VFS", "Arquivos, caminhos e o cache de páginas", ["fs/namei.c", "fs/open.c", "fs/read_write.c", "fs/dcache.c", "mm/filemap.c", "include/linux/fs.h"]],
+    ["Bloco e io_uring", "Requisições de E/S até o disco", ["block/blk-mq.c", "block/bio.c", "io_uring/io_uring.c", "io_uring/rw.c"]],
+    ["Rede", "Sockets, pacotes e TCP", ["net/socket.c", "net/core/dev.c", "net/core/skbuff.c", "net/ipv4/tcp.c", "net/ipv4/tcp_input.c", "net/ipv4/tcp_ipv4.c"]],
+    ["BPF", "Programas verificados rodando no kernel", ["kernel/bpf/verifier.c", "kernel/bpf/syscall.c", "kernel/bpf/core.c", "kernel/bpf/helpers.c"]],
+    ["Interrupções e tempo", "IRQs, softirqs, workqueues e timers", ["kernel/irq/handle.c", "kernel/softirq.c", "kernel/workqueue.c", "kernel/time/hrtimer.c"]],
+    ["Sincronização", "Travas, RCU e futex", ["kernel/locking/mutex.c", "kernel/locking/spinlock.c", "kernel/rcu/tree.c", "kernel/futex/core.c"]],
+    ["Boot e módulos", "Do primeiro código ao init", ["arch/x86/kernel/head_64.S", "init/main.c", "kernel/module/main.c", "drivers/base/core.c"]]
+  ];
+  var LINUX_FAMILIES = [
+    [
+      "Arquivos e diretórios",
+      /^sys_(open|close|read|write|pread|pwrite|lseek|llseek|stat|fstat|lstat|newstat|newfstat|newlstat|statx|access|faccess|chmod|fchmod|chown|fchown|lchown|link|unlink|symlink|readlink|rename|mkdir|rmdir|mknod|truncate|ftruncate|creat|getdents|chdir|fchdir|chroot|dup|fcntl|ioctl|sendfile|splice|tee|vmsplice|copy_file_range|fsync|fdatasync|sync|fallocate|utime|futimes|readv|writev|preadv|pwritev|close_range|openat2|name_to_handle|open_by_handle|fadvise|flock|umask|getcwd)/
+    ],
+    [
+      "Memória",
+      /^sys_(mmap|munmap|mremap|mprotect|madvise|brk|mlock|munlock|mincore|msync|remap_file_pages|mbind|set_mempolicy|get_mempolicy|migrate_pages|move_pages|memfd|process_madvise|process_mrelease|pkey|map_shadow_stack|mseal|cachestat)/
+    ],
+    [
+      "Processos e threads",
+      /^sys_(clone|fork|vfork|execve|exit|wait|kill|tkill|tgkill|getpid|getppid|gettid|set_tid|setsid|getsid|setpgid|getpgid|getpgrp|prctl|arch_prctl|ptrace|personality|sched_|unshare|setns|pidfd|process_vm|kcmp|seccomp|capget|capset|getpriority|setpriority|nice|uname|newuname|sethostname|setdomainname|prlimit|getrlimit|setrlimit|getrusage|times|rseq|set_robust|get_robust)/
+    ],
+    ["Identidade", /^sys_(setuid|getuid|setgid|getgid|seteuid|geteuid|getegid|setre|setres|getres|setfs|getgroups|setgroups)/],
+    ["Sinais", /^sys_(rt_sig|sig|pause|alarm|restart_syscall)/],
+    ["Rede", /^sys_(socket|bind|listen|accept|connect|send|recv|shutdown|getsockname|getpeername|getsockopt|setsockopt)/],
+    ["Espera e eventos", /^sys_(poll|ppoll|select|pselect|epoll|eventfd|signalfd|timerfd|inotify|fanotify|io_|futex)/],
+    ["Tempo", /^sys_(time|clock_|nanosleep|gettimeofday|settimeofday|adjtimex|getitimer|setitimer|stime)/],
+    [
+      "Montagem e sistemas de arquivos",
+      /^sys_(mount|umount|pivot_root|statfs|fstatfs|ustat|swapon|swapoff|quotactl|fsopen|fsconfig|fsmount|fspick|open_tree|move_mount|listmount|statmount|mount_setattr)/
+    ],
+    ["IPC", /^sys_(msg|sem|shm|mq_)/],
+    ["Outros", /./]
+  ];
+  var LINUX_KNOWN_AS = {
+    "kernel/sched": "escalonador",
+    "kernel/bpf": "eBPF",
+    "kernel/rcu": "read-copy-update",
+    mm: "memória",
+    fs: "sistemas de arquivos",
+    net: "rede",
+    block: "camada de bloco",
+    "arch/x86": "x86-64",
+    "arch/x86/entry": "entrada de syscalls",
+    virt: "KVM",
+    "include/uapi": "interface com o espaço de usuário"
+  };
+  var LINUX_JOURNEYS = [
+    ["read(fd, buf, n)", "sys_read"],
+    ["write(fd, buf, n)", "sys_write"],
+    ["openat(dir, path, …)", "sys_openat"],
+    ["mmap(addr, len, …)", "sys_mmap"],
+    ["clone(flags, …)", "sys_clone"],
+    ["execve(path, argv, envp)", "sys_execve"]
+  ];
+  var LINUX_TIERS = {
+    Número: "O número que o programa põe num registrador antes de chamar o kernel.",
+    Tabela: "A tabela que liga cada número à função de entrada no x86-64.",
+    Declaração: "O protótipo da syscall dentro do kernel.",
+    Entrada: "O corpo gerado por SYSCALL_DEFINE, já com os argumentos tipados.",
+    Implementação: "A função que faz o trabalho de verdade.",
+    "Camada abaixo": "O próximo nível: VFS, memória ou processos.",
+    Kconfig: "A opção de configuração e do que ela depende.",
+    Build: "Onde a opção decide o que é compilado.",
+    Código: "Onde o código muda conforme a opção."
+  };
+  var LINUX_SECTIONS = [];
+  var LINUX_RAIL = [
+    ["play", "Entrada", "arch/x86/entry"],
+    ["split", "Escalonador", "kernel/sched"],
+    ["heap", "Memória", "mm"],
+    ["files", "VFS", "fs"],
+    ["rows", "Bloco", "block"],
+    ["chain", "Rede", "net"],
+    ["shield", "BPF", "kernel/bpf"],
+    ["zone", "io_uring", "io_uring"],
+    ["cube", "Drivers", "drivers"],
+    ["gear", "x86", "arch/x86"]
+  ];
+  var LINUX_FOLDER_ICONS = {
+    arch: "gear",
+    "arch/x86": "gear",
+    "arch/x86/entry": "play",
+    "arch/x86/kvm": "photo",
+    kernel: "flame",
+    "kernel/sched": "split",
+    "kernel/bpf": "shield",
+    "kernel/rcu": "anchor",
+    "kernel/locking": "chain",
+    "kernel/irq": "pulse",
+    "kernel/time": "date",
+    "kernel/trace": "pulse",
+    "kernel/events": "chart",
+    "kernel/futex": "chain",
+    mm: "heap",
+    fs: "files",
+    io_uring: "zone",
+    block: "rows",
+    net: "chain",
+    drivers: "cube",
+    sound: "pulse",
+    security: "shield",
+    crypto: "hash",
+    ipc: "pair",
+    init: "play",
+    lib: "nut",
+    virt: "photo",
+    rust: "code",
+    include: "door",
+    "include/uapi": "door",
+    Documentation: "md",
+    tools: "gear",
+    "tools/testing": "flask",
+    scripts: "sh",
+    samples: "text",
+    certs: "shield",
+    usr: "files"
+  };
+  var LINUX_ESSENTIALS = {
+    "kernel/sched": [
+      ["core.c", "schedule(), wakeups e a troca de contexto"],
+      ["fair.c", "A classe justa: EEVDF e o balanceamento entre CPUs"],
+      ["sched.h", "As runqueues e as classes de escalonamento"],
+      ["rt.c", "Tarefas de tempo real"],
+      ["deadline.c", "SCHED_DEADLINE"],
+      ["idle.c", "O que a CPU faz quando não há nada para rodar"]
+    ],
+    kernel: [
+      ["fork.c", "Cria processos e threads: kernel_clone e copy_process"],
+      ["exit.c", "Termina processos e espera por filhos"],
+      ["signal.c", "Entrega de sinais"],
+      ["workqueue.c", "Trabalho adiado para threads do kernel"],
+      ["softirq.c", "A metade de baixo das interrupções"],
+      ["panic.c", "Quando nada mais dá certo"]
+    ],
+    mm: [
+      ["memory.c", "Faltas de página e tabelas de páginas"],
+      ["page_alloc.c", "O alocador buddy de páginas"],
+      ["mmap.c", "Mapeia regiões no espaço de endereços"],
+      ["vma.c", "Junta, divide e procura VMAs"],
+      ["slub.c", "O alocador de objetos pequenos por trás do kmalloc"],
+      ["filemap.c", "O cache de páginas dos arquivos"],
+      ["vmscan.c", "Recupera memória sob pressão"],
+      ["oom_kill.c", "Escolhe quem morre quando a memória acaba"],
+      ["gup.c", "Prende páginas do usuário para o kernel"],
+      ["rmap.c", "De uma página para quem a mapeia"]
+    ],
+    fs: [
+      ["namei.c", "Resolve caminhos, componente a componente"],
+      ["open.c", "open, close e truncate"],
+      ["read_write.c", "read, write e lseek"],
+      ["exec.c", "Carrega um programa novo: execve"],
+      ["dcache.c", "O cache de nomes de arquivos"],
+      ["inode.c", "O ciclo de vida dos inodes"],
+      ["file.c", "A tabela de descritores de arquivo"],
+      ["super.c", "Montagem e superblocos"]
+    ],
+    "arch/x86/entry": [
+      ["entry_64.S", "O primeiro código do kernel depois da instrução syscall"],
+      ["syscall_64.c", "Escolhe a função de cada número de syscall"],
+      ["syscalls/syscall_64.tbl", "A tabela de syscalls do x86-64"],
+      ["common.c", "Entrada e saída comuns"]
+    ],
+    "arch/x86/mm": [
+      ["fault.c", "Falta de página no x86"],
+      ["init_64.c", "Mapeia a memória física no boot"],
+      ["tlb.c", "Invalidação de TLB entre CPUs"]
+    ],
+    "kernel/bpf": [
+      ["verifier.c", "Prova que um programa BPF é seguro"],
+      ["syscall.c", "A syscall bpf()"],
+      ["core.c", "O interpretador e o JIT comum"],
+      ["helpers.c", "Funções que os programas podem chamar"],
+      ["btf.c", "Informação de tipos para BPF"]
+    ],
+    net: [
+      ["socket.c", "As syscalls de sockets"],
+      ["core/dev.c", "Envio e recepção de pacotes pelos dispositivos"],
+      ["core/skbuff.c", "O sk_buff, o pacote dentro do kernel"],
+      ["ipv4/tcp.c", "sendmsg e recvmsg do TCP"],
+      ["ipv4/tcp_input.c", "Recepção, ACKs e controle de congestionamento"],
+      ["ipv4/tcp_output.c", "Transmissão de segmentos TCP"]
+    ],
+    block: [
+      ["blk-mq.c", "Filas de requisições por CPU"],
+      ["blk-core.c", "submit_bio e o núcleo da camada de bloco"],
+      ["bio.c", "O bio, uma E/S de bloco"]
+    ],
+    io_uring: [
+      ["io_uring.c", "Anéis de submissão e conclusão"],
+      ["rw.c", "Leitura e escrita assíncronas"],
+      ["poll.c", "Espera por eventos"]
+    ],
+    init: [
+      ["main.c", "start_kernel e o caminho até o init"],
+      ["do_mounts.c", "Monta o sistema de arquivos raiz"]
+    ],
+    "include/linux": [
+      ["sched.h", "task_struct, o processo visto pelo kernel"],
+      ["mm_types.h", "mm_struct, VMAs, páginas e folios"],
+      ["fs.h", "file, inode e as operações de arquivo"],
+      ["skbuff.h", "O sk_buff"],
+      ["list.h", "Listas duplamente encadeadas"],
+      ["syscalls.h", "Os protótipos de todas as syscalls"]
+    ]
+  };
+
   // src/ui/jsx-runtime.ts
   var SVG = "http://www.w3.org/2000/svg";
   var DRAWN = /* @__PURE__ */ new Set(["svg", "path", "circle", "rect", "line", "polyline", "g", "defs", "marker", "pattern", "text"]);
@@ -342,7 +559,7 @@
     rows: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>',
     text: '<path d="M2.5 4h11M2.5 8h7M2.5 12h9"/>'
   };
-  var FOLDER_ICONS = {
+  var V8_FOLDER_ICONS = {
     "src/parsing": "scan",
     "src/ast": "tree",
     "src/interpreter": "flame",
@@ -391,6 +608,7 @@
     tools: "gear",
     docs: "md"
   };
+  var FOLDER_ICONS = linux ? LINUX_FOLDER_ICONS : V8_FOLDER_ICONS;
   var FILE_ICONS = { md: "md", json: "json", yaml: "json", yml: "json", sh: "sh", gn: "gear", gni: "gear", bazel: "gear", wasm: "wasm" };
   var icon = (name) => `<svg class="icon i-${name}" viewBox="0 0 16 16">${ICONS[name]}</svg>`;
   var fileIcon = (path) => icon(FILE_ICONS[/\.(\w+)$/.exec(path)?.[1].toLowerCase() ?? ""] || "page");
@@ -402,12 +620,12 @@
   };
 
   // src/ui/format.ts
-  var FOREIGN = /^(arm|arm64|ia32|riscv|loong64|mips64|ppc|s390)$/;
+  var FOREIGN = linux ? /^(arm|arm64|riscv|powerpc|s390|loongarch|mips|sparc|alpha|arc|csky|hexagon|m68k|microblaze|nios2|openrisc|parisc|sh|um|xtensa)$/ : /^(arm|arm64|ia32|riscv|loong64|mips64|ppc|s390)$/;
   var symbolURL = (name, at2) => `/symbol/${encodeURIComponent(name)}${at2 ? `?${query(at2)}` : ""}`;
   var count = (n, one, many) => `${n.toLocaleString("pt-BR")} ${n === 1 ? one : many}`;
   var crumbs = (path) => {
     const parts = path.split("/").filter(Boolean);
-    return ["v8", ...parts.slice(0, -1)].map((p, i) => `<a href="/${i ? `${escapeHTML(parts.slice(0, i).join("/"))}/` : ""}">${escapeHTML(p)}</a>`).join("<s>/</s>");
+    return [project.name, ...parts.slice(0, -1)].map((p, i) => `<a href="/${i ? `${escapeHTML(parts.slice(0, i).join("/"))}/` : ""}">${escapeHTML(p)}</a>`).join("<s>/</s>");
   };
 
   // src/ui/lineage.tsx
@@ -1051,7 +1269,7 @@
     /* @__PURE__ */ jsxs("p", { class: "commit-links", children: [
       /* @__PURE__ */ jsx("code", { children: commit.hash.slice(0, 11) }),
       commit.review && /* @__PURE__ */ jsx("a", { href: commit.review, target: "_blank", rel: "noreferrer", children: "Gerrit" }),
-      /* @__PURE__ */ jsx("a", { href: `https://github.com/v8/v8/commit/${commit.hash}`, target: "_blank", rel: "noreferrer", children: "GitHub" })
+      /* @__PURE__ */ jsx("a", { href: commitURL(commit.hash), target: "_blank", rel: "noreferrer", children: "GitHub" })
     ] })
   ] });
 
@@ -1954,7 +2172,7 @@ ${f.path}:${f.line}`, children: [
   }
   function Row({ c, most }) {
     const scale = (n) => `${Math.max(n ? 2 : 0, Math.round(n / most * 48))}px`;
-    return /* @__PURE__ */ jsxs("a", { class: `log-row${state2?.chosen === c.hash ? " on" : ""}`, href: c.review || `https://github.com/v8/v8/commit/${c.hash}`, "data-hash": c.hash, children: [
+    return /* @__PURE__ */ jsxs("a", { class: `log-row${state2?.chosen === c.hash ? " on" : ""}`, href: c.review || commitURL(c.hash), "data-hash": c.hash, children: [
       /* @__PURE__ */ jsxs("span", { class: "log-top", children: [
         /* @__PURE__ */ jsx("time", { title: DAY2.format(c.time * 1e3), children: ago(c.time) }),
         /* @__PURE__ */ jsxs("span", { class: "log-size", children: [
@@ -2168,7 +2386,7 @@ ${f.path}:${f.line}`, children: [
   }
 
   // src/data/stages.ts
-  var STAGES = [
+  var V8_STAGES = [
     ["Parsing", "Do texto à AST e aos escopos", ["src/parsing/scanner.h", "src/parsing/preparser.h", "src/parsing/parser-base.h", "src/parsing/parser.cc", "src/ast/ast.h", "src/ast/scopes.cc"]],
     [
       "Ignition",
@@ -2214,7 +2432,7 @@ ${f.path}:${f.line}`, children: [
     ["Heap", "Alocação e coleta de lixo", ["src/heap/heap.cc", "src/heap/scavenger.cc", "src/heap/mark-compact.cc", "src/heap/concurrent-marking.cc"]],
     ["Deoptimizer", "A volta para o bytecode", ["src/deoptimizer/deoptimizer.cc", "src/deoptimizer/translated-state.cc", "src/deoptimizer/deoptimize-reason.h"]]
   ];
-  var FAMILIES = [
+  var V8_FAMILIES = [
     ["Saltos e controle", /^(Jump|Switch|Return|Throw|ReThrow|Suspend|Resume|Abort|ForIn|ForOf|SetPendingMessage|GetIterator)/],
     ["Chamadas", /^(Call|Construct|Invoke|TailCall|FindNonDefault|GetSuper)/],
     ["Criação", /^(Create|Clone|GetTemplate|PushContext|PopContext)/],
@@ -2224,7 +2442,7 @@ ${f.path}:${f.line}`, children: [
     ["Aritmética e bits", /^(Add|Sub|Mul|Div|Mod|Exp|Bitwise|Shift|Inc|Dec|Negate)/],
     ["Outros", /./]
   ];
-  var KNOWN_AS = {
+  var V8_KNOWN_AS = {
     "src/interpreter": "Ignition",
     "src/baseline": "Sparkplug",
     "src/compiler": "TurboFan",
@@ -2232,7 +2450,7 @@ ${f.path}:${f.line}`, children: [
     "src/heap": "coleta de lixo",
     out: "arquivos gerados no build"
   };
-  var JOURNEYS = [
+  var V8_JOURNEYS = [
     ["pessoa.nome", "GetNamedProperty"],
     ["lista[i]", "GetKeyedProperty"],
     ["a + b", "Add"],
@@ -2240,7 +2458,7 @@ ${f.path}:${f.line}`, children: [
     ["fn(x)", "CallUndefinedReceiver1"],
     ["{ x: 1 }", "CreateObjectLiteral"]
   ];
-  var TIERS = {
+  var V8_TIERS = {
     Declaração: "O bytecode e os operandos que ele recebe.",
     Emissão: "Onde a árvore de sintaxe vira este bytecode.",
     Ignition: "O interpretador, a primeira vez que o código roda.",
@@ -2248,12 +2466,12 @@ ${f.path}:${f.line}`, children: [
     Maglev: "Otimiza rápido, usando os tipos já observados.",
     TurboFan: "Otimiza a fundo o código mais quente."
   };
-  var SECTIONS = [
+  var V8_SECTIONS = [
     ["Compilação", ["parsing", "ast", "interpreter", "baseline", "maglev", "compiler", "compiler/turboshaft", "codegen", "compiler-dispatcher", "deoptimizer"]],
     ["Execução e memória", ["execution", "objects", "ic", "builtins", "runtime", "heap", "handles", "roots", "snapshot"]],
     ["Recursos da linguagem", ["regexp", "strings", "numbers", "bigint", "date", "json", "wasm", "torque"]]
   ];
-  var RAIL = [
+  var V8_RAIL = [
     ["scan", "Parsing", "src/parsing"],
     ["flame", "Ignition", "src/interpreter"],
     ["plug", "Sparkplug", "src/baseline"],
@@ -2266,9 +2484,16 @@ ${f.path}:${f.line}`, children: [
     ["nut", "Builtins", "src/builtins"],
     ["heap", "Heap", "src/heap"]
   ];
+  var STAGES = linux ? LINUX_STAGES : V8_STAGES;
+  var FAMILIES = linux ? LINUX_FAMILIES : V8_FAMILIES;
+  var KNOWN_AS = linux ? LINUX_KNOWN_AS : V8_KNOWN_AS;
+  var JOURNEYS = linux ? LINUX_JOURNEYS : V8_JOURNEYS;
+  var TIERS = linux ? LINUX_TIERS : V8_TIERS;
+  var SECTIONS = linux ? LINUX_SECTIONS : V8_SECTIONS;
+  var RAIL = linux ? LINUX_RAIL : V8_RAIL;
 
   // src/data/essentials.ts
-  var ESSENTIALS = {
+  var V8_ESSENTIALS = {
     "src/parsing": [
       ["parser.cc", "Monta a AST a partir dos tokens"],
       ["parser-base.h", "A gramática, comum ao parser e ao preparser"],
@@ -2458,6 +2683,7 @@ ${f.path}:${f.line}`, children: [
       ["v8-script.h", "Compila e roda scripts"]
     ]
   };
+  var ESSENTIALS = linux ? LINUX_ESSENTIALS : V8_ESSENTIALS;
 
   // src/ui/list.ts
   var List2 = class {
@@ -2570,7 +2796,7 @@ ${f.path}:${f.line}`, children: [
       rail.dir = "";
     }
     const stages = [...$("stages").children], all = $("all-bytecodes");
-    const on = stages.find((b) => rail.dir ? b.dataset.dir === rail.dir : within(path, b.dataset.dir)) || (path === "bytecodes" ? all : null);
+    const on = stages.find((b) => rail.dir ? b.dataset.dir === rail.dir : within(path, b.dataset.dir)) || (path === project.indexPage ? all : null);
     for (const b of [...stages, all]) {
       b.classList.toggle("here", b === on);
       if (b === on) b.setAttribute("aria-current", "true");
@@ -2622,7 +2848,9 @@ ${f.path}:${f.line}`, children: [
   function openStage(dir) {
     if (!repo.dirs) return;
     if (!sideOpen.value) toggleSide();
-    opened.add("src").add(dir);
+    for (let i2 = dir.indexOf("/"); i2 > 0; i2 = dir.indexOf("/", i2 + 1)) opened.add(dir.slice(0, i2));
+    if (!linux) opened.add("src");
+    opened.add(dir);
     drawTree();
     const i = tree.items.findIndex((x) => x.path === dir);
     tree.host.scrollTop = (i - tree.items[i].depth) * ROW;
@@ -2656,8 +2884,8 @@ ${f.path}:${f.line}`, children: [
     ] }) }),
     /* @__PURE__ */ jsx("button", { type: "button", id: "toggle", "data-name": "Arquivos (Ctrl B)", "aria-label": "Árvore de arquivos", "aria-pressed": sideOpen, onClick: toggleSide, children: /* @__PURE__ */ jsx(Icon, { name: "files" }) }),
     /* @__PURE__ */ jsx("div", { id: "stages", children: RAIL.map(([name, label2, dir]) => /* @__PURE__ */ jsx("button", { type: "button", "data-dir": dir, "data-name": label2, "aria-label": label2, onClick: () => openStage(dir), children: /* @__PURE__ */ jsx(Icon, { name }) })) }),
-    /* @__PURE__ */ jsx("a", { id: "all-bytecodes", href: "/bytecodes", "data-name": "Bytecodes", "aria-label": "Bytecodes", children: /* @__PURE__ */ jsx(Icon, { name: "bytes" }) }),
-    /* @__PURE__ */ jsx("a", { id: "lab", href: "/run", "data-name": "Laboratório", "aria-label": "Laboratório", children: /* @__PURE__ */ jsx(Icon, { name: "play" }) }),
+    /* @__PURE__ */ jsx("a", { id: "all-bytecodes", href: `/${project.indexPage}`, "data-name": project.indexTitle, "aria-label": project.indexTitle, children: /* @__PURE__ */ jsx(Icon, { name: "bytes" }) }),
+    /* @__PURE__ */ jsx("a", { id: "lab", href: "/run", "data-name": "Laboratório", "aria-label": "Laboratório", hidden: linux, children: /* @__PURE__ */ jsx(Icon, { name: "play" }) }),
     /* @__PURE__ */ jsx(
       "button",
       {
@@ -3112,7 +3340,7 @@ ${essentialOf(x).what}` : "")
       class: "out",
       target: "_blank",
       rel: "noreferrer",
-      href: () => spot.value && `https://github.com/v8/v8/blob/${view.file?.rev || head.value}/${spot.value.path}${rangeText(spot.value.range, "#L", "-L")}`,
+      href: () => spot.value && `https://github.com/${project.github}/blob/${view.file?.rev || head.value}/${spot.value.path}${rangeText(spot.value.range, "#L", "-L")}`,
       children: [
         "GitHub",
         /* @__PURE__ */ jsx("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M5 11 11.5 4.5M6 4h6v6" }) })
@@ -3934,8 +4162,8 @@ ${essentialOf(x).what}` : "")
     return mine.updateCallbackDone;
   }
   var motion = { next: "", shown: false };
-  var pageIcon = (title2) => location.pathname.startsWith("/search") ? icon("lens") : location.pathname === "/bytecodes" ? icon("bytes") : location.pathname === "/run" ? icon("play") : location.pathname.startsWith("/symbol") ? icon("cube") : placeIcon(title2);
-  function page(body, name, top, trail2 = name ? '<a href="/">v8</a>' : `${count(repo.files.length, "arquivo", "arquivos")} na revisão ${head.peek().slice(0, 12)}`) {
+  var pageIcon = (title2) => location.pathname.startsWith("/search") ? icon("lens") : location.pathname === `/${project.indexPage}` ? icon("bytes") : location.pathname === "/run" ? icon("play") : location.pathname.startsWith("/symbol") ? icon("cube") : placeIcon(title2);
+  function page(body, name, top, trail2 = name ? `<a href="/">${project.name}</a>` : `${count(repo.files.length, "arquivo", "arquivos")} na revisão ${head.peek().slice(0, 12)}`) {
     $("file").hidden = $("find").hidden = true;
     view.file = null;
     listing.value = "";
@@ -3959,8 +4187,8 @@ ${essentialOf(x).what}` : "")
 
   // src/pages/bytecodes.tsx
   var Bytecodes = ({ groups }) => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsx("h1", { children: "Bytecodes" }),
-    /* @__PURE__ */ jsx("p", { class: "lead", children: "As instruções que o Ignition executa. Cada uma leva à implementação dela em todos os compiladores." }),
+    /* @__PURE__ */ jsx("h1", { children: project.indexTitle }),
+    /* @__PURE__ */ jsx("p", { class: "lead", children: linux ? "As chamadas de sistema que o kernel oferece. Cada uma leva do número na tabela até a função que faz o trabalho." : "As instruções que o Ignition executa. Cada uma leva à implementação dela em todos os compiladores." }),
     FAMILIES.filter(([f]) => groups.has(f)).map(([f]) => /* @__PURE__ */ jsxs(Fragment, { children: [
       /* @__PURE__ */ jsx("h2", { children: f }),
       /* @__PURE__ */ jsx("ul", { class: "names", children: groups.get(f).map((n) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("a", { href: symbolURL(n), children: n }) })) })
@@ -3970,9 +4198,9 @@ ${essentialOf(x).what}` : "")
     const visit2 = begin();
     await booted;
     if (stale(visit2)) return;
-    const usual = repo.bytecodes.map((b) => b[0]).filter((n) => !/^(Star\d|DebugBreak|Wide|ExtraWide|Illegal)/.test(n));
+    const usual = repo.bytecodes.map((b) => b[0]).filter((n) => linux ? /^sys_[a-z]/.test(n) && !/^sys_(32|64)_/.test(n) : !/^(Star\d|DebugBreak|Wide|ExtraWide|Illegal)/.test(n));
     const groups = Map.groupBy(usual, (n) => FAMILIES.find(([, re]) => re.test(n))[0]);
-    return swap(() => !stale(visit2) && page(/* @__PURE__ */ jsx(Bytecodes, { groups }), "Bytecodes", top));
+    return swap(() => !stale(visit2) && page(/* @__PURE__ */ jsx(Bytecodes, { groups }), project.indexTitle, top));
   }
 
   // src/reader/Excerpt.tsx
@@ -4005,12 +4233,12 @@ ${essentialOf(x).what}` : "")
   // src/pages/home.tsx
   async function journey(name) {
     const s = await getJSON("symbol", { name });
-    const steps = (s.trail?.steps || []).filter((x) => x.label in TIERS).slice(2);
+    const steps = (s.trail?.steps || []).filter((x) => x.label in TIERS).slice(linux ? 0 : 2);
     const files = await Promise.all(steps.map((x) => loaded(x.path)));
     return /* @__PURE__ */ jsxs(Fragment, { children: [
       steps.map((x, i) => /* @__PURE__ */ jsx(Excerpt, { file: files[i], line: x.line, most: 9, title: x.label, note: TIERS[x.label] })),
       /* @__PURE__ */ jsxs("p", { class: "lead", children: [
-        "O bytecode aqui é ",
+        linux ? "A syscall aqui é " : "O bytecode aqui é ",
         /* @__PURE__ */ jsx("a", { href: symbolURL(name), children: name }),
         ". A página dele mostra o caminho completo e os usos."
       ] })
@@ -4032,14 +4260,15 @@ ${essentialOf(x).what}` : "")
     /* @__PURE__ */ jsxs("section", { id: "hero", children: [
       /* @__PURE__ */ jsx("v8-art", { "aria-hidden": "true", children: /* @__PURE__ */ jsx("canvas", {}) }),
       /* @__PURE__ */ jsxs("h1", { children: [
-        "O que o V8",
+        "O que o ",
+        project.title,
         /* @__PURE__ */ jsx("br", {}),
         "faz com",
         /* @__PURE__ */ jsx("br", {}),
         /* @__PURE__ */ jsx("span", { id: "expression", children: code2 }),
         /* @__PURE__ */ jsx("i", { class: "caret" })
       ] }),
-      /* @__PURE__ */ jsx("p", { class: "lead", children: "Quanto mais o código roda, mais compiladores entram em cena. Escolha uma expressão e leia o trecho real de cada um deles." }),
+      /* @__PURE__ */ jsx("p", { class: "lead", children: linux ? "Uma chamada de sistema atravessa várias camadas do kernel. Escolha uma e leia o trecho real de cada uma delas." : "Quanto mais o código roda, mais compiladores entram em cena. Escolha uma expressão e leia o trecho real de cada um deles." }),
       /* @__PURE__ */ jsx("ul", { id: "menu", children: JOURNEYS.map(([js, n]) => /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsxs("button", { type: "button", "data-journey": n, "aria-pressed": n === name, onClick: (e) => pick(n, e.currentTarget), children: [
         /* @__PURE__ */ jsx("strong", { children: js }),
         /* @__PURE__ */ jsx("span", { children: n })
@@ -5124,7 +5353,11 @@ print(count(10000000));
         /* @__PURE__ */ jsxs(Fragment, { children: [
           /* @__PURE__ */ jsx(Origin, { from: at2 }),
           /* @__PURE__ */ jsx("h1", { children: name }),
-          /* @__PURE__ */ jsx("p", { children: "Este nome não aparece no código do V8." })
+          /* @__PURE__ */ jsxs("p", { children: [
+            "Este nome não aparece no código do ",
+            project.title,
+            "."
+          ] })
         ] }),
         name
       );
@@ -5235,7 +5468,7 @@ print(count(10000000));
   function route(state3) {
     hideCard();
     if (innerWidth <= 900 && !document.activeElement?.matches("#q")) sideOpen.value = false;
-    const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/)?(blob\/[^/]+\/)?/, "");
+    const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/|torvalds\/linux\/)?(blob\/[^/]+\/)?/, "");
     const range = /^#L?(\d+)(?:-L?(\d+))?/.exec(location.hash);
     const top = state3?.top, params = Object.fromEntries(new URLSearchParams(location.search));
     if (path !== "search") {
@@ -5244,8 +5477,8 @@ print(count(10000000));
     }
     if (!path) return home(top);
     if (path === "search") return openSearch(params, top);
-    if (path === "bytecodes") return bytecodes(top);
-    if (path === "run" || path === "lab") return lab(top);
+    if (path === project.indexPage) return bytecodes(top);
+    if (!linux && (path === "run" || path === "lab")) return lab(top);
     if (path.startsWith("symbol/")) return symbol(path.slice(7), params, top);
     if (path.endsWith("/")) return directory(path.slice(0, -1), top);
     const rev = params.rev && /^[0-9a-f]{7,40}$/i.test(params.rev) ? params.rev : "";
@@ -5254,7 +5487,7 @@ print(count(10000000));
     return go(path, range ? +range[1] : 0, { replace: true, top, end: range?.[2] ? +range[2] : 0, response, rev });
   }
   var saveTimer = 0;
-  var isPage = (path) => !path || /^(search|bytecodes|run|symbol\/.*|.*\/)$/.test(path);
+  var isPage = (path) => !path || /^(search|bytecodes|syscalls|run|symbol\/.*|.*\/)$/.test(path);
   function listenToNavigation() {
     addEventListener("popstate", (e) => {
       motion.next = "back";
@@ -5896,12 +6129,19 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
         }
       }
     };
-    stroke((t) => [-1.62 + 0.64 * t, 0.92 - 1.84 * t, 0], 120);
-    stroke((t) => [-0.34 - 0.64 * t, 0.92 - 1.84 * t, 0], 120);
-    stroke((t) => {
-      const a = t * Math.PI * 2;
-      return [0.94 + 0.62 * Math.sin(2 * a) * (1 - 0.12 * Math.cos(a)), 0.92 * Math.cos(a), 0.14 * Math.sin(a)];
-    }, 360);
+    if (linux)
+      stroke((t) => {
+        const a = t * Math.PI * 2;
+        return [0.3 * (Math.sin(a) + 2 * Math.sin(2 * a)), 0.3 * (Math.cos(a) - 2 * Math.cos(2 * a)), -0.3 * Math.sin(3 * a)];
+      }, 900);
+    else {
+      stroke((t) => [-1.62 + 0.64 * t, 0.92 - 1.84 * t, 0], 120);
+      stroke((t) => [-0.34 - 0.64 * t, 0.92 - 1.84 * t, 0], 120);
+      stroke((t) => {
+        const a = t * Math.PI * 2;
+        return [0.94 + 0.62 * Math.sin(2 * a) * (1 - 0.12 * Math.cos(a)), 0.92 * Math.cos(a), 0.14 * Math.sin(a)];
+      }, 360);
+    }
     return new Float32Array(out);
   })();
   function defineArt() {
@@ -5914,7 +6154,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
         connectedCallback() {
           const canvas2 = this.firstElementChild, g = canvas2.getContext("2d"), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
           let cols = 0, rows = 0, cw = 0, ch = 0, W2 = 0, H2 = 0, raf = 0, last2 = 0, seen = false, depth2 = new Float32Array(0), light = new Int8Array(0), tx = 0, ty = 0, gx = 0, gy = 0;
-          const text = () => repo.bytecodes.length ? `${repo.bytecodes.map((b) => b[0]).join(" ")} ` : "Ldar Star Add Return ";
+          const text = () => repo.bytecodes.length ? `${repo.bytecodes.map((b) => b[0].replace(/^sys_/, "")).join(" ")} ` : linux ? "read write openat mmap clone " : "Ldar Star Add Return ";
           const draw3 = (ms2) => {
             raf = seen && !still ? requestAnimationFrame(draw3) : 0;
             if (ms2 - last2 < 32 && !still) return;
@@ -6028,10 +6268,10 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
       /* @__PURE__ */ jsx("input", { id: "q", placeholder: "Arquivo:linha, símbolo ou texto", "aria-label": "Buscar arquivo, linha, símbolo ou texto", autocomplete: "off", spellcheck: "false" }),
       /* @__PURE__ */ jsx("kbd", { children: "/" })
     ] }),
-    /* @__PURE__ */ jsx("div", { id: "tree", "aria-label": "Arquivos do V8" }),
+    /* @__PURE__ */ jsx("div", { id: "tree", "aria-label": `Arquivos do ${project.title}` }),
     /* @__PURE__ */ jsxs("div", { id: "foot", children: [
       /* @__PURE__ */ jsx(Tracked, {}),
-      /* @__PURE__ */ jsx("span", { id: "head", children: () => head.value && `v8 @ ${head.value.slice(0, 12)}` }),
+      /* @__PURE__ */ jsx("span", { id: "head", children: () => head.value && `${project.name} @ ${head.value.slice(0, 12)}` }),
       /* @__PURE__ */ jsx("div", { id: "tree-order", children: /* @__PURE__ */ jsx(OrderSwitch, {}) }),
       /* @__PURE__ */ jsx("button", { type: "button", id: "help", title: "Atalhos (?)", "aria-label": "Atalhos do teclado", onClick: () => $("keys").showModal(), children: /* @__PURE__ */ jsx("kbd", { children: "?" }) })
     ] })

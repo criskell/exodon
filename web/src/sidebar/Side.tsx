@@ -1,3 +1,4 @@
+import { project } from '../project.ts';
 import { head, marked } from '../state.ts';
 import { $ } from '../ui/dom.ts';
 import { symbolURL } from '../ui/format.ts';
@@ -20,10 +21,10 @@ export const Side = () => (
       <input id="q" placeholder="Arquivo:linha, símbolo ou texto" aria-label="Buscar arquivo, linha, símbolo ou texto" autocomplete="off" spellcheck="false" />
       <kbd>/</kbd>
     </form>
-    <div id="tree" aria-label="Arquivos do V8" />
+    <div id="tree" aria-label={`Arquivos do ${project.title}`} />
     <div id="foot">
       <Tracked />
-      <span id="head">{() => head.value && `v8 @ ${head.value.slice(0, 12)}`}</span>
+      <span id="head">{() => head.value && `${project.name} @ ${head.value.slice(0, 12)}`}</span>
       <div id="tree-order">
         <OrderSwitch />
       </div>

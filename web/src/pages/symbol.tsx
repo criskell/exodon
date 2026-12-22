@@ -1,3 +1,4 @@
+import { project } from '../project.ts';
 import { TIERS } from '../data/stages.ts';
 import { getJSON } from '../model/api.ts';
 import { loaded } from '../model/source.ts';
@@ -118,7 +119,7 @@ export async function symbol(name: string, at: Params, top?: number) {
       <>
         <Origin from={at} />
         <h1>{name}</h1>
-        <p>Este nome não aparece no código do V8.</p>
+        <p>Este nome não aparece no código do {project.title}.</p>
       </>,
       name,
     );

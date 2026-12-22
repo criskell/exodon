@@ -1,3 +1,4 @@
+import { linux, project } from './project.ts';
 import { drawRev } from './reader/rev.tsx';
 import { booted } from './boot.ts';
 import { load } from './model/source.ts';
@@ -107,7 +108,7 @@ export function visit(url: string) {
 export function route(state?: Visited | null): unknown {
   hideCard();
   if (innerWidth <= 900 && !document.activeElement?.matches('#q')) sideOpen.value = false;
-  const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/)?(blob\/[^/]+\/)?/, '');
+  const path = decodeURIComponent(location.pathname).replace(/^\/(v8\/v8\/|torvalds\/linux\/)?(blob\/[^/]+\/)?/, '');
   const range = /^#L?(\d+)(?:-L?(\d+))?/.exec(location.hash);
   const top = state?.top,
     params = Object.fromEntries(new URLSearchParams(location.search));
@@ -117,8 +118,8 @@ export function route(state?: Visited | null): unknown {
   }
   if (!path) return home(top);
   if (path === 'search') return openSearch(params, top);
-  if (path === 'bytecodes') return bytecodes(top);
-  if (path === 'run' || path === 'lab') return lab(top);
+  if (path === project.indexPage) return bytecodes(top);
+  if (!linux && (path === 'run' || path === 'lab')) return lab(top);
   if (path.startsWith('symbol/')) return symbol(path.slice(7), params, top);
   if (path.endsWith('/')) return directory(path.slice(0, -1), top);
   const rev = params.rev && /^[0-9a-f]{7,40}$/i.test(params.rev) ? params.rev : '';
@@ -128,7 +129,7 @@ export function route(state?: Visited | null): unknown {
 }
 export let saveTimer = 0;
 
-export const isPage = (path: string) => !path || /^(search|bytecodes|run|symbol\/.*|.*\/)$/.test(path);
+export const isPage = (path: string) => !path || /^(search|bytecodes|syscalls|run|symbol\/.*|.*\/)$/.test(path);
 
 export function listenToNavigation() {
   addEventListener('popstate', e => {

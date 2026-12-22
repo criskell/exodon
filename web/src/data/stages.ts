@@ -1,4 +1,7 @@
-export const STAGES: [name: string, what: string, files: string[]][] = [
+import { linux } from '../project.ts';
+import { LINUX_FAMILIES, LINUX_JOURNEYS, LINUX_KNOWN_AS, LINUX_RAIL, LINUX_SECTIONS, LINUX_STAGES, LINUX_TIERS } from './linux.ts';
+
+const V8_STAGES: [name: string, what: string, files: string[]][] = [
   ['Parsing', 'Do texto à AST e aos escopos', ['src/parsing/scanner.h', 'src/parsing/preparser.h', 'src/parsing/parser-base.h', 'src/parsing/parser.cc', 'src/ast/ast.h', 'src/ast/scopes.cc']],
   [
     'Ignition',
@@ -44,7 +47,7 @@ export const STAGES: [name: string, what: string, files: string[]][] = [
   ['Heap', 'Alocação e coleta de lixo', ['src/heap/heap.cc', 'src/heap/scavenger.cc', 'src/heap/mark-compact.cc', 'src/heap/concurrent-marking.cc']],
   ['Deoptimizer', 'A volta para o bytecode', ['src/deoptimizer/deoptimizer.cc', 'src/deoptimizer/translated-state.cc', 'src/deoptimizer/deoptimize-reason.h']],
 ];
-export const FAMILIES: [name: string, test: RegExp][] = [
+const V8_FAMILIES: [name: string, test: RegExp][] = [
   ['Saltos e controle', /^(Jump|Switch|Return|Throw|ReThrow|Suspend|Resume|Abort|ForIn|ForOf|SetPendingMessage|GetIterator)/],
   ['Chamadas', /^(Call|Construct|Invoke|TailCall|FindNonDefault|GetSuper)/],
   ['Criação', /^(Create|Clone|GetTemplate|PushContext|PopContext)/],
@@ -55,7 +58,7 @@ export const FAMILIES: [name: string, test: RegExp][] = [
   ['Outros', /./],
 ];
 
-export const KNOWN_AS: Record<string, string> = {
+const V8_KNOWN_AS: Record<string, string> = {
   'src/interpreter': 'Ignition',
   'src/baseline': 'Sparkplug',
   'src/compiler': 'TurboFan',
@@ -63,7 +66,7 @@ export const KNOWN_AS: Record<string, string> = {
   'src/heap': 'coleta de lixo',
   out: 'arquivos gerados no build',
 };
-export const JOURNEYS: [code: string, bytecode: string][] = [
+const V8_JOURNEYS: [code: string, bytecode: string][] = [
   ['pessoa.nome', 'GetNamedProperty'],
   ['lista[i]', 'GetKeyedProperty'],
   ['a + b', 'Add'],
@@ -71,7 +74,7 @@ export const JOURNEYS: [code: string, bytecode: string][] = [
   ['fn(x)', 'CallUndefinedReceiver1'],
   ['{ x: 1 }', 'CreateObjectLiteral'],
 ];
-export const TIERS: Record<string, string> = {
+const V8_TIERS: Record<string, string> = {
   Declaração: 'O bytecode e os operandos que ele recebe.',
   Emissão: 'Onde a árvore de sintaxe vira este bytecode.',
   Ignition: 'O interpretador, a primeira vez que o código roda.',
@@ -80,13 +83,13 @@ export const TIERS: Record<string, string> = {
   TurboFan: 'Otimiza a fundo o código mais quente.',
 };
 
-export const SECTIONS: [title: string, dirs: string[]][] = [
+const V8_SECTIONS: [title: string, dirs: string[]][] = [
   ['Compilação', ['parsing', 'ast', 'interpreter', 'baseline', 'maglev', 'compiler', 'compiler/turboshaft', 'codegen', 'compiler-dispatcher', 'deoptimizer']],
   ['Execução e memória', ['execution', 'objects', 'ic', 'builtins', 'runtime', 'heap', 'handles', 'roots', 'snapshot']],
   ['Recursos da linguagem', ['regexp', 'strings', 'numbers', 'bigint', 'date', 'json', 'wasm', 'torque']],
 ];
 
-export const RAIL: [icon: string, label: string, dir: string][] = [
+const V8_RAIL: [icon: string, label: string, dir: string][] = [
   ['scan', 'Parsing', 'src/parsing'],
   ['flame', 'Ignition', 'src/interpreter'],
   ['plug', 'Sparkplug', 'src/baseline'],
@@ -99,3 +102,11 @@ export const RAIL: [icon: string, label: string, dir: string][] = [
   ['nut', 'Builtins', 'src/builtins'],
   ['heap', 'Heap', 'src/heap'],
 ];
+
+export const STAGES = linux ? LINUX_STAGES : V8_STAGES;
+export const FAMILIES = linux ? LINUX_FAMILIES : V8_FAMILIES;
+export const KNOWN_AS = linux ? LINUX_KNOWN_AS : V8_KNOWN_AS;
+export const JOURNEYS = linux ? LINUX_JOURNEYS : V8_JOURNEYS;
+export const TIERS = linux ? LINUX_TIERS : V8_TIERS;
+export const SECTIONS = linux ? LINUX_SECTIONS : V8_SECTIONS;
+export const RAIL = linux ? LINUX_RAIL : V8_RAIL;

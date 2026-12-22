@@ -1,3 +1,4 @@
+import { project } from '../project.ts';
 import { listing } from '../pages/folder.tsx';
 import { entitle, markPlace } from '../reader/Header.tsx';
 import { drawMap } from '../reader/map.ts';
@@ -36,7 +37,7 @@ export const motion = { next: '', shown: false };
 const pageIcon = (title: string) =>
   location.pathname.startsWith('/search')
     ? icon('lens')
-    : location.pathname === '/bytecodes'
+    : location.pathname === `/${project.indexPage}`
       ? icon('bytes')
       : location.pathname === '/run'
         ? icon('play')
@@ -48,7 +49,7 @@ export function page(
   body: Node,
   name?: string,
   top?: number,
-  trail: string = name ? '<a href="/">v8</a>' : `${count(repo.files.length, 'arquivo', 'arquivos')} na revisão ${head.peek().slice(0, 12)}`,
+  trail: string = name ? `<a href="/">${project.name}</a>` : `${count(repo.files.length, 'arquivo', 'arquivos')} na revisão ${head.peek().slice(0, 12)}`,
 ) {
   $('file').hidden = $('find').hidden = true;
   view.file = null;

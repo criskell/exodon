@@ -1,3 +1,4 @@
+import { linux } from '../project.ts';
 import { measure } from '../reader/code.ts';
 import { repo } from '../state.ts';
 
@@ -33,12 +34,19 @@ export const solid = (() => {
       }
     }
   };
-  stroke(t => [-1.62 + 0.64 * t, 0.92 - 1.84 * t, 0], 120);
-  stroke(t => [-0.34 - 0.64 * t, 0.92 - 1.84 * t, 0], 120);
-  stroke(t => {
-    const a = t * Math.PI * 2;
-    return [0.94 + 0.62 * Math.sin(2 * a) * (1 - 0.12 * Math.cos(a)), 0.92 * Math.cos(a), 0.14 * Math.sin(a)];
-  }, 360);
+  if (linux)
+    stroke(t => {
+      const a = t * Math.PI * 2;
+      return [0.3 * (Math.sin(a) + 2 * Math.sin(2 * a)), 0.3 * (Math.cos(a) - 2 * Math.cos(2 * a)), -0.3 * Math.sin(3 * a)];
+    }, 900);
+  else {
+    stroke(t => [-1.62 + 0.64 * t, 0.92 - 1.84 * t, 0], 120);
+    stroke(t => [-0.34 - 0.64 * t, 0.92 - 1.84 * t, 0], 120);
+    stroke(t => {
+      const a = t * Math.PI * 2;
+      return [0.94 + 0.62 * Math.sin(2 * a) * (1 - 0.12 * Math.cos(a)), 0.92 * Math.cos(a), 0.14 * Math.sin(a)];
+    }, 360);
+  }
   return new Float32Array(out);
 })();
 
@@ -67,7 +75,7 @@ export function defineArt() {
           ty = 0,
           gx = 0,
           gy = 0;
-        const text = () => (repo.bytecodes.length ? `${repo.bytecodes.map(b => b[0]).join(' ')} ` : 'Ldar Star Add Return ');
+        const text = () => (repo.bytecodes.length ? `${repo.bytecodes.map(b => b[0].replace(/^sys_/, '')).join(' ')} ` : linux ? 'read write openat mmap clone ' : 'Ldar Star Add Return ');
         const draw = (ms: number) => {
           raf = seen && !still ? requestAnimationFrame(draw) : 0;
           if (ms - last < 32 && !still) return;

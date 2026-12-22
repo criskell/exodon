@@ -1,3 +1,4 @@
+import { linux, project } from '../project.ts';
 import { RAIL } from '../data/stages.ts';
 import { within } from '../model/files.ts';
 import { repo, sideOpen, theme } from '../state.ts';
@@ -28,7 +29,7 @@ export function drawSide() {
   }
   const stages = [...$('stages').children] as HTMLElement[],
     all = $('all-bytecodes');
-  const on = stages.find(b => (rail.dir ? b.dataset.dir === rail.dir : within(path, b.dataset.dir!))) || (path === 'bytecodes' ? all : null);
+  const on = stages.find(b => (rail.dir ? b.dataset.dir === rail.dir : within(path, b.dataset.dir!))) || (path === project.indexPage ? all : null);
   for (const b of [...stages, all]) {
     b.classList.toggle('here', b === on);
     if (b === on) b.setAttribute('aria-current', 'true');
@@ -90,7 +91,9 @@ export function drawIcon(svg: SVGElement, delay: number) {
 function openStage(dir: string) {
   if (!repo.dirs) return;
   if (!sideOpen.value) toggleSide();
-  opened.add('src').add(dir);
+  for (let i = dir.indexOf('/'); i > 0; i = dir.indexOf('/', i + 1)) opened.add(dir.slice(0, i));
+  if (!linux) opened.add('src');
+  opened.add(dir);
   drawTree();
   const i = tree.items.findIndex(x => x.path === dir);
   tree.host.scrollTop = (i - tree.items[i].depth) * ROW;
@@ -141,10 +144,10 @@ export const Rail = () => (
         </button>
       ))}
     </div>
-    <a id="all-bytecodes" href="/bytecodes" data-name="Bytecodes" aria-label="Bytecodes">
+    <a id="all-bytecodes" href={`/${project.indexPage}`} data-name={project.indexTitle} aria-label={project.indexTitle}>
       <Icon name="bytes" />
     </a>
-    <a id="lab" href="/run" data-name="Laboratório" aria-label="Laboratório">
+    <a id="lab" href="/run" data-name="Laboratório" aria-label="Laboratório" hidden={linux}>
       <Icon name="play" />
     </a>
     <button
