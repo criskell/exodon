@@ -1,29 +1,49 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { bytecodeHelp, deoptReason } from '../web/src/data/lab.ts';
 import { openReader } from './support/reader.ts';
 
 const DONE = '#lab-out:not([aria-busy="true"]) .lab-status';
 
-test('the lab runs the example and shows every tier of each function', async t => {
+test('the lab tells how the example climbs the tiers and why it falls back', async t => {
   const { page } = await openReader(t, '/run');
+  page.setDefaultTimeout(15000);
+  await page.evaluate(() => localStorage.removeItem('lab'));
+  await page.reload();
   await page.waitForSelector(DONE);
   if (await page.isVisible('.lab-status.fail')) return t.skip('this clone has no d8 build');
   assert.match((await page.textContent('.lab-status')) ?? '', /^Rodou em \d{1,3}(\.\d{3})* ms\.$/);
   assert.equal((await page.textContent('.lab-print pre'))?.trim(), 'a1');
 
-  const add = page.locator('.lab-fn').filter({ has: page.locator('header h3 code', { hasText: /^add$/ }) });
-  assert.equal(await add.locator('.lab-track li.on').count(), 3);
-  assert.match((await add.locator('.lab-track li.back').textContent()) ?? '', /^1 desotimiza/);
-  assert.equal(await add.locator('details.lab-code.k-bytecode').getAttribute('open'), '');
-  assert.match((await add.locator('li.deopt a.reason').getAttribute('href')) ?? '', /deoptimize-reason\.h#L\d+$/);
-  assert.equal(
-    await add
-      .locator('details.k-bytecode pre a', { hasText: /^Ldar$/ })
-      .first()
-      .getAttribute('href'),
-    '/symbol/Ldar',
-  );
-  assert.match((await page.locator('.lab-fn').last().locator('header h3').textContent()) ?? '', /Código de topo/);
+  const add = page.locator('.lab-fn[data-fn="add"]');
+  assert.deepEqual(await add.locator('.lab-track li.on').evaluateAll(l => l.map(x => (x as HTMLElement).dataset.tier)), ['ignition', 'maglev', 'turbofan']);
+  assert.match((await add.locator('.lab-track li[data-tier="maglev"] span').textContent()) ?? '', /^\d+(,\d+)? ms$/);
+  assert.match((await add.locator('.lab-story li.up').first().textContent()) ?? '', /Ficou quente e foi otimizada pelo Maglev/);
+  const fall = (await add.locator('.lab-story li.down').textContent()) ?? '';
+  assert.ok(fall.includes(deoptReason('not a Smi')!), fall);
+  assert.match((await add.locator('.lab-story li.down a.lab-reason').getAttribute('href')) ?? '', /deoptimize-reason\.h#L\d+$/);
+  assert.match((await page.locator('.lab-fn').last().locator('h3').textContent()) ?? '', /Script \(fora de funções\)/);
+
+  assert.equal(await add.locator('.lab-dump:not([hidden])').count(), 0);
+  await add.locator('.lab-tabs [data-dump="bytecode"]').click();
+  assert.ok(await add.locator('.lab-dump.k-bytecode').isVisible());
+  assert.ok(await add.locator('.lab-dump.k-bytecode .lab-x').first().isHidden());
+  const ldar = add.locator('.k-bytecode a.lab-op', { hasText: /^Ldar$/ }).first();
+  assert.equal(await ldar.getAttribute('href'), '/symbol/Ldar');
+  await ldar.hover();
+  await page.waitForSelector('#card:not([hidden]) .roles-help');
+  assert.equal(await page.textContent('#card .roles-help'), bytecodeHelp('Ldar'));
+});
+
+test('an example from the menu replaces the code and runs it', async t => {
+  const { page } = await openReader(t, '/run');
+  page.setDefaultTimeout(15000);
+  await page.waitForSelector(DONE);
+  if (await page.isVisible('.lab-status.fail')) return t.skip('this clone has no d8 build');
+  await page.selectOption('#lab-example', 'osr');
+  await page.waitForFunction(() => document.querySelector('.lab-fn')?.getAttribute('data-fn') === 'count');
+  assert.match((await page.textContent('.lab-fn[data-fn="count"] .lab-story')) ?? '', /no meio do laço \(OSR\)/);
+  await page.evaluate(() => localStorage.removeItem('lab'));
 });
 
 test('typing in the editor stays there and control enter runs it', async t => {
@@ -37,7 +57,7 @@ test('typing in the editor stays there and control enter runs it', async t => {
   assert.equal(new URL(page.url()).pathname, '/run');
   await page.keyboard.press('Control+Enter');
   await page.waitForFunction(() => document.querySelector('.lab-print pre')?.textContent?.trim() === 'hr/');
-  assert.equal(await page.locator('.lab-fn header h3 code').count(), 0);
+  assert.equal(await page.locator('.lab-fn h3 code').count(), 0);
   await page.evaluate(() => localStorage.removeItem('lab'));
 });
 

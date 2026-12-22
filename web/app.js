@@ -1642,25 +1642,25 @@ ${f.path}:${f.line}`, children: [
   }
   var columnOf = (at2) => at2.col === void 0 ? {} : { col: at2.col };
   async function follow(at2, from, apart) {
-    let target3;
+    let target2;
     if (at2.include) {
       const path = includeTarget(at2.name, from);
       if (!path) return;
-      target3 = urlOf(path);
+      target2 = urlOf(path);
     } else {
       const where = { qual: at2.qual, path: from, line: at2.line };
       const defs = await getJSON("def", { name: at2.name, ...where, ...columnOf(at2) }).catch(() => []);
       const here = defs.find((d) => d.path === from && d.line === at2.line);
       const there = defs.find((d) => d !== here), compiler = lessonFor(at2.name);
       if (!defs.length && compiler && view.file?.path === from) return pinLesson(compiler, at2.line, at2.col ?? 0);
-      target3 = there && (!here || here.decl && !there.decl) ? there.tq ? urlOf(...there.tq) : urlOf(there.path, there.line) : symbolURL(at2.name, where);
+      target2 = there && (!here || here.decl && !there.decl) ? there.tq ? urlOf(...there.tq) : urlOf(there.path, there.line) : symbolURL(at2.name, where);
     }
     if (apart) {
-      open(target3, "_blank");
+      open(target2, "_blank");
       return;
     }
     remember();
-    history.pushState(null, "", target3);
+    history.pushState(null, "", target2);
     await route();
     if (!view.file || at2.include) return;
     view.word = at2.name;
@@ -2461,11 +2461,11 @@ ${f.path}:${f.line}`, children: [
 
   // src/ui/list.ts
   var List2 = class {
-    constructor(host, height, draw3, pick2) {
+    constructor(host, height, draw3, pick3) {
       this.host = host;
       this.height = height;
       this.draw = draw3;
-      this.pick = pick2;
+      this.pick = pick3;
       host.classList.add("list");
       host.tabIndex = 0;
       this.inner = host.appendChild(document.createElement("div"));
@@ -2933,7 +2933,7 @@ ${essentialOf(x).what}` : "")
     weighing.set(dir, work);
     return work;
   }
-  var soon = (work, ms) => Promise.race([work.then(() => true), new Promise((done) => setTimeout(done, ms, false))]);
+  var soon = (work, ms2) => Promise.race([work.then(() => true), new Promise((done) => setTimeout(done, ms2, false))]);
   var weightOf = (path) => {
     const e = essentials.get(path);
     return e ? 100 - e.i : weights.get(path) ?? 0;
@@ -4070,150 +4070,398 @@ ${essentialOf(x).what}` : "")
     });
   }
 
+  // src/data/lab.ts
+  var TIERS2 = {
+    ignition: {
+      name: "Ignition",
+      what: "O interpretador. Toda função começa aqui: o V8 traduz o JavaScript para bytecode e executa uma instrução por vez. É lento, mas começa na hora e, enquanto roda, anota os tipos que viu em cada operação (o feedback)."
+    },
+    sparkplug: {
+      name: "Sparkplug",
+      what: "O compilador mais rápido e mais simples: troca cada instrução de bytecode por código de máquina, sem otimizar nada. Tira o custo de interpretar, mas faz o mesmo trabalho que o Ignition."
+    },
+    maglev: {
+      name: "Maglev",
+      what: 'O compilador otimizador intermediário. Usa o feedback do Ignition para apostar nos tipos (por exemplo, "a e b sempre foram inteiros pequenos") e gera código de máquina rápido para esse caso. Compila depressa, então entra cedo.'
+    },
+    turbofan: {
+      name: "TurboFan",
+      what: "O compilador otimizador mais forte. Faz as mesmas apostas que o Maglev e muito mais otimização (inlining, eliminar verificações, escape analysis). Demora mais para compilar, então só entra em funções que continuam quentes."
+    }
+  };
+  var SECTIONS2 = {
+    bytecode: "As instruções que o Ignition executa. Quase tudo passa pelo acumulador, um registrador implícito. Em a + b, Ldar a1 carrega b no acumulador, Add a0 calcula a0 + acumulador e deixa o resultado nele, e Return devolve o acumulador. a0, a1… são os argumentos; r0, r1… são variáveis locais. Passe o mouse numa instrução para ver o que ela faz.",
+    maglev: "O grafo que o Maglev montou a partir do bytecode, já com as apostas de tipo: cada linha é um nó, como CheckedSmiUntag (verifica que é um inteiro pequeno e tira a marcação) ou Int32AddWithOverflow (soma de inteiros que desotimiza se estourar).",
+    code: "O código de máquina x64 gerado. Vale olhar para ver o tamanho do código e onde ficam as verificações que podem desotimizar.",
+    turbofan: "O código de máquina gerado pelo TurboFan, depois de todas as otimizações.",
+    top: "O código que está fora de qualquer função, no nível do script. Ele roda uma vez, mas um laço longo nele também fica quente e é otimizado no meio do laço (OSR).",
+    osr: "On-stack replacement: o laço ficou quente enquanto ainda estava rodando, então o V8 compilou uma versão otimizada e trocou para ela no meio do laço, sem esperar a função ser chamada de novo.",
+    deopt: "Desotimização: uma aposta do código otimizado falhou (por exemplo, chegou uma string onde só tinham chegado números). O V8 joga fora esse código, volta ao bytecode do Ignition no ponto exato em que estava e continua dali. Se a função continuar quente, ela é otimizada de novo com o tipo novo incluído."
+  };
+  var TIER_REASONS = {
+    "hot and stable": "A função rodou muitas vezes e o feedback de tipos parou de mudar, então vale a pena otimizar.",
+    "small function": "A função é pequena, então otimizar custa pouco e compensa cedo."
+  };
+  var DEOPTS = {
+    "not a Smi": "O código otimizado esperava um Smi (inteiro pequeno, guardado direto no ponteiro) e chegou outra coisa, como uma string, um double ou um objeto.",
+    Smi: "O código otimizado esperava um objeto do heap e chegou um Smi (inteiro pequeno).",
+    "not a heap number": "Esperava um número com casas decimais guardado no heap (HeapNumber) e chegou outra coisa.",
+    "not a Number": "Esperava um número e chegou outro tipo de valor.",
+    "not a String": "Esperava uma string e chegou outro tipo de valor.",
+    "not a Symbol": "Esperava um Symbol e chegou outro tipo de valor.",
+    "not a BigInt": "Esperava um BigInt e chegou outro tipo de valor.",
+    "not a JavaScript object": "Esperava um objeto e chegou um valor primitivo.",
+    "not int32": "Esperava um inteiro de 32 bits e o valor não cabe nisso (tem casas decimais ou é grande demais).",
+    "not unsigned int32": "Esperava um inteiro sem sinal de 32 bits e o valor não cabe nisso.",
+    "not an array index": "Esperava um índice de array válido e chegou outra chave.",
+    "wrong map": "O objeto não tem o formato (map) que o código otimizado esperava: ganhou ou perdeu propriedades, ou elas foram criadas em outra ordem.",
+    "map changed during operation": "O formato (map) do objeto mudou no meio da operação.",
+    "wrong instance type": "O objeto é de um tipo diferente do que o código esperava.",
+    "wrong call target": "A função chamada aqui não é mais a mesma que o código otimizado embutiu.",
+    "wrong call target constructor": "O construtor chamado aqui não é mais o mesmo que o código otimizado embutiu.",
+    "wrong value": "O valor não é a constante que o código otimizado assumiu.",
+    "wrong name": "O nome da propriedade acessada não é o que o código otimizado esperava.",
+    "value mismatch": "O valor não é o que o código otimizado assumiu.",
+    overflow: "Uma conta com inteiros estourou o limite de 32 bits; o resultado precisa de um double.",
+    "lost precision": "Converter o valor perderia precisão, então o caminho rápido não serve.",
+    "lost precision or NaN": "Converter o valor perderia precisão ou daria NaN.",
+    "minus zero": "O resultado foi -0, que um inteiro não representa.",
+    "division by zero": "Houve divisão inteira por zero; o resultado precisa ser Infinity ou NaN.",
+    "out of bounds": "O acesso foi fora dos limites do array ou da string.",
+    hole: "Leu uma posição vazia de um array com buracos.",
+    "hole or undefined": "Leu uma posição vazia ou undefined.",
+    "the array length changed": "O tamanho do array mudou enquanto o código contava com ele fixo.",
+    "failed to grow elements store": "Não conseguiu aumentar o armazenamento dos elementos do array no caminho rápido.",
+    "Storing to a constant field": "Escreveu num campo que o V8 tinha tratado como constante.",
+    "dependent map was deprecated": "O formato de um objeto do qual o código dependia ficou obsoleto.",
+    "dependent prototype chain changed": "A cadeia de protótipos da qual o código dependia mudou.",
+    "dependent property cell changed": "Uma variável global da qual o código dependia mudou.",
+    "dependent field type changed": "O tipo de um campo do qual o código dependia mudou.",
+    "dependent field representation changed": "A forma de guardar um campo (Smi, double, objeto) mudou.",
+    "prepare for on stack replacement (OSR)": "Saiu do código atual para entrar na versão otimizada no meio do laço (OSR).",
+    "exit from OSR'd inner loop": "Saiu da versão otimizada de um laço interno (OSR) ao terminar o laço.",
+    "loop speculation failed": "Uma suposição feita sobre o laço não valeu.",
+    "unexpected context extension": "Um eval ou with criou variáveis que o código não esperava.",
+    "%_DeoptimizeNow": "O próprio script pediu a desotimização com %DeoptimizeNow."
+  };
+  function deoptReason(reason) {
+    if (DEOPTS[reason]) return DEOPTS[reason];
+    if (reason.startsWith("Insufficient type feedback"))
+      return "Esta parte nunca tinha rodado quando a função foi otimizada, então não havia tipos anotados para ela. O código otimizado põe uma saída aqui e, quando ela é usada pela primeira vez, volta ao Ignition para aprender os tipos.";
+    return void 0;
+  }
+  var DEOPT_KINDS = {
+    "deopt-eager": "imediata: a verificação falhou ali mesmo, antes de executar a operação",
+    "deopt-lazy": "adiada: o código ficou inválido enquanto estava na pilha e só sai quando a execução voltar para ele",
+    "deopt-soft": "por falta de feedback: o caminho nunca tinha rodado"
+  };
+  var BYTECODES = {
+    Ldar: "Copia um registrador para o acumulador.",
+    Star: "Copia o acumulador para um registrador.",
+    Mov: "Copia um registrador para outro.",
+    LdaZero: "Põe 0 no acumulador.",
+    LdaSmi: "Põe um inteiro pequeno (Smi) no acumulador.",
+    LdaUndefined: "Põe undefined no acumulador.",
+    LdaNull: "Põe null no acumulador.",
+    LdaTheHole: 'Põe o valor interno "hole" no acumulador, usado para variáveis ainda não inicializadas (TDZ).',
+    LdaTrue: "Põe true no acumulador.",
+    LdaFalse: "Põe false no acumulador.",
+    LdaConstant: "Põe no acumulador uma constante da tabela de constantes da função (strings, números grandes, funções internas).",
+    LdaGlobal: "Lê uma variável global para o acumulador.",
+    StaGlobal: "Escreve o acumulador numa variável global.",
+    LdaContextSlot: "Lê uma variável capturada por closure, guardada num contexto.",
+    LdaCurrentContextSlot: "Lê uma variável capturada por closure, guardada no contexto atual.",
+    StaContextSlot: "Escreve numa variável capturada por closure.",
+    StaCurrentContextSlot: "Escreve numa variável capturada por closure, no contexto atual.",
+    PushContext: "Entra num novo escopo de variáveis capturadas.",
+    PopContext: "Sai de um escopo de variáveis capturadas.",
+    GetNamedProperty: "Lê obj.nome para o acumulador, usando o inline cache para lembrar o formato do objeto.",
+    GetKeyedProperty: "Lê obj[chave] para o acumulador.",
+    SetNamedProperty: "Escreve obj.nome = acumulador.",
+    SetKeyedProperty: "Escreve obj[chave] = acumulador.",
+    DefineNamedOwnProperty: "Cria a propriedade no próprio objeto, como num literal { a: 1 }.",
+    DefineKeyedOwnProperty: "Cria a propriedade com chave calculada no próprio objeto.",
+    Add: "Calcula registrador + acumulador e guarda no acumulador, anotando os tipos vistos (feedback).",
+    Sub: "Calcula registrador - acumulador.",
+    Mul: "Calcula registrador * acumulador.",
+    Div: "Calcula registrador / acumulador.",
+    Mod: "Calcula registrador % acumulador.",
+    Exp: "Calcula registrador ** acumulador.",
+    AddSmi: "Soma uma constante inteira pequena ao acumulador.",
+    SubSmi: "Subtrai uma constante inteira pequena do acumulador.",
+    MulSmi: "Multiplica o acumulador por uma constante inteira pequena.",
+    DivSmi: "Divide o acumulador por uma constante inteira pequena.",
+    ModSmi: "Resto da divisão do acumulador por uma constante inteira pequena.",
+    BitwiseOr: "Calcula registrador | acumulador.",
+    BitwiseAnd: "Calcula registrador & acumulador.",
+    BitwiseXor: "Calcula registrador ^ acumulador.",
+    ShiftLeft: "Calcula registrador << acumulador.",
+    ShiftRight: "Calcula registrador >> acumulador.",
+    ShiftRightLogical: "Calcula registrador >>> acumulador.",
+    Inc: "Soma 1 ao acumulador.",
+    Dec: "Subtrai 1 do acumulador.",
+    Negate: "Troca o sinal do acumulador.",
+    BitwiseNot: "Faz ~ no acumulador.",
+    LogicalNot: "Faz ! num acumulador que já é booleano.",
+    ToBooleanLogicalNot: "Converte o acumulador para booleano e faz !.",
+    TypeOf: "Põe typeof do acumulador no acumulador.",
+    TestEqual: "Calcula registrador == acumulador e põe true ou false no acumulador.",
+    TestEqualStrict: "Calcula registrador === acumulador.",
+    TestLessThan: "Calcula registrador < acumulador.",
+    TestGreaterThan: "Calcula registrador > acumulador.",
+    TestLessThanOrEqual: "Calcula registrador <= acumulador.",
+    TestGreaterThanOrEqual: "Calcula registrador >= acumulador.",
+    TestInstanceOf: "Calcula registrador instanceof acumulador.",
+    TestIn: "Calcula registrador in acumulador.",
+    TestNull: "Testa se o acumulador é null.",
+    TestUndefined: "Testa se o acumulador é undefined.",
+    TestTypeOf: 'Testa typeof x === "algum tipo" de uma vez só.',
+    ToNumber: "Converte o acumulador para número.",
+    ToNumeric: "Converte o acumulador para número ou BigInt.",
+    ToString: "Converte o acumulador para string.",
+    ToObject: "Converte o acumulador para objeto.",
+    ToName: "Converte o acumulador para uma chave de propriedade (string ou Symbol).",
+    CallProperty: "Chama obj.metodo(...), com obj como this.",
+    CallProperty0: "Chama obj.metodo() sem argumentos.",
+    CallProperty1: "Chama obj.metodo(x) com um argumento.",
+    CallProperty2: "Chama obj.metodo(x, y) com dois argumentos.",
+    CallUndefinedReceiver: "Chama uma função solta, f(...), com this undefined.",
+    CallUndefinedReceiver0: "Chama f() sem argumentos.",
+    CallUndefinedReceiver1: "Chama f(x) com um argumento.",
+    CallUndefinedReceiver2: "Chama f(x, y) com dois argumentos.",
+    CallAnyReceiver: "Chama uma função com um this qualquer.",
+    CallWithSpread: "Chama f(...args).",
+    CallRuntime: "Chama uma função do runtime em C++ do V8.",
+    CallJSRuntime: "Chama uma função interna do V8 escrita em JavaScript ou Torque.",
+    InvokeIntrinsic: "Chama uma operação interna do V8 que tem caminho rápido no interpretador.",
+    Construct: "Faz new F(...).",
+    ConstructWithSpread: "Faz new F(...args).",
+    CreateClosure: "Cria uma função nova (closure) a partir de uma função interna.",
+    CreateObjectLiteral: "Cria um objeto a partir de um literal { ... }, copiando um modelo pronto.",
+    CreateEmptyObjectLiteral: "Cria {}.",
+    CreateArrayLiteral: "Cria um array a partir de um literal [ ... ].",
+    CreateEmptyArrayLiteral: "Cria [].",
+    CreateRegExpLiteral: "Cria uma expressão regular a partir de um literal /.../.",
+    CreateFunctionContext: "Cria o contexto que guarda as variáveis desta função que são capturadas por closures.",
+    CreateBlockContext: "Cria o contexto de um bloco com variáveis capturadas.",
+    CreateMappedArguments: "Cria o objeto arguments ligado aos parâmetros.",
+    CreateUnmappedArguments: "Cria o objeto arguments sem ligação com os parâmetros (modo estrito).",
+    CreateRestParameter: "Cria o array do ...rest.",
+    Jump: "Pula para outra instrução.",
+    JumpLoop: "Volta ao começo do laço. É aqui que o V8 conta as voltas e pode decidir otimizar o laço (OSR).",
+    JumpIfTrue: "Pula se o acumulador é true.",
+    JumpIfFalse: "Pula se o acumulador é false.",
+    JumpIfToBooleanTrue: "Converte o acumulador para booleano e pula se for true.",
+    JumpIfToBooleanFalse: "Converte o acumulador para booleano e pula se for false.",
+    JumpIfNull: "Pula se o acumulador é null.",
+    JumpIfNotNull: "Pula se o acumulador não é null.",
+    JumpIfUndefined: "Pula se o acumulador é undefined.",
+    JumpIfNotUndefined: "Pula se o acumulador não é undefined.",
+    JumpIfUndefinedOrNull: "Pula se o acumulador é undefined ou null.",
+    JumpIfJSReceiver: "Pula se o acumulador é um objeto.",
+    SwitchOnSmiNoFeedback: "Pula para um de vários destinos conforme um inteiro, como num switch.",
+    ForInPrepare: "Prepara a lista de chaves de um for-in.",
+    ForInNext: "Pega a próxima chave de um for-in.",
+    ForInStep: "Avança o índice de um for-in.",
+    GetIterator: "Chama obj[Symbol.iterator]() para começar um for-of ou spread.",
+    Throw: "Lança o acumulador como exceção.",
+    ReThrow: "Relança uma exceção.",
+    Return: "Devolve o acumulador para quem chamou.",
+    ThrowReferenceErrorIfHole: "Lança ReferenceError se a variável ainda não foi inicializada (TDZ de let e const).",
+    SuspendGenerator: "Pausa um generator ou função async, guardando os registradores.",
+    ResumeGenerator: "Retoma um generator ou função async, restaurando os registradores.",
+    Wide: "Prefixo: a próxima instrução usa operandos de 16 bits.",
+    ExtraWide: "Prefixo: a próxima instrução usa operandos de 32 bits.",
+    Debugger: "A instrução debugger;."
+  };
+  function bytecodeHelp(mnemonic) {
+    if (/^Star\d+$/.test(mnemonic)) return `Copia o acumulador para o registrador r${mnemonic.slice(4)} (forma curta de Star).`;
+    return BYTECODES[mnemonic];
+  }
+
   // src/pages/run.tsx
-  var SAMPLE = `function add(a, b) { return a + b; }
+  var EXAMPLES = [
+    {
+      id: "hot",
+      label: "Função quente",
+      code: `function add(a, b) { return a + b; }
 for (let i = 0; i < 2000000; i++) add(i, 1);
 print(add("a", 1));
-`;
-  var SHOWN = {
-    bytecode: ["Bytecode do Ignition", true],
-    maglev: ["Grafo do Maglev", false],
-    code: ["Código de máquina do Maglev", false],
-    turbofan: ["Código do TurboFan", false]
-  };
-  var TIERS2 = [
-    ["Ignition", "ignition"],
-    ["Maglev", "maglev"],
-    ["TurboFan", "turbofan"]
+`
+    },
+    {
+      id: "type",
+      label: "Desotimização por tipo",
+      code: `function withTax(price) {
+  return price * 1.1;
+}
+for (let i = 0; i < 300000; i++) withTax(i);
+print(withTax(100));
+print(withTax("100"));
+`
+    },
+    {
+      id: "shape",
+      label: "Formato de objeto",
+      code: `function area(p) {
+  return p.x * p.y;
+}
+for (let i = 0; i < 100000; i++) area({ x: i, y: 2 });
+print(area({ y: 2, x: 3 }));
+`
+    },
+    {
+      id: "osr",
+      label: "Laço longo (OSR)",
+      code: `function count(n) {
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += i % 7;
+  return sum;
+}
+print(count(10000000));
+`
+    }
+  ];
+  var ORDER = ["ignition", "sparkplug", "maglev", "turbofan"];
+  var DUMPS = [
+    ["bytecode", "Bytecode"],
+    ["maglev", "Grafo Maglev"],
+    ["code", "Máquina Maglev"],
+    ["turbofan", "Máquina TurboFan"]
   ];
   var asking2;
   var last = null;
-  var ROLE = { ignition: "Ignition", maglev: "Maglev", turbofan: "TurboFan", codegen: "Codegen" };
-  var Roles = ({ name, run }) => {
-    const def = run.names[name], roles = run.roles?.[name] ?? [];
-    return /* @__PURE__ */ jsxs("div", { class: "roles", children: [
-      /* @__PURE__ */ jsxs("p", { class: "roles-head", children: [
-        /* @__PURE__ */ jsx("code", { children: name }),
-        /* @__PURE__ */ jsx("span", { children: roles.some((r) => r.role !== "codegen") ? "bytecode" : "nó do Maglev" })
-      ] }),
-      /* @__PURE__ */ jsxs("p", { class: "roles-links", children: [
-        def && /* @__PURE__ */ jsx("a", { href: urlOf(def.path, def.line), title: `${def.path}:${def.line}`, children: "Definição" }),
-        roles.map((r) => /* @__PURE__ */ jsx("a", { class: `role-${r.role}`, href: urlOf(r.path, r.line), title: `${r.path}:${r.line}`, children: ROLE[r.role] }))
-      ] })
-    ] });
-  };
-  function listenToLab() {
-    $("page").addEventListener("pointerover", (e) => {
-      const a = e.target.closest?.(".lab-code pre a[data-name]");
-      if (!a) return;
-      const name = a.dataset.name, run = last;
-      if (!run?.roles?.[name]?.length) return;
-      const key = `role:${name}:${a.getBoundingClientRect().top}`;
-      hover(key, () => showNode(/* @__PURE__ */ jsx(Roles, { name, run }), key, a.getBoundingClientRect(), "roled"));
-    });
-    $("page").addEventListener("pointerout", (e) => {
-      if (e.target.closest?.(".lab-code pre a[data-name]")) hover("");
-    });
+  var tierOf = (s) => /TURBOFAN/.test(s) ? "turbofan" : /MAGLEV/.test(s) ? "maglev" : /SPARKPLUG/.test(s) ? "sparkplug" : null;
+  var ms = (n) => `${n.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} ms`;
+  function story(sections) {
+    const steps = [], marked2 = /* @__PURE__ */ new Map();
+    for (const s of sections) {
+      if (s.kind !== "tier" && s.kind !== "deopt") continue;
+      for (const line of s.text.split("\n")) {
+        const marking = /^\[marking .* for optimization to (\w+).*reason: ([^\]]+)\]/.exec(line);
+        const done = /^\[completed compiling .*\(target (\w+)\)( OSR)? - took ([\d., ]+) ms\]/.exec(line);
+        const bailout = /^\[bailout \(kind: ([^,]+), reason: ([^)]+)\).*?<Code (\w+)>.*?bytecode offset (\d+)/.exec(line);
+        if (marking) {
+          const tier = tierOf(marking[1]);
+          if (tier) marked2.set(tier, marking[2].trim());
+        } else if (done) {
+          const tier = tierOf(done[1]);
+          if (tier) steps.push({ kind: "up", tier, osr: !!done[2], ms: done[3].split(",").reduce((n, x) => n + +x, 0), reason: marked2.get(tier) ?? "" });
+        } else if (bailout) steps.push({ kind: "down", how: bailout[1], reason: bailout[2], tier: tierOf(bailout[3]), offset: bailout[4] });
+      }
+    }
+    return steps;
   }
-  var nameLink = (name, at2) => `<a data-name="${name}" href="${at2.path === "src/interpreter/bytecodes.h" ? symbolURL(name) : urlOf(at2.path, at2.line)}" title="${escapeHTML(at2.path)}">${name}</a>`;
-  var HEADER = /^(\[generated|Bytecode length|Parameter count|Register count|Frame size|Constant pool|Handler Table|Source Position|Compiling|-----)/;
-  function linked2(text, run) {
-    return text.split("\n").map((line) => HEADER.test(line) ? escapeHTML(line) : escapeHTML(line).replace(/\b[A-Z][A-Za-z0-9_]*\b/g, (w) => run.names[w] ? nameLink(w, run.names[w]) : w)).join("\n");
-  }
-  function reasonLink(reason, run) {
+  function Reason({ reason, run }) {
     const at2 = run.reasons[reason];
-    return at2 ? /* @__PURE__ */ jsx("a", { class: "reason", href: urlOf(at2.path, at2.line), title: at2.path, children: reason }) : /* @__PURE__ */ jsx("span", { class: "reason", children: reason });
+    return at2 ? /* @__PURE__ */ jsx("a", { class: "lab-reason", href: urlOf(at2.path, at2.line), title: `${at2.path}:${at2.line}`, children: reason }) : /* @__PURE__ */ jsx("code", { class: "lab-reason", children: reason });
   }
-  var target2 = (s) => /TURBOFAN/.test(s) ? "TurboFan" : /MAGLEV/.test(s) ? "Maglev" : /SPARKPLUG/.test(s) ? "Sparkplug" : s;
-  function TierLine({ line, run }) {
-    const marking = /^\[marking .* for optimization to (\w+).*reason: ([^\]]+)\]/.exec(line);
-    if (marking)
-      return /* @__PURE__ */ jsxs("li", { children: [
-        /* @__PURE__ */ jsxs("b", { children: [
-          "Marcada para o ",
-          target2(marking[1])
+  function Line({ step: step2, first, run }) {
+    if (step2.kind === "up") {
+      const name = TIERS2[step2.tier].name, why = TIER_REASONS[step2.reason];
+      return /* @__PURE__ */ jsxs("li", { class: "up", children: [
+        /* @__PURE__ */ jsxs("p", { children: [
+          first ? "Ficou quente e foi otimizada" : "Otimizada",
+          " pelo ",
+          /* @__PURE__ */ jsx("b", { title: TIERS2[step2.tier].what, children: name }),
+          step2.osr && /* @__PURE__ */ jsxs(Fragment, { children: [
+            " ",
+            /* @__PURE__ */ jsx("abbr", { title: SECTIONS2.osr, children: "no meio do laço (OSR)" })
+          ] }),
+          " ",
+          "em ",
+          ms(step2.ms),
+          "."
         ] }),
-        reasonLink(marking[2].trim(), run)
-      ] });
-    const compiling = /^\[compiling method .*\(target (\w+)\)( OSR)?/.exec(line);
-    if (compiling)
-      return /* @__PURE__ */ jsxs("li", { children: [
-        /* @__PURE__ */ jsxs("b", { children: [
-          "Compilando com o ",
-          target2(compiling[1])
-        ] }),
-        compiling[2] && /* @__PURE__ */ jsx("span", { children: "no meio de um laço (OSR)" })
-      ] });
-    const done = /^\[completed compiling .*\(target (\w+)\)( OSR)? - took ([\d., ]+) ms\]/.exec(line);
-    if (done) {
-      const ms = done[3].split(",").reduce((n, x) => n + +x, 0);
-      return /* @__PURE__ */ jsxs("li", { class: "done", children: [
-        /* @__PURE__ */ jsxs("b", { children: [
-          "Pronto no ",
-          target2(done[1])
-        ] }),
-        /* @__PURE__ */ jsxs("span", { children: [
-          ms.toLocaleString("pt-BR", { maximumFractionDigits: 2 }),
-          " ms"
-        ] })
+        first && why && /* @__PURE__ */ jsx("small", { children: why })
       ] });
     }
-    return /* @__PURE__ */ jsx("li", { children: /* @__PURE__ */ jsx("span", { children: line }) });
-  }
-  function Deopt({ line, run }) {
-    const m = /^\[bailout \(kind: ([^,]+), reason: ([^)]+)\).*?<Code (\w+)>.*?bytecode offset (\d+)/.exec(line);
-    if (!m)
-      return /* @__PURE__ */ jsx("li", { class: "deopt", children: /* @__PURE__ */ jsx("span", { children: line }) });
-    return /* @__PURE__ */ jsxs("li", { class: "deopt", children: [
-      /* @__PURE__ */ jsxs("b", { children: [
-        "Desotimizou do ",
-        target2(m[3])
+    const text = deoptReason(step2.reason);
+    return /* @__PURE__ */ jsxs("li", { class: "down", children: [
+      /* @__PURE__ */ jsxs("p", { children: [
+        /* @__PURE__ */ jsxs("b", { children: [
+          "Desotimizou",
+          step2.tier ? ` do ${TIERS2[step2.tier].name}` : "",
+          ":"
+        ] }),
+        " ",
+        text ?? step2.reason,
+        " Voltou ao ",
+        /* @__PURE__ */ jsx("span", { title: TIERS2.ignition.what, children: "Ignition" }),
+        " no ponto ",
+        step2.offset,
+        " do bytecode."
       ] }),
-      reasonLink(m[2], run),
-      /* @__PURE__ */ jsxs("span", { children: [
-        m[1],
-        ", volta ao bytecode no offset ",
-        m[4]
+      /* @__PURE__ */ jsxs("small", { children: [
+        /* @__PURE__ */ jsxs("span", { title: SECTIONS2.deopt, children: [
+          "Desotimização ",
+          DEOPT_KINDS[step2.how] ?? step2.how,
+          "."
+        ] }),
+        " Motivo no V8: ",
+        /* @__PURE__ */ jsx(Reason, { reason: step2.reason, run })
       ] })
     ] });
   }
-  function Section2({ s, run, top }) {
-    if (s.kind === "tier")
-      return /* @__PURE__ */ jsx("ul", { class: "lab-events", children: s.text.split("\n").filter(Boolean).map((l) => /* @__PURE__ */ jsx(TierLine, { line: l, run })) });
-    if (s.kind === "deopt")
-      return /* @__PURE__ */ jsx("ul", { class: "lab-events", children: s.text.split("\n").filter(Boolean).map((l) => /* @__PURE__ */ jsx(Deopt, { line: l, run })) });
-    const [label, open2] = SHOWN[s.kind] ?? [s.kind, false];
-    return /* @__PURE__ */ jsxs("details", { class: `lab-code k-${s.kind}`, open: open2 && !top, children: [
-      /* @__PURE__ */ jsxs("summary", { children: [
-        /* @__PURE__ */ jsx("span", { children: label }),
-        /* @__PURE__ */ jsxs("small", { children: [
-          s.text.split("\n").length,
-          " linhas"
-        ] })
-      ] }),
-      /* @__PURE__ */ jsx("pre", { html: linked2(s.text, run) })
+  function Track({ steps }) {
+    const took = /* @__PURE__ */ new Map([["ignition", 0]]);
+    for (const s of steps) if (s.kind === "up") took.set(s.tier, (took.get(s.tier) ?? 0) + s.ms);
+    const fell = new Set(steps.flatMap((s) => s.kind === "down" && s.tier ? [s.tier] : []));
+    return /* @__PURE__ */ jsx("ol", { class: "lab-track", children: ORDER.map((key) => /* @__PURE__ */ jsxs("li", { class: `${took.has(key) ? "on" : ""}${fell.has(key) ? " fell" : ""}`, "data-tier": key, title: TIERS2[key].what, children: [
+      /* @__PURE__ */ jsx("b", { children: TIERS2[key].name }),
+      /* @__PURE__ */ jsx("span", { children: key === "ignition" ? "interpretada" : took.has(key) ? ms(took.get(key)) : "—" })
+    ] })) });
+  }
+  var nameLink = (name, at2, cls = "") => `<a data-name="${name}"${cls ? ` class="${cls}"` : ""} href="${at2.path === "src/interpreter/bytecodes.h" ? symbolURL(name) : urlOf(at2.path, at2.line)}">${name}</a>`;
+  var linkNames = (text, run) => escapeHTML(text).replace(/\b[A-Z][A-Za-z0-9_]*\b/g, (w) => run.names[w] ? nameLink(w, run.names[w]) : w);
+  var OP = /^\s*(?:\d+ [SE]> )?\s*0x[0-9a-f]+ @\s*(\d+) : (?:[0-9a-f]{2} )*\s*([A-Z]\w*)((?:\.\w+)*)(.*)$/;
+  function bytecodeHTML(text, run) {
+    return text.split("\n").map((line) => {
+      const m = OP.exec(line);
+      if (!m) return `<span class="lab-x">${escapeHTML(line)}</span>`;
+      const [, offset, op, wide, rest] = m, at2 = run.names[op];
+      const name = at2 ? nameLink(op, at2, "lab-op") : `<a data-name="${op}" class="lab-op" href="${symbolURL(op)}">${op}</a>`;
+      return `<span class="lab-row"><i>${offset.padStart(4)}</i>  ${name}${escapeHTML(wide)}${linkNames(rest, run)}</span>`;
+    }).join("");
+  }
+  var dumpHTML = (kind, text, run) => kind === "bytecode" ? bytecodeHTML(text, run) : text.split("\n").map((line) => `<span class="lab-row">${linkNames(line, run)}</span>`).join("");
+  function Dumps({ sections, run }) {
+    const shown2 = DUMPS.filter(([kind]) => sections.some((s) => s.kind === kind));
+    if (!shown2.length) return null;
+    return /* @__PURE__ */ jsxs("div", { class: "lab-dumps", children: [
+      /* @__PURE__ */ jsx("div", { class: "lab-tabs", role: "tablist", children: shown2.map(([kind, label]) => /* @__PURE__ */ jsx("button", { type: "button", role: "tab", "aria-selected": "false", "data-dump": kind, children: label })) }),
+      shown2.map(([kind]) => /* @__PURE__ */ jsxs("div", { class: `lab-dump k-${kind}`, role: "tabpanel", "data-dump": kind, hidden: true, children: [
+        /* @__PURE__ */ jsx("p", { class: "lab-why", children: SECTIONS2[kind] }),
+        kind === "bytecode" && /* @__PURE__ */ jsx("button", { type: "button", class: "lab-details", "aria-pressed": "false", children: "mostrar detalhes" }),
+        /* @__PURE__ */ jsx(
+          "pre",
+          {
+            html: dumpHTML(
+              kind,
+              sections.filter((s) => s.kind === kind).map((s) => s.text).join("\n"),
+              run
+            )
+          }
+        )
+      ] }))
     ] });
   }
-  function reached(sections) {
-    const all = sections.map((s) => `${s.kind} ${s.text}`).join("\n");
-    return {
-      ignition: sections.some((s) => s.kind === "bytecode"),
-      maglev: sections.some((s) => s.kind === "maglev") || /completed compiling .*target MAGLEV/.test(all),
-      turbofan: sections.some((s) => s.kind === "turbofan") || /completed compiling .*target TURBOFAN/.test(all),
-      deopts: sections.filter((s) => s.kind === "deopt").reduce((n, s) => n + s.text.split("\n").filter(Boolean).length, 0)
-    };
-  }
   function Fn({ title: title2, sections, run }) {
-    const got = reached(sections);
-    return /* @__PURE__ */ jsxs("section", { class: "lab-fn", children: [
-      /* @__PURE__ */ jsxs("header", { children: [
-        /* @__PURE__ */ jsx("h3", { children: title2 ? /* @__PURE__ */ jsx("code", { children: title2 }) : "Código de topo" }),
-        /* @__PURE__ */ jsxs("ol", { class: "lab-track", children: [
-          TIERS2.map(([label, key]) => /* @__PURE__ */ jsx("li", { class: got[key] ? "on" : "", children: label })),
-          got.deopts > 0 && /* @__PURE__ */ jsx("li", { class: "back", children: got.deopts === 1 ? "1 desotimização" : `${got.deopts} desotimizações` })
-        ] })
+    const steps = story(sections), firstUp = steps.findIndex((s) => s.kind === "up");
+    return /* @__PURE__ */ jsxs("section", { class: "lab-fn", "data-fn": title2, children: [
+      /* @__PURE__ */ jsx("h3", { children: title2 ? /* @__PURE__ */ jsx("code", { children: title2 }) : "Script (fora de funções)" }),
+      !title2 && /* @__PURE__ */ jsx("p", { class: "lab-why", children: SECTIONS2.top }),
+      /* @__PURE__ */ jsx(Track, { steps }),
+      /* @__PURE__ */ jsxs("ol", { class: "lab-story", children: [
+        /* @__PURE__ */ jsx("li", { class: "start", children: /* @__PURE__ */ jsxs("p", { children: [
+          "Começou no ",
+          /* @__PURE__ */ jsx("b", { title: TIERS2.ignition.what, children: "Ignition" }),
+          " (interpretada)."
+        ] }) }),
+        steps.map((step2, i) => /* @__PURE__ */ jsx(Line, { step: step2, first: i === firstUp, run })),
+        !steps.length && /* @__PURE__ */ jsx("li", { class: "calm", children: /* @__PURE__ */ jsx("p", { children: "Não ficou quente o bastante para ser otimizada." }) })
       ] }),
-      sections.map((s) => /* @__PURE__ */ jsx(Section2, { s, run, top: !title2 }))
+      /* @__PURE__ */ jsx(Dumps, { sections, run })
     ] });
   }
   function Result({ run }) {
@@ -4228,12 +4476,55 @@ print(add("a", 1));
         run.timeout ? "Passou de 10 s e foi encerrado." : `Rodou em ${run.ms.toLocaleString("pt-BR")} ms.`,
         run.truncated && " A saída foi cortada."
       ] }),
-      printed && /* @__PURE__ */ jsxs("section", { class: "lab-print", children: [
-        /* @__PURE__ */ jsx("h3", { children: "Saída" }),
-        /* @__PURE__ */ jsx("pre", { children: printed })
-      ] }),
+      printed && /* @__PURE__ */ jsx("section", { class: "lab-print", "aria-label": "Saída do print", children: /* @__PURE__ */ jsx("pre", { children: printed }) }),
       order2.map((t) => /* @__PURE__ */ jsx(Fn, { title: t, sections: fns.get(t), run }))
     ] });
+  }
+  var ROLE = { ignition: "Ignition", maglev: "Maglev", turbofan: "TurboFan", codegen: "Codegen" };
+  var NodeCard = ({ name, run, op }) => {
+    const def = run.names[name], roles = run.roles?.[name] ?? [], help = op ? bytecodeHelp(name) : void 0;
+    return /* @__PURE__ */ jsxs("div", { class: "roles", children: [
+      /* @__PURE__ */ jsxs("p", { class: "roles-head", children: [
+        /* @__PURE__ */ jsx("code", { children: name }),
+        /* @__PURE__ */ jsx("span", { children: op ? "instrução de bytecode" : roles.length ? "nó do Maglev" : "" })
+      ] }),
+      help && /* @__PURE__ */ jsx("p", { class: "roles-help", children: help }),
+      (def || roles.length > 0) && /* @__PURE__ */ jsxs("p", { class: "roles-links", children: [
+        def && /* @__PURE__ */ jsx("a", { href: urlOf(def.path, def.line), title: `${def.path}:${def.line}`, children: "Definição" }),
+        roles.map((r) => /* @__PURE__ */ jsx("a", { class: `role-${r.role}`, href: urlOf(r.path, r.line), title: `${r.path}:${r.line}`, children: ROLE[r.role] }))
+      ] })
+    ] });
+  };
+  function openDump(fn, kind) {
+    for (const tab of fn.querySelectorAll(".lab-tabs [data-dump]")) {
+      const on = tab.dataset.dump === kind && tab.getAttribute("aria-selected") !== "true";
+      tab.setAttribute("aria-selected", String(on));
+      fn.querySelector(`.lab-dump[data-dump="${tab.dataset.dump}"]`).hidden = !on;
+    }
+  }
+  function listenToLab() {
+    $("page").addEventListener("pointerover", (e) => {
+      const a = e.target.closest?.(".lab-dump pre a[data-name]");
+      if (!a) return;
+      const name = a.dataset.name, run = last, op = a.classList.contains("lab-op");
+      if (!run || !op && !run.roles?.[name]?.length) return;
+      const key = `role:${name}:${a.getBoundingClientRect().top}`;
+      hover(key, () => showNode(/* @__PURE__ */ jsx(NodeCard, { name, run, op }), key, a.getBoundingClientRect(), "roled"));
+    });
+    $("page").addEventListener("pointerout", (e) => {
+      if (e.target.closest?.(".lab-dump pre a[data-name]")) hover("");
+    });
+    $("page").addEventListener("click", (e) => {
+      const t = e.target, tab = t.closest?.(".lab-tabs [data-dump]");
+      if (tab) return openDump(tab.closest(".lab-fn"), tab.dataset.dump);
+      const more2 = t.closest?.(".lab-details");
+      if (more2) {
+        const on = more2.getAttribute("aria-pressed") !== "true";
+        more2.setAttribute("aria-pressed", String(on));
+        more2.textContent = on ? "esconder detalhes" : "mostrar detalhes";
+        more2.closest(".lab-dump").classList.toggle("detailed", on);
+      }
+    });
   }
   async function execute() {
     const code2 = $("lab-code")?.value ?? "", out = $("lab-out");
@@ -4262,23 +4553,32 @@ print(add("a", 1));
       area.setRangeText("  ", area.selectionStart, area.selectionEnd, "end");
     }
   }
-  var Lab = () => /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsx("h1", { children: "Laboratório" }),
-    /* @__PURE__ */ jsx("p", { class: "lead", children: "Escreva JavaScript e rode no d8 deste V8. Cada função aparece com o bytecode do Ignition, a passagem pelo Maglev e pelo TurboFan e as desotimizações, com cada nome levando ao código que o implementa." }),
-    /* @__PURE__ */ jsxs("div", { class: "lab", children: [
-      /* @__PURE__ */ jsxs("div", { class: "lab-editor", children: [
-        /* @__PURE__ */ jsxs("div", { class: "lab-bar", children: [
-          /* @__PURE__ */ jsx("span", { children: "JavaScript" }),
-          /* @__PURE__ */ jsxs("button", { type: "button", id: "lab-run", onClick: execute, children: [
-            "Executar",
-            /* @__PURE__ */ jsx("kbd", { children: "Ctrl" }),
-            /* @__PURE__ */ jsx("kbd", { children: "Enter" })
-          ] })
+  function pick2(e) {
+    const chosen = EXAMPLES.find((x) => x.id === e.currentTarget.value);
+    if (!chosen) return;
+    $("lab-code").value = chosen.code;
+    execute();
+  }
+  var Lab = () => /* @__PURE__ */ jsxs("div", { class: "lab", children: [
+    /* @__PURE__ */ jsxs("header", { class: "lab-top", children: [
+      /* @__PURE__ */ jsx("h1", { children: "Laboratório" }),
+      /* @__PURE__ */ jsx("p", { children: "Rode JavaScript no d8 deste V8 e veja cada função subir de nível: interpretada, compilada, otimizada, e quando o V8 desiste de uma otimização." })
+    ] }),
+    /* @__PURE__ */ jsxs("div", { class: "lab-editor", children: [
+      /* @__PURE__ */ jsxs("div", { class: "lab-bar", children: [
+        /* @__PURE__ */ jsxs("select", { id: "lab-example", "aria-label": "Exemplos", onChange: pick2, children: [
+          /* @__PURE__ */ jsx("option", { value: "", selected: true, disabled: true, children: "Exemplos" }),
+          EXAMPLES.map((x) => /* @__PURE__ */ jsx("option", { value: x.id, children: x.label }))
         ] }),
-        /* @__PURE__ */ jsx("textarea", { id: "lab-code", spellcheck: false, "aria-label": "Código JavaScript", onKeyDown: onKey2, children: localStorage.lab || SAMPLE })
+        /* @__PURE__ */ jsxs("button", { type: "button", id: "lab-run", onClick: execute, children: [
+          "Executar",
+          /* @__PURE__ */ jsx("kbd", { children: "Ctrl" }),
+          /* @__PURE__ */ jsx("kbd", { children: "Enter" })
+        ] })
       ] }),
-      /* @__PURE__ */ jsx("div", { id: "lab-out" })
-    ] })
+      /* @__PURE__ */ jsx("textarea", { id: "lab-code", spellcheck: false, "aria-label": "Código JavaScript", onKeyDown: onKey2, children: localStorage.lab || EXAMPLES[0].code })
+    ] }),
+    /* @__PURE__ */ jsx("div", { id: "lab-out" })
   ] });
   function lab(top) {
     begin();
@@ -5271,11 +5571,11 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
           const canvas2 = this.firstElementChild, g = canvas2.getContext("2d"), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
           let cols = 0, rows = 0, cw = 0, ch = 0, W = 0, H = 0, raf = 0, last2 = 0, seen = false, depth2 = new Float32Array(0), light = new Int8Array(0), tx = 0, ty = 0, gx = 0, gy = 0;
           const text = () => repo.bytecodes.length ? `${repo.bytecodes.map((b) => b[0]).join(" ")} ` : "Ldar Star Add Return ";
-          const draw3 = (ms) => {
+          const draw3 = (ms2) => {
             raf = seen && !still ? requestAnimationFrame(draw3) : 0;
-            if (ms - last2 < 32 && !still) return;
-            last2 = ms;
-            const s = still ? 0 : ms / 1e3;
+            if (ms2 - last2 < 32 && !still) return;
+            last2 = ms2;
+            const s = still ? 0 : ms2 / 1e3;
             gx += (tx - gx) * 0.06;
             gy += (ty - gy) * 0.06;
             const a = Math.sin(s * 0.5) * 0.55 + gx * 0.3, b = 0.14 + Math.sin(s * 0.37) * 0.14 + gy * 0.2;
