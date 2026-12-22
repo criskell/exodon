@@ -16,19 +16,24 @@ test('the lab tells how the example climbs the tiers and why it falls back', asy
   assert.equal((await page.textContent('.lab-print pre'))?.trim(), 'a1');
 
   const add = page.locator('.lab-fn[data-fn="add"]');
-  assert.deepEqual(await add.locator('.lab-track li.on').evaluateAll(l => l.map(x => (x as HTMLElement).dataset.tier)), ['ignition', 'maglev', 'turbofan']);
+  assert.deepEqual(await add.locator('.lab-track li').evaluateAll(l => l.map(x => (x as HTMLElement).dataset.tier)), ['ignition', 'maglev', 'turbofan']);
   assert.match((await add.locator('.lab-track li[data-tier="maglev"] span').textContent()) ?? '', /^\d+(,\d+)? ms$/);
-  assert.match((await add.locator('.lab-story li.up').first().textContent()) ?? '', /Ficou quente e foi otimizada pelo Maglev/);
+  assert.match((await add.locator('.lab-story li.up').first().textContent()) ?? '', /Ficou quente e foi otimizada/);
   const fall = (await add.locator('.lab-story li.down').textContent()) ?? '';
   assert.ok(fall.includes(deoptReason('not a Smi')!), fall);
   assert.match((await add.locator('.lab-story li.down a.lab-reason').getAttribute('href')) ?? '', /deoptimize-reason\.h#L\d+$/);
-  assert.match((await page.locator('.lab-fn').last().locator('h3').textContent()) ?? '', /Script \(fora de funções\)/);
+  assert.match((await page.locator('.lab-fn').last().locator('h3').textContent()) ?? '', /^Script$/);
 
-  assert.equal(await add.locator('.lab-dump:not([hidden])').count(), 0);
-  await add.locator('.lab-tabs [data-dump="bytecode"]').click();
-  assert.ok(await add.locator('.lab-dump.k-bytecode').isVisible());
-  assert.ok(await add.locator('.lab-dump.k-bytecode .lab-x').first().isHidden());
-  const ldar = add.locator('.k-bytecode a.lab-op', { hasText: /^Ldar$/ }).first();
+  const graph = add.locator('.lab-view[data-view="graph"]');
+  assert.ok(await graph.isVisible());
+  const sum = graph.locator('.g-block .gn', { hasText: 'Int32AddWithOverflow' }).first();
+  await sum.hover();
+  assert.equal(await graph.locator('.gn.feeds').count(), ((await sum.getAttribute('data-in')) ?? '').split(' ').filter(Boolean).length);
+  assert.ok(await graph.locator('.gn.risky .dx').count());
+
+  await add.locator('.lab-views [data-view="bytecode"]').click();
+  assert.ok(await graph.isHidden());
+  const ldar = add.locator('.lab-view[data-view="bytecode"] a.lab-op', { hasText: /^Ldar$/ }).first();
   assert.equal(await ldar.getAttribute('href'), '/symbol/Ldar');
   await ldar.hover();
   await page.waitForSelector('#card:not([hidden]) .roles-help');
@@ -40,9 +45,13 @@ test('an example from the menu replaces the code and runs it', async t => {
   page.setDefaultTimeout(15000);
   await page.waitForSelector(DONE);
   if (await page.isVisible('.lab-status.fail')) return t.skip('this clone has no d8 build');
-  await page.selectOption('#lab-example', 'osr');
+  await page.click('#lab-example [data-example="osr"]');
   await page.waitForFunction(() => document.querySelector('.lab-fn')?.getAttribute('data-fn') === 'count');
-  assert.match((await page.textContent('.lab-fn[data-fn="count"] .lab-story')) ?? '', /no meio do laço \(OSR\)/);
+  const count = page.locator('.lab-fn[data-fn="count"]');
+  assert.match((await count.locator('.lab-story').textContent()) ?? '', /no meio do laço \(OSR\)/);
+  assert.equal(await page.getAttribute('#lab-example [data-example="osr"]', 'aria-pressed'), 'true');
+  assert.ok(await count.locator('.g-back').count());
+  assert.ok(await count.locator('.g-tag.loop').count());
   await page.evaluate(() => localStorage.removeItem('lab'));
 });
 

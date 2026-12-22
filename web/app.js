@@ -220,7 +220,7 @@
 
   // src/ui/jsx-runtime.ts
   var SVG = "http://www.w3.org/2000/svg";
-  var DRAWN = /* @__PURE__ */ new Set(["svg", "path", "circle", "rect", "line", "polyline", "g"]);
+  var DRAWN = /* @__PURE__ */ new Set(["svg", "path", "circle", "rect", "line", "polyline", "g", "defs", "marker"]);
   var live = (fn) => fn instanceof Signal || typeof fn === "function";
   var read = (v) => v instanceof Signal ? v.value : v();
   function bind(node, fn) {
@@ -1075,7 +1075,7 @@
   };
   var funWhere = (f) => ({ path: f.path, line: f.line, name: f.name });
   var shortScope = (scope) => scope.split("::").findLast((x) => x && x !== "v8" && x !== "internal" && x !== "compiler" && x !== "maglev" && x !== "turboshaft") ?? "";
-  var rowsOf = (edges, parent) => edges.map((edge, i) => ({ key: `${parent?.key ?? "r"}.${i}`, edge, depth: (parent?.depth ?? -1) + 1, parent, open: false, kids: null, more: 0, loading: false, failed: false }));
+  var rowsOf = (edges2, parent) => edges2.map((edge, i) => ({ key: `${parent?.key ?? "r"}.${i}`, edge, depth: (parent?.depth ?? -1) + 1, parent, open: false, kids: null, more: 0, loading: false, failed: false }));
   function ancestors(row) {
     const ids = /* @__PURE__ */ new Set([state.root.id]);
     for (let r = row.parent; r; r = r.parent) ids.add(r.edge.fun.id);
@@ -1754,9 +1754,9 @@ ${f.path}:${f.line}`, children: [
       [...files].map(([path, list]) => /* @__PURE__ */ jsx(Group, { path, uses: list, name, def }))
     ] });
   }
-  var Head = ({ label, name }) => /* @__PURE__ */ jsxs("header", { class: "refs-head", children: [
+  var Head = ({ label: label2, name }) => /* @__PURE__ */ jsxs("header", { class: "refs-head", children: [
     /* @__PURE__ */ jsxs("div", { children: [
-      /* @__PURE__ */ jsx("small", { children: label }),
+      /* @__PURE__ */ jsx("small", { children: label2 }),
       /* @__PURE__ */ jsx("code", { children: name })
     ] }),
     /* @__PURE__ */ jsx("button", { type: "button", class: "refs-close", title: "Fechar (Esc)", "aria-label": "Fechar referências", children: /* @__PURE__ */ jsx("svg", { "aria-hidden": "true", viewBox: "0 0 16 16", children: /* @__PURE__ */ jsx("path", { d: "M4 4l8 8M12 4l-8 8" }) }) })
@@ -1770,8 +1770,8 @@ ${f.path}:${f.line}`, children: [
   function Filters({ uses }) {
     if (!uses.some((u) => u.how)) return null;
     const count2 = (how) => how ? uses.filter((u) => u.how === how).length : uses.length;
-    return /* @__PURE__ */ jsx("nav", { class: "refs-how", "aria-label": "Filtrar usos", children: HOW2.filter(([how]) => !how || how !== "call" || count2(how)).map(([how, label]) => /* @__PURE__ */ jsxs("button", { type: "button", "data-how": how, "aria-pressed": how ? "false" : "true", disabled: !!how && !count2(how), children: [
-      label,
+    return /* @__PURE__ */ jsx("nav", { class: "refs-how", "aria-label": "Filtrar usos", children: HOW2.filter(([how]) => !how || how !== "call" || count2(how)).map(([how, label2]) => /* @__PURE__ */ jsxs("button", { type: "button", "data-how": how, "aria-pressed": how ? "false" : "true", disabled: !!how && !count2(how), children: [
+      label2,
       /* @__PURE__ */ jsx("span", { children: count2(how) })
     ] })) });
   }
@@ -2543,9 +2543,9 @@ ${f.path}:${f.line}`, children: [
     const dot = name.lastIndexOf(".");
     return dot > 0 ? `${escapeHTML(name.slice(0, dot))}<i class="ext-${tintOf(name)}">${escapeHTML(name.slice(dot))}</i>` : escapeHTML(name);
   };
-  var prefixed = (label, path) => {
+  var prefixed = (label2, path) => {
     const prefix = `${baseName(dirName(path).slice(0, -1))}-`;
-    return label.startsWith(prefix) ? `<em>${escapeHTML(prefix)}</em>${tinted(label.slice(prefix.length))}` : tinted(label);
+    return label2.startsWith(prefix) ? `<em>${escapeHTML(prefix)}</em>${tinted(label2.slice(prefix.length))}` : tinted(label2);
   };
   var Tinted = ({ name }) => {
     const dot = name.lastIndexOf(".");
@@ -2655,7 +2655,7 @@ ${f.path}:${f.line}`, children: [
       /* @__PURE__ */ jsx("path", { class: "tip", d: "M5 10h6v5H5z" })
     ] }) }),
     /* @__PURE__ */ jsx("button", { type: "button", id: "toggle", "data-name": "Arquivos (Ctrl B)", "aria-label": "Árvore de arquivos", "aria-pressed": sideOpen, onClick: toggleSide, children: /* @__PURE__ */ jsx(Icon, { name: "files" }) }),
-    /* @__PURE__ */ jsx("div", { id: "stages", children: RAIL.map(([name, label, dir]) => /* @__PURE__ */ jsx("button", { type: "button", "data-dir": dir, "data-name": label, "aria-label": label, onClick: () => openStage(dir), children: /* @__PURE__ */ jsx(Icon, { name }) })) }),
+    /* @__PURE__ */ jsx("div", { id: "stages", children: RAIL.map(([name, label2, dir]) => /* @__PURE__ */ jsx("button", { type: "button", "data-dir": dir, "data-name": label2, "aria-label": label2, onClick: () => openStage(dir), children: /* @__PURE__ */ jsx(Icon, { name }) })) }),
     /* @__PURE__ */ jsx("a", { id: "all-bytecodes", href: "/bytecodes", "data-name": "Bytecodes", "aria-label": "Bytecodes", children: /* @__PURE__ */ jsx(Icon, { name: "bytes" }) }),
     /* @__PURE__ */ jsx("a", { id: "lab", href: "/run", "data-name": "Laboratório", "aria-label": "Laboratório", children: /* @__PURE__ */ jsx(Icon, { name: "play" }) }),
     /* @__PURE__ */ jsx(
@@ -2763,8 +2763,8 @@ ${essentialOf(x).what}` : "")
     if (!repo.dirs) return;
     sessionStorage.opened = JSON.stringify([...opened]);
     const all = repo.dirs, items = [];
-    const folder = (path, label, depth2, inner) => {
-      items.push({ path, label, depth: depth2, dir: true, files: [], parent: -1 });
+    const folder = (path, label2, depth2, inner) => {
+      items.push({ path, label: label2, depth: depth2, dir: true, files: [], parent: -1 });
       if (opened.has(path)) inner();
     };
     const walk = (path, depth2) => {
@@ -2775,8 +2775,8 @@ ${essentialOf(x).what}` : "")
       const sub = (x, deep) => folder(x, baseName(x), deep, () => walk(x, deep + 1));
       if (path === "src") {
         const left = new Set(dirs2);
-        for (const [label, names] of [...SECTIONS, ["Infraestrutura", null]]) {
-          items.push({ section: true, label, depth: depth2, path: "", files: [], parent: -1 });
+        for (const [label2, names] of [...SECTIONS, ["Infraestrutura", null]]) {
+          items.push({ section: true, label: label2, depth: depth2, path: "", files: [], parent: -1 });
           for (const x of names ? names.map((n) => `src/${n}`).filter((x2) => left.has(x2) || x2 === LIFTED && all.has(x2)) : [...left]) {
             left.delete(x);
             sub(x, depth2);
@@ -3387,7 +3387,7 @@ ${essentialOf(x).what}` : "")
     /* @__PURE__ */ jsx("div", { id: "found" }),
     /* @__PURE__ */ jsxs("form", { id: "options", onInput: () => runSearch(), onSubmit: (e) => e.preventDefault(), children: [
       /* @__PURE__ */ jsx("h2", { id: "status", role: "status" }),
-      /* @__PURE__ */ jsx("div", { class: "order", id: "s-only", role: "group", "aria-label": "Mostrar só", children: ONLY.map(([value, label]) => /* @__PURE__ */ jsx(
+      /* @__PURE__ */ jsx("div", { class: "order", id: "s-only", role: "group", "aria-label": "Mostrar só", children: ONLY.map(([value, label2]) => /* @__PURE__ */ jsx(
         "button",
         {
           type: "button",
@@ -3397,7 +3397,7 @@ ${essentialOf(x).what}` : "")
             showOnly2(value);
             runSearch();
           },
-          children: label
+          children: label2
         }
       )) }),
       /* @__PURE__ */ jsx(Option, { id: "s-re", children: "Regex" }),
@@ -3558,22 +3558,22 @@ ${essentialOf(x).what}` : "")
           }
         )
       );
-    const place2 = p.re || typed.typed ? null : locator(q), paths = place2 ? await filesNamed(place2.name) : [];
+    const place3 = p.re || typed.typed ? null : locator(q), paths = place3 ? await filesNamed(place3.name) : [];
     if (signal2.aborted) return;
-    if (place2 && paths.length && place2.inner !== void 0) {
+    if (place3 && paths.length && place3.inner !== void 0) {
       const file = await loaded(paths[0]).catch(() => null);
       if (signal2.aborted) return;
-      if (!place2.inner) entitle2(`Dentro de ${baseName(paths[0])}`);
-      const list = file ? innerChoices(file, place2.inner) : [];
-      return only(list.length ? /* @__PURE__ */ jsx(Choices, { items: list, q: place2.inner.split(":").pop() }) : /* @__PURE__ */ jsxs("p", { class: "lead", children: [
+      if (!place3.inner) entitle2(`Dentro de ${baseName(paths[0])}`);
+      const list = file ? innerChoices(file, place3.inner) : [];
+      return only(list.length ? /* @__PURE__ */ jsx(Choices, { items: list, q: place3.inner.split(":").pop() }) : /* @__PURE__ */ jsxs("p", { class: "lead", children: [
         "Nada com esse nome em ",
         baseName(paths[0]),
         "."
       ] }), list.length);
     }
-    if (place2 && paths.length) {
-      if (!place2.line && !place2.name) entitle2(`Linha de ${baseName(paths[0])}`);
-      const { line = 0, end = 0 } = place2;
+    if (place3 && paths.length) {
+      if (!place3.line && !place3.name) entitle2(`Linha de ${baseName(paths[0])}`);
+      const { line = 0, end = 0 } = place3;
       return only(
         /* @__PURE__ */ jsx(
           Choices,
@@ -3693,7 +3693,7 @@ ${essentialOf(x).what}` : "")
   }
 
   // src/ui/order.tsx
-  var Choice = ({ value, label, hint }) => /* @__PURE__ */ jsx(
+  var Choice = ({ value, label: label2, hint }) => /* @__PURE__ */ jsx(
     "button",
     {
       type: "button",
@@ -3703,7 +3703,7 @@ ${essentialOf(x).what}` : "")
       onClick: () => {
         order.value = value;
       },
-      children: label
+      children: label2
     }
   );
   var OrderSwitch = () => /* @__PURE__ */ jsxs("div", { class: "order", role: "group", "aria-label": "Ordem dos arquivos", children: [
@@ -4279,6 +4279,233 @@ ${essentialOf(x).what}` : "")
     return BYTECODES[mnemonic];
   }
 
+  // src/lab/Graph.tsx
+  var CH = 7.4;
+  var ROW2 = 20;
+  var HEAD2 = 30;
+  var PAD = 10;
+  var GAP_X = 36;
+  var GAP_Y = 46;
+  var LANE = 16;
+  var MIN_W = 190;
+  var MAX_W = 460;
+  var label = (n) => `n${n.id} ${n.op}${n.args ? `(${n.args})` : ""}${n.inputs.length ? ` ${n.inputs.map((i) => `n${i}`).join(", ")}` : ""}`;
+  function place2(graph) {
+    const index = new Map(graph.blocks.map((b, i) => [b.id, i]));
+    const placed = graph.blocks.map((block, i) => {
+      const widest = Math.max(block.id.length + block.note.length + 4, ...block.rows.map((r) => r.kind === "node" ? label(r.node).length + (r.node.deopt ? 10 : 4) : r.text.length + 7));
+      return { block, index: i, layer: 0, col: -1, x: 0, y: 0, w: Math.min(MAX_W, Math.max(MIN_W, widest * CH + 2 * PAD)), h: HEAD2 + block.rows.length * ROW2 + PAD };
+    });
+    const taken = /* @__PURE__ */ new Set();
+    const claim = (p, col) => {
+      while (taken.has(`${p.layer}:${col}`)) col++;
+      p.col = col;
+      taken.add(`${p.layer}:${col}`);
+    };
+    for (const p of placed) {
+      for (const id of p.block.next) {
+        const t = placed[index.get(id) ?? -1];
+        if (t && t.index > p.index) t.layer = Math.max(t.layer, p.layer + 1);
+      }
+    }
+    const order2 = [...placed].sort((a, b) => a.layer - b.layer || a.index - b.index);
+    const wanted = /* @__PURE__ */ new Map();
+    for (const p of order2) {
+      claim(p, wanted.get(p) ?? 0);
+      p.block.next.forEach((id, k) => {
+        const t = placed[index.get(id) ?? -1];
+        if (!t || t.index <= p.index) return;
+        const col = p.col + (p.block.next.length > 1 ? k : 0);
+        wanted.set(t, Math.min(wanted.get(t) ?? Infinity, col));
+      });
+    }
+    const colW = [], rowH = [];
+    for (const p of placed) {
+      colW[p.col] = Math.max(colW[p.col] ?? 0, p.w);
+      rowH[p.layer] = Math.max(rowH[p.layer] ?? 0, p.h);
+    }
+    const colX = colW.map((_, i) => colW.slice(0, i).reduce((s, w) => s + (w ?? 0) + GAP_X, 0));
+    const rowY = rowH.map((_, i) => rowH.slice(0, i).reduce((s, h) => s + (h ?? 0) + GAP_Y, 0));
+    for (const p of placed) {
+      p.x = colX[p.col] + ((colW[p.col] ?? p.w) - p.w) / 2;
+      p.y = rowY[p.layer];
+    }
+    const width = colX.length ? colX[colX.length - 1] + (colW[colW.length - 1] ?? 0) : 0, height = rowY.length ? rowY[rowY.length - 1] + (rowH[rowH.length - 1] ?? 0) : 0;
+    return { placed, index, width, height };
+  }
+  var BRANCH = ["sim", "não"];
+  function edges(graph) {
+    const { placed, index, width, height } = place2(graph);
+    const forward = [], back2 = [], tags = [];
+    let lanes = 0;
+    for (const p of placed) {
+      const n = p.block.next.length;
+      p.block.next.forEach((id, k) => {
+        const t = placed[index.get(id) ?? -1];
+        if (!t) return;
+        if (t.index > p.index) {
+          const sx = p.x + p.w * (k + 1) / (n + 1), sy = p.y + p.h, tx = t.x + t.w / 2, ty = t.y, mid = (sy + ty) / 2;
+          forward.push(`M${sx},${sy} C${sx},${mid} ${tx},${mid} ${tx},${ty - 4}`);
+          if (n > 1) tags.push({ x: sx + (k ? 8 : -30), y: sy + 16, text: BRANCH[k] ?? "" });
+        } else {
+          const lane = width + 18 + LANE * lanes++, sy = p.y + p.h - 14, ty = t.y + 15, sx = p.x + p.w, tx = t.x + t.w;
+          back2.push(`M${sx},${sy} H${lane - 8} Q${lane},${sy} ${lane},${sy - 8} V${ty + 8} Q${lane},${ty} ${lane - 8},${ty} H${tx + 4}`);
+          tags.push({ x: lane + 6, y: (sy + ty) / 2, text: "laço" });
+        }
+      });
+    }
+    return { placed, forward, back: back2, tags, width: width + (lanes ? 18 + LANE * lanes + 30 : 0), height };
+  }
+  var opLink = (op, run) => {
+    const at2 = run.names[op];
+    return at2 ? urlOf(at2.path, at2.line) : symbolURL(op);
+  };
+  function NodeRow({ node, run }) {
+    const tip = node.deopt === "eager" ? `Verifica uma aposta de tipo; se falhar, desotimiza e volta ao bytecode @${node.at}` : node.deopt === "lazy" ? `Pode invalidar o código; a desotimização acontece ao voltar para cá (@${node.at})` : void 0;
+    return /* @__PURE__ */ jsxs("li", { class: `gn${node.deopt ? " risky" : ""}`, "data-n": String(node.id), "data-in": node.inputs.join(" "), children: [
+      /* @__PURE__ */ jsxs("i", { children: [
+        "n",
+        node.id
+      ] }),
+      /* @__PURE__ */ jsx("a", { class: "op", "data-name": node.op, href: opLink(node.op, run), children: node.op }),
+      node.args && /* @__PURE__ */ jsxs("span", { class: "args", children: [
+        "(",
+        node.args,
+        ")"
+      ] }),
+      node.inputs.length > 0 && /* @__PURE__ */ jsx("span", { class: "ins", children: node.inputs.map((i) => `n${i}`).join(" ") }),
+      tip && /* @__PURE__ */ jsxs("b", { class: "dx", title: tip, children: [
+        "@",
+        node.at
+      ] })
+    ] });
+  }
+  function GraphView({ graph, run }) {
+    const { placed, forward, back: back2, tags, width, height } = edges(graph);
+    return /* @__PURE__ */ jsxs("div", { class: "lab-graph", children: [
+      graph.constants.length > 0 && /* @__PURE__ */ jsx("ul", { class: "g-constants", "aria-label": "Constantes", children: graph.constants.map((c) => /* @__PURE__ */ jsxs("li", { class: "gn", "data-n": String(c.id), "data-in": "", children: [
+        /* @__PURE__ */ jsxs("i", { children: [
+          "n",
+          c.id
+        ] }),
+        /* @__PURE__ */ jsx("span", { children: c.args || c.op })
+      ] })) }),
+      /* @__PURE__ */ jsxs("div", { class: "g-canvas", style: `width:${width}px;height:${height + 8}px`, children: [
+        /* @__PURE__ */ jsxs("svg", { width, height: height + 8, "aria-hidden": "true", children: [
+          /* @__PURE__ */ jsx("defs", { children: /* @__PURE__ */ jsx("marker", { id: "g-arrow", viewBox: "0 0 8 8", refX: "7", refY: "4", markerWidth: "7", markerHeight: "7", orient: "auto", children: /* @__PURE__ */ jsx("path", { d: "M0,0 L8,4 L0,8 z" }) }) }),
+          forward.map((d) => /* @__PURE__ */ jsx("path", { class: "g-edge", d, "marker-end": "url(#g-arrow)" })),
+          back2.map((d) => /* @__PURE__ */ jsx("path", { class: "g-edge g-back", d, "marker-end": "url(#g-arrow)" }))
+        ] }),
+        tags.map((t) => /* @__PURE__ */ jsx("span", { class: `g-tag${t.text === "laço" ? " loop" : ""}`, style: `left:${t.x}px;top:${t.y - 11}px`, children: t.text })),
+        placed.map((p) => /* @__PURE__ */ jsxs("section", { class: "g-block", "data-block": p.block.id, style: `left:${p.x}px;top:${p.y}px;width:${p.w}px;height:${p.h}px`, children: [
+          /* @__PURE__ */ jsxs("header", { children: [
+            /* @__PURE__ */ jsx("b", { children: p.block.id }),
+            p.block.note && /* @__PURE__ */ jsx("span", { children: p.block.note })
+          ] }),
+          /* @__PURE__ */ jsx("ol", { children: p.block.rows.map(
+            (r) => r.kind === "node" ? /* @__PURE__ */ jsx(NodeRow, { node: r.node, run }) : /* @__PURE__ */ jsxs("li", { class: "gb", title: "A instrução de bytecode que os nós abaixo implementam", children: [
+              /* @__PURE__ */ jsxs("i", { children: [
+                "@",
+                r.offset
+              ] }),
+              /* @__PURE__ */ jsx("span", { children: r.text })
+            ] })
+          ) })
+        ] }))
+      ] })
+    ] });
+  }
+  function lightGraph(row) {
+    const graph = row?.closest(".lab-graph");
+    for (const el of document.querySelectorAll(".lab-graph .lit, .lab-graph .feeds, .lab-graph .fed")) el.classList.remove("lit", "feeds", "fed");
+    if (!row || !graph) return;
+    const id = row.dataset.n, inputs = new Set((row.dataset.in ?? "").split(" ").filter(Boolean));
+    row.classList.add("lit");
+    for (const el of graph.querySelectorAll(".gn[data-n]")) {
+      if (inputs.has(el.dataset.n)) el.classList.add("feeds");
+      if ((el.dataset.in ?? "").split(" ").includes(id)) el.classList.add("fed");
+    }
+  }
+
+  // src/lab/maglev.ts
+  var DRAWING = /^[\s│╭╰─►◄▼↓┃]*/;
+  var NODE = /^(\d+)\/(\d+): (.+)$/;
+  var MOVE = /^\d+: (?:Constant)?GapMove\b/;
+  var BLOCK2 = /^Block (b\d+)\s*(.*)$/;
+  var BYTECODE = /^(\d+) : (?:[0-9a-f]{2} )+\s*(.+)$/;
+  var DEOPT = /^[↱↳] (eager|lazy) @(-?\d+)/;
+  function constant(raw2) {
+    const object = /<([^>]+)>/.exec(raw2)?.[1];
+    if (!object) return raw2;
+    return object.replace(/\s*\(sfi = [^)]*\)/, "").replace(/^String\[\d+\]: /, "");
+  }
+  function parseNode(id, rest) {
+    const body = rest.split(" → ")[0].split(", live range")[0];
+    const op = /^[^\s([]+/.exec(body)?.[0] ?? body;
+    let after = body.slice(op.length);
+    let args = "";
+    const call = /^\(((?:[^()]|\([^)]*\))*)\)/.exec(after);
+    if (call) {
+      args = call[1];
+      after = after.slice(call[0].length);
+    }
+    const inputs = [...after.matchAll(/v-?\d+\/n(\d+)/g)].map((m) => +m[1]);
+    if (op.startsWith("φ")) {
+      const phi = /^\s*(\S+)\s*\(([^)]*)\)/.exec(after);
+      if (phi) {
+        args = phi[1];
+        inputs.push(...[...phi[2].matchAll(/n(\d+)/g)].map((m) => +m[1]));
+      }
+    }
+    if (op.endsWith("Constant")) args = constant(args);
+    return { id, op, args, inputs, deopt: "", at: "" };
+  }
+  function parseGraph(text) {
+    const start = text.indexOf("\nGraph\n");
+    if (start < 0) return null;
+    const graph = { constants: [], blocks: [] };
+    let block = null, eager = null, last2 = null;
+    for (const raw2 of text.slice(start + 7).split("\n")) {
+      const line = raw2.replace(DRAWING, "").trim();
+      if (!line || line.startsWith("0x") || line.startsWith("with ") || line.startsWith("- ")) continue;
+      if (line.startsWith("-----")) break;
+      const opened2 = BLOCK2.exec(line);
+      if (opened2) {
+        block = { id: opened2[1], note: opened2[2].replace(/\(effects:.*$/, "").trim(), rows: [], next: [] };
+        graph.blocks.push(block);
+        continue;
+      }
+      const deopt = DEOPT.exec(line);
+      if (deopt) {
+        if (deopt[1] === "eager") eager = deopt[2];
+        else if (last2 && !last2.deopt) Object.assign(last2, { deopt: "lazy", at: deopt[2] });
+        continue;
+      }
+      if (MOVE.test(line)) continue;
+      const node = NODE.exec(line);
+      if (node) {
+        const parsed = parseNode(+node[2], node[3]);
+        if (eager !== null) Object.assign(parsed, { deopt: "eager", at: eager });
+        eager = null;
+        last2 = parsed;
+        if (!block) {
+          graph.constants.push(parsed);
+          continue;
+        }
+        block.rows.push({ kind: "node", node: parsed });
+        const targets = [...node[3].split(" → ")[0].matchAll(/\s(b\d+)\b/g)].map((m) => m[1]);
+        if (targets.length) block.next = targets;
+        continue;
+      }
+      const code2 = BYTECODE.exec(line);
+      if (code2 && block) {
+        const op = code2[2].replace(/,?\s*(?:EmbeddedFeedback|FBV)\[[^\]]*\]/g, "").trim();
+        block.rows.push({ kind: "bytecode", offset: +code2[1], text: op });
+      }
+    }
+    return graph.blocks.length ? graph : null;
+  }
+
   // src/pages/run.tsx
   var EXAMPLES = [
     {
@@ -4323,12 +4550,6 @@ print(count(10000000));
     }
   ];
   var ORDER = ["ignition", "sparkplug", "maglev", "turbofan"];
-  var DUMPS = [
-    ["bytecode", "Bytecode"],
-    ["maglev", "Grafo Maglev"],
-    ["code", "Máquina Maglev"],
-    ["turbofan", "Máquina TurboFan"]
-  ];
   var asking2;
   var last = null;
   var tierOf = (s) => /TURBOFAN/.test(s) ? "turbofan" : /MAGLEV/.test(s) ? "maglev" : /SPARKPLUG/.test(s) ? "sparkplug" : null;
@@ -4356,14 +4577,13 @@ print(count(10000000));
     const at2 = run.reasons[reason];
     return at2 ? /* @__PURE__ */ jsx("a", { class: "lab-reason", href: urlOf(at2.path, at2.line), title: `${at2.path}:${at2.line}`, children: reason }) : /* @__PURE__ */ jsx("code", { class: "lab-reason", children: reason });
   }
-  function Line({ step: step2, first, run }) {
+  function Step({ step: step2, first, run }) {
     if (step2.kind === "up") {
-      const name = TIERS2[step2.tier].name, why = TIER_REASONS[step2.reason];
-      return /* @__PURE__ */ jsxs("li", { class: "up", children: [
+      const why = TIER_REASONS[step2.reason];
+      return /* @__PURE__ */ jsxs("li", { class: "up", "data-tier": step2.tier, children: [
+        /* @__PURE__ */ jsx("b", { title: TIERS2[step2.tier].what, children: TIERS2[step2.tier].name }),
         /* @__PURE__ */ jsxs("p", { children: [
-          first ? "Ficou quente e foi otimizada" : "Otimizada",
-          " pelo ",
-          /* @__PURE__ */ jsx("b", { title: TIERS2[step2.tier].what, children: name }),
+          first ? "Ficou quente e foi otimizada" : "Otimizada de novo",
           step2.osr && /* @__PURE__ */ jsxs(Fragment, { children: [
             " ",
             /* @__PURE__ */ jsx("abbr", { title: SECTIONS2.osr, children: "no meio do laço (OSR)" })
@@ -4371,35 +4591,28 @@ print(count(10000000));
           " ",
           "em ",
           ms(step2.ms),
-          "."
-        ] }),
-        first && why && /* @__PURE__ */ jsx("small", { children: why })
+          ".",
+          first && why && /* @__PURE__ */ jsxs("small", { children: [
+            " ",
+            why
+          ] })
+        ] })
       ] });
     }
-    const text = deoptReason(step2.reason);
     return /* @__PURE__ */ jsxs("li", { class: "down", children: [
+      /* @__PURE__ */ jsx("b", { title: SECTIONS2.deopt, children: "Desotimizou" }),
       /* @__PURE__ */ jsxs("p", { children: [
-        /* @__PURE__ */ jsxs("b", { children: [
-          "Desotimizou",
-          step2.tier ? ` do ${TIERS2[step2.tier].name}` : "",
-          ":"
-        ] }),
-        " ",
-        text ?? step2.reason,
-        " Voltou ao ",
-        /* @__PURE__ */ jsx("span", { title: TIERS2.ignition.what, children: "Ignition" }),
-        " no ponto ",
+        deoptReason(step2.reason) ?? step2.reason,
+        " Voltou ao Ignition no ponto ",
         step2.offset,
-        " do bytecode."
-      ] }),
-      /* @__PURE__ */ jsxs("small", { children: [
-        /* @__PURE__ */ jsxs("span", { title: SECTIONS2.deopt, children: [
-          "Desotimização ",
+        " do bytecode.",
+        /* @__PURE__ */ jsxs("small", { children: [
+          " ",
+          step2.tier ? `Saiu do ${TIERS2[step2.tier].name}, ` : "",
           DEOPT_KINDS[step2.how] ?? step2.how,
-          "."
-        ] }),
-        " Motivo no V8: ",
-        /* @__PURE__ */ jsx(Reason, { reason: step2.reason, run })
+          ". Motivo no V8: ",
+          /* @__PURE__ */ jsx(Reason, { reason: step2.reason, run })
+        ] })
       ] })
     ] });
   }
@@ -4407,61 +4620,79 @@ print(count(10000000));
     const took = /* @__PURE__ */ new Map([["ignition", 0]]);
     for (const s of steps) if (s.kind === "up") took.set(s.tier, (took.get(s.tier) ?? 0) + s.ms);
     const fell = new Set(steps.flatMap((s) => s.kind === "down" && s.tier ? [s.tier] : []));
-    return /* @__PURE__ */ jsx("ol", { class: "lab-track", children: ORDER.map((key) => /* @__PURE__ */ jsxs("li", { class: `${took.has(key) ? "on" : ""}${fell.has(key) ? " fell" : ""}`, "data-tier": key, title: TIERS2[key].what, children: [
-      /* @__PURE__ */ jsx("b", { children: TIERS2[key].name }),
-      /* @__PURE__ */ jsx("span", { children: key === "ignition" ? "interpretada" : took.has(key) ? ms(took.get(key)) : "—" })
+    return /* @__PURE__ */ jsx("ol", { class: "lab-track", children: ORDER.filter((key) => took.has(key)).map((key) => /* @__PURE__ */ jsxs("li", { class: `on${fell.has(key) ? " fell" : ""}`, "data-tier": key, title: TIERS2[key].what, children: [
+      TIERS2[key].name,
+      /* @__PURE__ */ jsx("span", { children: key === "ignition" ? "interpretada" : ms(took.get(key)) })
     ] })) });
   }
   var nameLink = (name, at2, cls = "") => `<a data-name="${name}"${cls ? ` class="${cls}"` : ""} href="${at2.path === "src/interpreter/bytecodes.h" ? symbolURL(name) : urlOf(at2.path, at2.line)}">${name}</a>`;
   var linkNames = (text, run) => escapeHTML(text).replace(/\b[A-Z][A-Za-z0-9_]*\b/g, (w) => run.names[w] ? nameLink(w, run.names[w]) : w);
   var OP = /^\s*(?:\d+ [SE]> )?\s*0x[0-9a-f]+ @\s*(\d+) : (?:[0-9a-f]{2} )*\s*([A-Z]\w*)((?:\.\w+)*)(.*)$/;
   function bytecodeHTML(text, run) {
-    return text.split("\n").map((line) => {
+    return text.split("\n").flatMap((line) => {
       const m = OP.exec(line);
-      if (!m) return `<span class="lab-x">${escapeHTML(line)}</span>`;
+      if (!m) return [];
       const [, offset, op, wide, rest] = m, at2 = run.names[op];
       const name = at2 ? nameLink(op, at2, "lab-op") : `<a data-name="${op}" class="lab-op" href="${symbolURL(op)}">${op}</a>`;
-      return `<span class="lab-row"><i>${offset.padStart(4)}</i>  ${name}${escapeHTML(wide)}${linkNames(rest, run)}</span>`;
+      return [`<span class="lab-row"><i>${offset.padStart(4)}</i>${name}${escapeHTML(wide)}${linkNames(rest.replace(/,?\s*(?:EmbeddedFeedback|FBV)\[[^\]]*\]/g, ""), run)}</span>`];
     }).join("");
   }
-  var dumpHTML = (kind, text, run) => kind === "bytecode" ? bytecodeHTML(text, run) : text.split("\n").map((line) => `<span class="lab-row">${linkNames(line, run)}</span>`).join("");
-  function Dumps({ sections, run }) {
-    const shown2 = DUMPS.filter(([kind]) => sections.some((s) => s.kind === kind));
-    if (!shown2.length) return null;
-    return /* @__PURE__ */ jsxs("div", { class: "lab-dumps", children: [
-      /* @__PURE__ */ jsx("div", { class: "lab-tabs", role: "tablist", children: shown2.map(([kind, label]) => /* @__PURE__ */ jsx("button", { type: "button", role: "tab", "aria-selected": "false", "data-dump": kind, children: label })) }),
-      shown2.map(([kind]) => /* @__PURE__ */ jsxs("div", { class: `lab-dump k-${kind}`, role: "tabpanel", "data-dump": kind, hidden: true, children: [
-        /* @__PURE__ */ jsx("p", { class: "lab-why", children: SECTIONS2[kind] }),
-        kind === "bytecode" && /* @__PURE__ */ jsx("button", { type: "button", class: "lab-details", "aria-pressed": "false", children: "mostrar detalhes" }),
-        /* @__PURE__ */ jsx(
-          "pre",
-          {
-            html: dumpHTML(
-              kind,
-              sections.filter((s) => s.kind === kind).map((s) => s.text).join("\n"),
-              run
-            )
-          }
-        )
-      ] }))
+  var codeHTML = (text, run) => text.split("\n").map((line) => `<span class="lab-row">${linkNames(line, run)}</span>`).join("");
+  var VIEWS2 = [
+    ["graph", "Grafo do Maglev"],
+    ["bytecode", "Bytecode"],
+    ["code", "Máquina (Maglev)"],
+    ["turbofan", "Máquina (TurboFan)"]
+  ];
+  function View({ kind, sections, run }) {
+    if (kind === "graph") {
+      const graphs = sections.filter((s) => s.kind === "maglev").flatMap((s) => parseGraph(s.text) ?? []);
+      return /* @__PURE__ */ jsxs(Fragment, { children: [
+        /* @__PURE__ */ jsxs("p", { class: "lab-why", children: [
+          SECTIONS2.maglev,
+          " Passe o mouse num nó para ver de onde vêm as entradas dele e quem usa o resultado; o número laranja marca onde o código pode desotimizar."
+        ] }),
+        graphs.map((g, i) => /* @__PURE__ */ jsxs(Fragment, { children: [
+          graphs.length > 1 && /* @__PURE__ */ jsxs("h4", { class: "lab-again", children: [
+            i + 1,
+            "ª compilação"
+          ] }),
+          /* @__PURE__ */ jsx(GraphView, { graph: g, run })
+        ] }))
+      ] });
+    }
+    const text = sections.filter((s) => s.kind === kind).map((s) => s.text).join("\n");
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx("p", { class: "lab-why", children: SECTIONS2[kind] }),
+      /* @__PURE__ */ jsx("pre", { class: "lab-dump", html: kind === "bytecode" ? bytecodeHTML(text, run) : codeHTML(text, run) })
     ] });
   }
   function Fn({ title: title2, sections, run }) {
     const steps = story(sections), firstUp = steps.findIndex((s) => s.kind === "up");
+    const has = (kind) => sections.some((s) => s.kind === (kind === "graph" ? "maglev" : kind) && (kind !== "graph" || parseGraph(s.text)));
+    const views = VIEWS2.filter(([kind]) => has(kind));
+    const open2 = views.some(([k]) => k === "graph") ? "graph" : "";
     return /* @__PURE__ */ jsxs("section", { class: "lab-fn", "data-fn": title2, children: [
-      /* @__PURE__ */ jsx("h3", { children: title2 ? /* @__PURE__ */ jsx("code", { children: title2 }) : "Script (fora de funções)" }),
-      !title2 && /* @__PURE__ */ jsx("p", { class: "lab-why", children: SECTIONS2.top }),
-      /* @__PURE__ */ jsx(Track, { steps }),
-      /* @__PURE__ */ jsxs("ol", { class: "lab-story", children: [
-        /* @__PURE__ */ jsx("li", { class: "start", children: /* @__PURE__ */ jsxs("p", { children: [
-          "Começou no ",
-          /* @__PURE__ */ jsx("b", { title: TIERS2.ignition.what, children: "Ignition" }),
-          " (interpretada)."
-        ] }) }),
-        steps.map((step2, i) => /* @__PURE__ */ jsx(Line, { step: step2, first: i === firstUp, run })),
-        !steps.length && /* @__PURE__ */ jsx("li", { class: "calm", children: /* @__PURE__ */ jsx("p", { children: "Não ficou quente o bastante para ser otimizada." }) })
+      /* @__PURE__ */ jsxs("header", { children: [
+        /* @__PURE__ */ jsx("h3", { children: title2 ? /* @__PURE__ */ jsx("code", { children: title2 }) : "Script" }),
+        !title2 && /* @__PURE__ */ jsx("span", { class: "lab-aside", title: SECTIONS2.top, children: "código fora de funções" }),
+        /* @__PURE__ */ jsx(Track, { steps })
       ] }),
-      /* @__PURE__ */ jsx(Dumps, { sections, run })
+      /* @__PURE__ */ jsxs("ol", { class: "lab-story", children: [
+        /* @__PURE__ */ jsxs("li", { class: "start", children: [
+          /* @__PURE__ */ jsx("b", { title: TIERS2.ignition.what, children: "Ignition" }),
+          /* @__PURE__ */ jsx("p", { children: "Começou interpretada." })
+        ] }),
+        steps.map((step2, i) => /* @__PURE__ */ jsx(Step, { step: step2, first: i === firstUp, run })),
+        !steps.length && /* @__PURE__ */ jsxs("li", { class: "calm", children: [
+          /* @__PURE__ */ jsx("b", {}),
+          /* @__PURE__ */ jsx("p", { children: "Não ficou quente o bastante para ser otimizada." })
+        ] })
+      ] }),
+      views.length > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [
+        /* @__PURE__ */ jsx("div", { class: "order lab-views", role: "group", "aria-label": "Visões", children: views.map(([kind, label2]) => /* @__PURE__ */ jsx("button", { type: "button", "data-view": kind, "aria-pressed": String(kind === open2), children: label2 })) }),
+        views.map(([kind]) => /* @__PURE__ */ jsx("div", { class: "lab-view", "data-view": kind, hidden: kind !== open2, children: /* @__PURE__ */ jsx(View, { kind, sections, run }) }))
+      ] })
     ] });
   }
   function Result({ run }) {
@@ -4472,11 +4703,15 @@ print(count(10000000));
     );
     const order2 = [...fns.keys()].sort((a, b) => +!a - +!b);
     return /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsxs("p", { class: "lab-status", children: [
-        run.timeout ? "Passou de 10 s e foi encerrado." : `Rodou em ${run.ms.toLocaleString("pt-BR")} ms.`,
-        run.truncated && " A saída foi cortada."
+      /* @__PURE__ */ jsxs("h2", { class: "part lab-head", children: [
+        "Saída",
+        /* @__PURE__ */ jsxs("span", { class: "lab-status", children: [
+          run.timeout ? "Passou de 10 s e foi encerrado." : `Rodou em ${run.ms.toLocaleString("pt-BR")} ms.`,
+          run.truncated && " A saída foi cortada."
+        ] })
       ] }),
-      printed && /* @__PURE__ */ jsx("section", { class: "lab-print", "aria-label": "Saída do print", children: /* @__PURE__ */ jsx("pre", { children: printed }) }),
+      /* @__PURE__ */ jsx("div", { class: "lab-print", children: /* @__PURE__ */ jsx("pre", { children: printed || " " }) }),
+      order2.length > 0 && /* @__PURE__ */ jsx("h2", { class: "part", children: "Funções" }),
       order2.map((t) => /* @__PURE__ */ jsx(Fn, { title: t, sections: fns.get(t), run }))
     ] });
   }
@@ -4495,16 +4730,20 @@ print(count(10000000));
       ] })
     ] });
   };
-  function openDump(fn, kind) {
-    for (const tab of fn.querySelectorAll(".lab-tabs [data-dump]")) {
-      const on = tab.dataset.dump === kind && tab.getAttribute("aria-selected") !== "true";
-      tab.setAttribute("aria-selected", String(on));
-      fn.querySelector(`.lab-dump[data-dump="${tab.dataset.dump}"]`).hidden = !on;
+  function openView(tab) {
+    const fn = tab.closest(".lab-fn"), on = tab.getAttribute("aria-pressed") !== "true";
+    for (const t of fn.querySelectorAll(".lab-views [data-view]")) {
+      const shown2 = on && t === tab;
+      t.setAttribute("aria-pressed", String(shown2));
+      fn.querySelector(`.lab-view[data-view="${t.dataset.view}"]`).hidden = !shown2;
     }
   }
+  var NAMED = ".lab-dump a[data-name], .lab-graph a[data-name]";
   function listenToLab() {
     $("page").addEventListener("pointerover", (e) => {
-      const a = e.target.closest?.(".lab-dump pre a[data-name]");
+      const target2 = e.target;
+      lightGraph(target2.closest?.(".lab-graph .gn") ?? null);
+      const a = target2.closest?.(NAMED);
       if (!a) return;
       const name = a.dataset.name, run = last, op = a.classList.contains("lab-op");
       if (!run || !op && !run.roles?.[name]?.length) return;
@@ -4512,18 +4751,11 @@ print(count(10000000));
       hover(key, () => showNode(/* @__PURE__ */ jsx(NodeCard, { name, run, op }), key, a.getBoundingClientRect(), "roled"));
     });
     $("page").addEventListener("pointerout", (e) => {
-      if (e.target.closest?.(".lab-dump pre a[data-name]")) hover("");
+      if (e.target.closest?.(NAMED)) hover("");
     });
     $("page").addEventListener("click", (e) => {
-      const t = e.target, tab = t.closest?.(".lab-tabs [data-dump]");
-      if (tab) return openDump(tab.closest(".lab-fn"), tab.dataset.dump);
-      const more2 = t.closest?.(".lab-details");
-      if (more2) {
-        const on = more2.getAttribute("aria-pressed") !== "true";
-        more2.setAttribute("aria-pressed", String(on));
-        more2.textContent = on ? "esconder detalhes" : "mostrar detalhes";
-        more2.closest(".lab-dump").classList.toggle("detailed", on);
-      }
+      const tab = e.target.closest?.(".lab-views [data-view]");
+      if (tab) openView(tab);
     });
   }
   async function execute() {
@@ -4553,36 +4785,44 @@ print(count(10000000));
       area.setRangeText("  ", area.selectionStart, area.selectionEnd, "end");
     }
   }
-  function pick2(e) {
-    const chosen = EXAMPLES.find((x) => x.id === e.currentTarget.value);
+  function pick2(id) {
+    const chosen = EXAMPLES.find((x) => x.id === id);
     if (!chosen) return;
-    $("lab-code").value = chosen.code;
+    const area = $("lab-code");
+    area.value = chosen.code;
+    number(area);
+    for (const b of document.querySelectorAll("#lab-example [data-example]")) b.setAttribute("aria-pressed", String(b.dataset.example === id));
     execute();
   }
+  function number(area) {
+    const lines = area.value.split("\n").length;
+    $("lab-lines").textContent = Array.from({ length: lines }, (_, i) => i + 1).join("\n");
+    area.style.height = "0";
+    area.style.height = `${Math.max(area.scrollHeight, 132)}px`;
+  }
   var Lab = () => /* @__PURE__ */ jsxs("div", { class: "lab", children: [
-    /* @__PURE__ */ jsxs("header", { class: "lab-top", children: [
-      /* @__PURE__ */ jsx("h1", { children: "Laboratório" }),
-      /* @__PURE__ */ jsx("p", { children: "Rode JavaScript no d8 deste V8 e veja cada função subir de nível: interpretada, compilada, otimizada, e quando o V8 desiste de uma otimização." })
-    ] }),
+    /* @__PURE__ */ jsx("h1", { children: "Laboratório" }),
+    /* @__PURE__ */ jsx("p", { class: "lead", children: "Rode JavaScript no d8 deste V8 e veja por quais níveis cada função passa: onde o V8 interpreta, onde otimiza e quando desiste da otimização." }),
     /* @__PURE__ */ jsxs("div", { class: "lab-editor", children: [
       /* @__PURE__ */ jsxs("div", { class: "lab-bar", children: [
-        /* @__PURE__ */ jsxs("select", { id: "lab-example", "aria-label": "Exemplos", onChange: pick2, children: [
-          /* @__PURE__ */ jsx("option", { value: "", selected: true, disabled: true, children: "Exemplos" }),
-          EXAMPLES.map((x) => /* @__PURE__ */ jsx("option", { value: x.id, children: x.label }))
-        ] }),
+        /* @__PURE__ */ jsx("div", { class: "order", id: "lab-example", role: "group", "aria-label": "Exemplos", children: EXAMPLES.map((x) => /* @__PURE__ */ jsx("button", { type: "button", "data-example": x.id, "aria-pressed": "false", onClick: () => pick2(x.id), children: x.label })) }),
         /* @__PURE__ */ jsxs("button", { type: "button", id: "lab-run", onClick: execute, children: [
           "Executar",
           /* @__PURE__ */ jsx("kbd", { children: "Ctrl" }),
           /* @__PURE__ */ jsx("kbd", { children: "Enter" })
         ] })
       ] }),
-      /* @__PURE__ */ jsx("textarea", { id: "lab-code", spellcheck: false, "aria-label": "Código JavaScript", onKeyDown: onKey2, children: localStorage.lab || EXAMPLES[0].code })
+      /* @__PURE__ */ jsxs("div", { class: "lab-text", children: [
+        /* @__PURE__ */ jsx("pre", { id: "lab-lines", "aria-hidden": "true" }),
+        /* @__PURE__ */ jsx("textarea", { id: "lab-code", spellcheck: false, "aria-label": "Código JavaScript", onKeyDown: onKey2, onInput: (e) => number(e.currentTarget), children: localStorage.lab || EXAMPLES[0].code })
+      ] })
     ] }),
     /* @__PURE__ */ jsx("div", { id: "lab-out" })
   ] });
   function lab(top) {
     begin();
     page(/* @__PURE__ */ jsx(Lab, {}), "Laboratório", top);
+    number($("lab-code"));
     execute();
   }
 
@@ -4945,7 +5185,7 @@ print(count(10000000));
   // src/reader/code.ts
   var LINE = 24;
   var BLOCK = 64;
-  var PAD = 14;
+  var PAD2 = 14;
   var HEAD = 96;
   var code = $("code");
   var canvas = $("canvas");
@@ -5152,7 +5392,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
     }
   }
   function layout2(file) {
-    view.gutter = Math.ceil((String(file.lines.length).length + 1.5) * view.char) + PAD + (view.blame && !file.rev ? BLAME : 0);
+    view.gutter = Math.ceil((String(file.lines.length).length + 1.5) * view.char) + PAD2 + (view.blame && !file.rev ? BLAME : 0);
     for (const el of blocks.values()) el.remove();
     blocks.clear();
     stickyKey = "";
