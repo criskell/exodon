@@ -13,6 +13,31 @@ const lines = (hits: Hits) => hits.files.flatMap(f => f.hits.map(h => h[3].trim(
 
 const NAME = 'TryBuildPolymorphicPropertyAccess';
 
+test('file and -file pick paths the way Code Search does', async () => {
+  const hits = await search({ q: 'BuildCheckSmi file:maglev -file:arm64' });
+  assert.ok(hits.total > 0);
+  assert.ok(hits.files.every(f => f.path.includes('maglev') && !f.path.includes('arm64')));
+});
+
+test('file reaches build files outside src', async () => {
+  const hits = await search({ q: 'V8_ENABLE_WEBASSEMBLY file:^BUILD.gn$' });
+  assert.deepEqual(hits.files.map(f => f.path), ['BUILD.gn']);
+});
+
+test('lang and case narrow the matches', async () => {
+  const torque = await search({ q: 'lang:torque SmiUntag' });
+  assert.ok(torque.total > 0 && torque.files.every(f => f.path.endsWith('.tq')));
+  const [lower, exact] = await Promise.all([search({ q: 'kinvalid file:maglev-ir' }), search({ q: 'kinvalid case:yes file:maglev-ir' })]);
+  assert.ok(lower.total > 0);
+  assert.equal(exact.total, 0);
+});
+
+test('an unknown language is explained', async () => {
+  const response = await fetch(`${SERVER}/api/search?${new URLSearchParams({ q: 'x lang:cobol' })}`);
+  assert.equal(response.status, 400);
+  assert.match(await response.text(), /lang:cobol/);
+});
+
 test('only calls leaves out the declaration and the definition', async () => {
   const all = await search({ q: NAME });
   const calls = await search({ q: NAME, only: 'calls' });
