@@ -667,13 +667,72 @@ pub fn references<'a>(ix: &'a Index, name: &str) -> Hits<'a> {
     present(ix, found)
 }
 
+const LANGS: &[(&str, &[&str])] = &[
+    ("cpp", &[".cc", ".h", ".cpp", ".hpp", ".inc", ".c"]),
+    ("c++", &[".cc", ".h", ".cpp", ".hpp", ".inc", ".c"]),
+    ("torque", &[".tq"]),
+    ("tq", &[".tq"]),
+    ("js", &[".js", ".mjs"]),
+    ("javascript", &[".js", ".mjs"]),
+    ("python", &[".py"]),
+    ("py", &[".py"]),
+    ("gn", &[".gn", ".gni"]),
+];
+
+#[derive(Default, Debug, PartialEq)]
+pub struct Typed {
+    pub words: String,
+    pub files: Vec<String>,
+    pub not_files: Vec<String>,
+    pub exts: Vec<&'static str>,
+    pub case: Option<bool>,
+}
+
+pub fn typed(q: &str) -> Result<Typed, String> {
+    let mut t = Typed::default();
+    let mut words = vec![];
+    let mut rest = q.trim();
+    while !rest.is_empty() {
+        let (token, quoted, next) = if let Some(inner) = rest.strip_prefix('"') {
+            let end = inner.find('"').unwrap_or(inner.len());
+            (&inner[..end], true, inner.get(end + 1..).unwrap_or(""))
+        } else {
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            (&rest[..end], false, &rest[end..])
+        };
+        rest = next.trim_start();
+        let (key, value) = token.split_once(':').filter(|_| !quoted).unwrap_or(("", token));
+        match key {
+            "file" | "f" | "path" => t.files.push(value.to_string()),
+            "-file" | "-f" | "-path" => t.not_files.push(value.to_string()),
+            "lang" | "l" => t.exts.extend(LANGS.iter().find(|l| l.0.eq_ignore_ascii_case(value)).ok_or(format!("lang:{value} não existe; use cpp, torque, js, python ou gn"))?.1),
+            "case" => t.case = Some(matches!(value, "yes" | "y" | "true" | "sim")),
+            _ => words.push(token),
+        }
+    }
+    t.words = words.join(" ");
+    Ok(t)
+}
+
 pub fn text<'a>(ix: &'a Index, q: &Query) -> Result<Hits<'a>, String> {
-    if q.q.is_empty() {
+    let t = typed(&q.q)?;
+    if t.words.is_empty() {
         return Ok(Hits { total: 0, shown: 0, files: vec![] });
     }
-    let pattern = if q.re { q.q.clone() } else { regex::escape(&q.q) };
+    let path_re = |p: &String| RegexBuilder::new(p).case_insensitive(true).unicode(false).build().map_err(|e| format!("file:{p}: {e}"));
+    let files = t.files.iter().map(path_re).collect::<Result<Vec<_>, _>>()?;
+    let not_files = t.not_files.iter().map(path_re).collect::<Result<Vec<_>, _>>()?;
+    let anywhere = !files.is_empty() || !t.exts.is_empty();
+    let wanted = |path: &str, test: bool| {
+        (if anywhere { q.tests || !test } else { q.tests || v8::is_source(path) })
+            && path.contains(&q.path)
+            && files.iter().all(|r| r.is_match(path.as_bytes()))
+            && !not_files.iter().any(|r| r.is_match(path.as_bytes()))
+            && (t.exts.is_empty() || t.exts.iter().any(|e| path.ends_with(e)))
+    };
+    let pattern = if q.re { t.words.clone() } else { regex::escape(&t.words) };
     let re = RegexBuilder::new(&pattern)
-        .case_insensitive(!q.case)
+        .case_insensitive(!t.case.unwrap_or(q.case))
         .multi_line(true)
         .unicode(false)
         .build()
@@ -682,7 +741,7 @@ pub fn text<'a>(ix: &'a Index, q: &Query) -> Result<Hits<'a>, String> {
         .files
         .par_iter()
         .enumerate()
-        .filter(|(_, f)| (q.tests || v8::is_source(&f.path)) && f.path.contains(&q.path))
+        .filter(|(_, f)| wanted(&f.path, f.test))
         .filter_map(|(i, f)| {
             let src = ix.src(f);
             let mut filter: Option<Filter> = None;
@@ -711,6 +770,18 @@ pub fn text<'a>(ix: &'a Index, q: &Query) -> Result<Hits<'a>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_search_filters_are_read_from_the_query() {
+        let t = typed(r#"file:maglev -file:arm64 lang:cpp case:yes "Build Check" Smi"#).unwrap();
+        assert_eq!(t.files, ["maglev"]);
+        assert_eq!(t.not_files, ["arm64"]);
+        assert!(t.exts.contains(&".cc"));
+        assert_eq!(t.case, Some(true));
+        assert_eq!(t.words, "Build Check Smi");
+        assert_eq!(typed("a::b").unwrap().words, "a::b");
+        assert!(typed("lang:cobol x").is_err());
+    }
 
     #[test]
     fn words_start_at_capitals_underscores_and_digits() {
