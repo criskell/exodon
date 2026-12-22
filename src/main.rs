@@ -7,7 +7,9 @@ mod index;
 mod infer;
 mod instances;
 mod lexer;
+mod linux;
 mod macros;
+mod project;
 mod run;
 mod search;
 mod torque;
@@ -40,7 +42,7 @@ static PAGE: LazyLock<String> = LazyLock::new(|| {
 });
 
 fn assemble([html, css, lib, code, app]: [String; 5]) -> String {
-    html.replace("/*style*/", &css).replace("/*script*/", &(lib + &code + &app))
+    html.replacen("<html", &format!("<html data-project=\"{}\"", project::name()), 1).replace("/*style*/", &css).replace("/*script*/", &(lib + &code + &app))
 }
 
 async fn page() -> Html<String> {
@@ -89,7 +91,7 @@ fn sym_out<'a>(ix: &'a Index, s: &'a Sym) -> SymOut<'a> {
 async fn boot(State(app): State<App>) -> Response {
     let ix = app.load();
     let files: Vec<&str> = ix.files.iter().map(|f| f.path.as_str()).collect();
-    Json(serde_json::json!({ "head": ix.head, "files": files, "bytecodes": v8::bytecodes(&ix) })).into_response()
+    Json(serde_json::json!({ "head": ix.head, "files": files, "bytecodes": project::bytecodes(&ix) })).into_response()
 }
 
 async fn head(State(app): State<App>) -> String {
@@ -139,8 +141,8 @@ fn file_payload(ix: &Index, i: u32) -> Vec<u8> {
         .collect();
     let meta = serde_json::json!({
         "outline": outline,
-        "companions": v8::companions(ix, &f.path),
-        "arches": v8::arch_siblings(ix, f),
+        "companions": project::companions(ix, &f.path),
+        "arches": project::arch_siblings(ix, f),
         "arch": f.arch,
         "layer": f.layer,
         "dead": dead_lines(ix, f),
@@ -227,7 +229,7 @@ async fn symbol(State(app): State<App>, Query(w): Query<search::Where>) -> Respo
     Json(serde_json::json!({
         "name": w.name,
         "defs": defs,
-        "trail": v8::trail(&ix, &w.name),
+        "trail": project::trail(&ix, &w.name),
         "refs": search::references(&ix, &w.name),
     }))
     .into_response()
@@ -251,7 +253,7 @@ async fn def(State(app): State<App>, Query(w): Query<search::Where>) -> Response
 fn uncompiled(ix: &Index, w: &search::Where) -> &'static str {
     let Some(&file) = ix.by_path.get(&w.path) else { return "" };
     let f = &ix.files[file as usize];
-    if f.lang != lexer::Lang::Cpp || f.path.starts_with("out/") || v8::is_system(&f.path) {
+    if ix.exact.is_empty() || f.lang != lexer::Lang::Cpp || f.path.starts_with("out/") || project::is_system(&f.path) {
         return "";
     }
     if !ix.exact.compiles(&f.path) {
@@ -424,6 +426,7 @@ async fn main() {
     }
     let port: u16 = args.next().map_or(Ok(4700), |p| p.parse()).unwrap_or_else(|_| fail("porta inválida"));
     let repo = Path::new(&repo).canonicalize().unwrap_or_else(|e| fail(format!("{repo}: {e}")));
+    project::detect(&repo);
     let app: App = Arc::new(ArcSwap::from_pointee(Index::build(&repo).unwrap_or_else(|e| fail(e))));
     history::start(repo.clone());
     run::start(repo.clone());

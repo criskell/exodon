@@ -129,7 +129,7 @@ impl Exact {
     }
 
     pub fn headers(&self) -> Vec<String> {
-        self.files.iter().filter(|f| f.unit == NONE && (crate::v8::is_system(&f.path) || f.path.starts_with("out/"))).map(|f| f.path.clone()).collect()
+        self.files.iter().filter(|f| f.unit == NONE && (crate::project::is_system(&f.path) || f.path.starts_with("out/"))).map(|f| f.path.clone()).collect()
     }
 
     pub fn load(ix: &Index, mut exact: Exact) -> Exact {
@@ -137,7 +137,7 @@ impl Exact {
         let mut current = 0;
         for (i, f) in exact.files.iter_mut().enumerate() {
             let Some(&n) = ix.by_path.get(&f.path) else { continue };
-            if fnv(ix.src(&ix.files[n as usize])) == f.hash || f.hash == 0 && (crate::v8::is_system(&f.path) || f.path.starts_with("out/")) {
+            if fnv(ix.src(&ix.files[n as usize])) == f.hash || f.hash == 0 && (crate::project::is_system(&f.path) || f.path.starts_with("out/")) {
                 exact.by_path.insert(f.path.clone(), i as u32);
                 current += !f.refs.is_empty() as usize;
             }
@@ -201,6 +201,10 @@ impl Exact {
     pub fn uses_of(&self, id: u32) -> impl Iterator<Item = (&str, usize)> {
         let start = self.uses.partition_point(|u| u.0 < id);
         self.uses[start..].iter().take_while(move |u| u.0 == id).map(|u| (self.files[u.1 as usize].path.as_str(), u.2 as usize))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
     }
 
     pub fn compiles(&self, path: &str) -> bool {

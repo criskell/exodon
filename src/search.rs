@@ -2,8 +2,8 @@ use crate::exact::{Answer, is_word, word_at};
 use crate::index::{Index, Sym, base_names, last_scope};
 use crate::infer::{Guess, infer};
 use crate::macros;
+use crate::project;
 use crate::torque;
-use crate::v8;
 use rayon::prelude::*;
 use regex::bytes::RegexBuilder;
 use rustc_hash::FxHashSet;
@@ -292,7 +292,7 @@ fn implementation<'a>(ix: &'a Index, w: &Where) -> Option<&'a Sym> {
     if w.qual.is_empty() {
         return None;
     }
-    let names = v8::aliases(&w.name, &w.qual);
+    let names = project::aliases(&w.name, &w.qual);
     let known = |s: &&Sym| names.iter().any(|(name, kind)| *name == *s.name && s.kind.contains(kind));
     rank(ix, w).into_iter().find(known).filter(|s| !ix.files[s.file as usize].test)
 }
@@ -321,7 +321,7 @@ pub fn rank<'a>(ix: &'a Index, w: &Where) -> Vec<&'a Sym> {
     }
     let torque = w.path.ends_with(".tq");
     let public = w.path.starts_with("include/") || w.path.starts_with("src/api/");
-    let from_arch = v8::arch_of(&w.path);
+    let from_arch = project::arch_of(&w.path);
     let dir = w.path.rfind('/').map_or("", |d| &w.path[..d + 1]);
     let score = |s: &Sym| {
         let f = &ix.files[s.file as usize];
@@ -336,7 +336,7 @@ pub fn rank<'a>(ix: &'a Index, w: &Where) -> Vec<&'a Sym> {
         if !w.path.is_empty() {
             n += match () {
                 _ if f.path == w.path => 30,
-                _ if v8::stem(&f.path) == v8::stem(&w.path) => 20,
+                _ if project::stem(&f.path) == project::stem(&w.path) => 20,
                 _ => 0,
             };
             if f.path.starts_with(dir) {
@@ -358,14 +358,14 @@ pub fn rank<'a>(ix: &'a Index, w: &Where) -> Vec<&'a Sym> {
         if f.foreign() && f.arch != from_arch {
             n -= 60;
         }
-        if f.test && !v8::is_test(&w.path) {
+        if f.test && !project::is_test(&w.path) {
             n -= 80;
         }
         n
     };
     let mut found: Vec<(&Sym, i32)> = vec![];
     let bonus = if w.qual.is_empty() { -20 } else { 200 };
-    for (name, kind) in v8::aliases(&w.name, &w.qual) {
+    for (name, kind) in project::aliases(&w.name, &w.qual) {
         found.extend(ix.defs_of(&name).filter(|s| s.kind.contains(kind)).map(|s| (s, score(s) + bonus)));
     }
     for s in ix.defs_of(&w.name) {
@@ -563,7 +563,7 @@ pub fn symbols<'a>(ix: &'a Index, q: &str, limit: usize) -> Vec<&'a Sym> {
     if best < WEAK {
         hits.extend(by_typo(ix, &words.concat()));
     }
-    for (i, name) in v8::concept(&words.join(" ")).iter().enumerate() {
+    for (i, name) in project::concept(&words.join(" ")).iter().enumerate() {
         let known = ix.defs_of(name).filter(|s| s.is_type() && !ix.files[s.file as usize].test).max_by_key(|s| weight(ix, s));
         hits.extend(known.map(|s| (CONCEPT - i as i32, s)));
     }
@@ -816,7 +816,7 @@ pub fn text<'a>(ix: &'a Index, q: &Query) -> Result<Hits<'a>, String> {
     let not_files = t.not_files.iter().map(path_re).collect::<Result<Vec<_>, _>>()?;
     let anywhere = !files.is_empty() || !t.exts.is_empty();
     let wanted = |path: &str, test: bool| {
-        (if anywhere { q.tests || !test } else { q.tests || v8::is_source(path) })
+        (if anywhere { q.tests || !test } else { q.tests || project::is_source(path) })
             && path.contains(&q.path)
             && files.iter().all(|r| r.is_match(path.as_bytes()))
             && !not_files.iter().any(|r| r.is_match(path.as_bytes()))

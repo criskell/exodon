@@ -1,7 +1,7 @@
 use crate::exact::Exact;
 use crate::instances::Links;
 use crate::lexer::{self, Lang, lang_of, lex};
-use crate::v8;
+use crate::project;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fs;
@@ -38,7 +38,7 @@ impl File {
     }
 
     pub fn foreign(&self) -> bool {
-        !self.arch.is_empty() && self.arch != v8::MAIN_ARCH
+        !self.arch.is_empty() && self.arch != project::main_arch()
     }
 }
 
@@ -239,7 +239,7 @@ impl Index {
                     .enumerate()
                     .filter(|(_, f)| f.indexed)
                     .flat_map_iter(|(i, f)| {
-                        v8::symbols(f, self.src(f)).into_iter().map(move |mut s| {
+                        project::symbols(f, self.src(f)).into_iter().map(move |mut s| {
                             s.file = i as u32;
                             s.end = s.end.max(s.line);
                             s
@@ -281,8 +281,8 @@ impl Index {
             return Ok(vec![]);
         }
         let mut child = Command::new("ctags")
-            .args(["--options=NONE", "--language-force=C++", "--kinds-C++=+p", "--fields=+neSi", "--sort=no"])
-            .args(["-I", v8::CTAGS_IGNORE, "-x", "--_xformat=%N\t%K\t%n\t%{end}\t%s\t%{signature}\t%{inherits}\t%F", "-L", "-"])
+            .args(["--options=NONE", &format!("--language-force={}", project::ctags_language()), &format!("--kinds-{}=+p", project::ctags_language()), "--fields=+neSi", "--sort=no"])
+            .args(["-I", project::ctags_ignore(), "-x", "--_xformat=%N\t%K\t%n\t%{end}\t%s\t%{signature}\t%{inherits}\t%F", "-L", "-"])
             .current_dir(repo)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -338,7 +338,7 @@ impl Index {
 
 fn load(repo: &Path, headers: &[String]) -> Res<(Vec<u8>, Vec<File>)> {
     let mut list = String::from_utf8_lossy(&git(repo, &["ls-files", "-z"])?).into_owned();
-    for (dir, inside) in v8::VENDORED {
+    for (dir, inside) in project::vendored() {
         let Ok(more) = git(&repo.join(dir), &["ls-files", "-z", inside]) else { continue };
         for p in String::from_utf8_lossy(&more).split('\0').filter(|p| !p.is_empty()) {
             list.push('\0');
@@ -383,7 +383,17 @@ fn load(repo: &Path, headers: &[String]) -> Res<(Vec<u8>, Vec<File>)> {
             }
             let end = slot.len() - 1;
             let lines = std::iter::once(0).chain(memchr::memchr_iter(b'\n', &slot[..end]).map(|i| i as u32 + 1)).collect();
-            Some(File { path: p.to_string(), start, len: slot.len() as u32, lines, lang: lang_of(p), indexed: v8::is_indexed(p), arch: v8::arch_of(p), test: v8::is_test(p), layer: v8::layer_of(p) })
+            Some(File {
+                path: p.to_string(),
+                start,
+                len: slot.len() as u32,
+                lines,
+                lang: lang_of(p),
+                indexed: project::is_indexed(p),
+                arch: project::arch_of(p),
+                test: project::is_test(p),
+                layer: project::layer_of(p),
+            })
         })
         .collect();
     Ok((blob, files))

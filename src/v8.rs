@@ -1,8 +1,8 @@
 use crate::index::{File, Index, Sym, last_scope};
 use crate::lexer::{self, Lang, lex};
+use crate::project::{Step, Trail};
 use memchr::memmem;
 use regex::bytes::Regex;
-use serde::Serialize;
 use std::sync::LazyLock;
 
 const INDEXED: &[&str] = &["src/", "include/", "test/cctest/", "test/unittests/", "test/common/", "samples/"];
@@ -285,20 +285,6 @@ pub fn aliases(name: &str, qual: &str) -> Vec<(String, &'static str)> {
         "" if base != name => vec![(base.into(), "builtin"), (format!("Runtime_{base}"), RUNTIME)],
         _ => vec![],
     }
-}
-
-#[derive(Serialize)]
-pub struct Step {
-    label: &'static str,
-    note: String,
-    path: String,
-    line: u32,
-}
-
-#[derive(Serialize)]
-pub struct Trail {
-    title: String,
-    steps: Vec<Step>,
 }
 
 pub fn trail(ix: &Index, name: &str) -> Option<Trail> {

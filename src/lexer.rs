@@ -31,8 +31,9 @@ pub fn lang_of(path: &str) -> Lang {
         "js" | "mjs" | "ts" | "tsx" | "json" => Lang::Js,
         "py" | "gn" | "gni" | "sh" | "yml" | "yaml" | "bzl" | "bazel" | "toml" | "pyl" => Lang::Hash,
         "S" | "s" | "asm" => Lang::Asm,
-        _ if crate::v8::is_system(path) => Lang::Cpp,
+        _ if crate::project::is_system(path) => Lang::Cpp,
         _ if base == "DEPS" || base == "OWNERS" => Lang::Hash,
+        _ if base.starts_with("Kconfig") || base.starts_with("Makefile") || base == "Kbuild" => Lang::Hash,
         _ => Lang::Plain,
     }
 }
