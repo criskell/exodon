@@ -4,7 +4,7 @@ import { PHONE } from './support/config.ts';
 import { openReader } from './support/reader.ts';
 
 test('nothing overflows on a phone', async t => {
-  for (const url of ['/', '/src/objects/map.h']) {
+  for (const url of ['/', '/v8/src/objects/map.h']) {
     const reader = await openReader(t, url, PHONE);
     assert.ok(await reader.fitsViewport(), url);
   }
@@ -18,7 +18,7 @@ test('the sidebar opens as a drawer on a phone', async t => {
 });
 
 test('the theme button changes the colours', async t => {
-  for (const url of ['/', '/src/objects/map.h']) {
+  for (const url of ['/', '/v8/src/objects/map.h']) {
     const { page } = await openReader(t, url);
     const background = () => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
     const before = await background();

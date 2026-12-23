@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { SERVER } from './support/config.ts';
 import { openReader } from './support/reader.ts';
 
-const PATH = 'src/maglev/maglev-ir.h';
+const PATH = 'v8/src/maglev/maglev-ir.h';
 
 interface Change {
   hash: string;

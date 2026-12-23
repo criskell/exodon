@@ -25,7 +25,7 @@ for (const [title, [query, name]] of Object.entries(FIRST)) {
 
 test('the main class comes before its RegExp namesake', async () => {
   const [first] = await find('BytecodeGenerator');
-  assert.equal(first.path, 'src/interpreter/bytecode-generator.h');
+  assert.equal(first.path, 'v8/src/interpreter/bytecode-generator.h');
 });
 
 test('a query that matches nothing returns nothing', async () => {

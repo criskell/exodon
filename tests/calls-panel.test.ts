@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { openReader } from './support/reader.ts';
 
-const MAP = 'src/objects/map-inl.h';
+const MAP = 'v8/src/objects/map-inl.h';
 const READY = '#calls:not([hidden]):not([aria-busy="true"])';
 
 async function openCalls(t: Parameters<typeof openReader>[0], path: string, text: string, name: string) {
@@ -62,7 +62,7 @@ test('expanding a caller loads its own callers one level deeper', async t => {
 });
 
 test('a virtual caller is marked, and the other tab lists what the body calls', async t => {
-  const reader = await openCalls(t, 'src/compiler/js-call-reducer.cc', 'Reduction JSCallReducer::Reduce(', 'Reduce(');
+  const reader = await openCalls(t, 'v8/src/compiler/js-call-reducer.cc', 'Reduction JSCallReducer::Reduce(', 'Reduce(');
   const { page } = reader;
   if (await page.isVisible('#calls .refs-none')) return t.skip('this clone has no exact index');
   assert.equal(await page.textContent('.calls-row[data-how="virtual"] .calls-how'), 'virtual');

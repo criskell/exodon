@@ -35,7 +35,7 @@ async function calls(t: TestContext, path: string, text: string, name: string): 
 }
 
 test('callers are grouped by the function that calls, with each call site', async t => {
-  const result = await calls(t, 'src/objects/map-inl.h', 'Map::GetBackPointer(', 'GetBackPointer');
+  const result = await calls(t, 'v8/src/objects/map-inl.h', 'Map::GetBackPointer(', 'GetBackPointer');
   if (!result) return;
   assert.equal(result.root.name, 'GetBackPointer');
   const verify = result.callers.find(e => e.fun.name === 'MapVerify');
@@ -48,22 +48,22 @@ test('callers are grouped by the function that calls, with each call site', asyn
 });
 
 test('a call made inside a template counts as a caller', async t => {
-  const result = await calls(t, 'src/maglev/maglev-graph-printer.cc', 'MaglevPrintingVisitor::PreProcessBasicBlock(', 'PreProcessBasicBlock');
+  const result = await calls(t, 'v8/src/maglev/maglev-graph-printer.cc', 'MaglevPrintingVisitor::PreProcessBasicBlock(', 'PreProcessBasicBlock');
   if (!result) return;
   const template = result.callers.find(e => e.how === 'template');
   if (!template) return t.skip('this clone has no template instances');
-  assert.equal(template.fun.path, 'src/maglev/maglev-graph-processor.h');
+  assert.equal(template.fun.path, 'v8/src/maglev/maglev-graph-processor.h');
 });
 
 test('a call through the base class shows up as virtual', async t => {
-  const result = await calls(t, 'src/compiler/js-call-reducer.cc', 'Reduction JSCallReducer::Reduce(', 'Reduce');
+  const result = await calls(t, 'v8/src/compiler/js-call-reducer.cc', 'Reduction JSCallReducer::Reduce(', 'Reduce');
   if (!result) return;
   const base = result.callers.find(e => e.how === 'virtual');
   assert.equal(base?.fun.scope, 'v8::internal::compiler::Reducer');
 });
 
 test('callees come in the order the body calls them', async t => {
-  const result = await calls(t, 'src/compiler/js-call-reducer.cc', 'Reduction JSCallReducer::Reduce(', 'Reduce');
+  const result = await calls(t, 'v8/src/compiler/js-call-reducer.cc', 'Reduction JSCallReducer::Reduce(', 'Reduce');
   if (!result) return;
   const names = result.callees.map(e => e.fun.name);
   assert.ok(names.indexOf('ReduceJSConstruct') < names.indexOf('ReduceJSCall'));

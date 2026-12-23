@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { openReader } from './support/reader.ts';
 
-const PATH = 'src/base/compiler-specific.h';
+const PATH = 'v8/src/base/compiler-specific.h';
 const USES = `/symbol/__attribute__?path=${encodeURIComponent(PATH)}&line=16`;
 
 test('clicking a compiler builtin pins its lesson instead of leaving the file', async t => {

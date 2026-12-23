@@ -37,9 +37,9 @@ test('a hot function goes through every tier and back', async t => {
 test('bytecodes, Maglev nodes and deopt reasons point into V8', async t => {
   const result = await run(t, HOT);
   if (!result) return;
-  assert.equal(result.names.Ldar?.path, 'src/interpreter/bytecodes.h');
-  assert.equal(result.names.Int32AddWithOverflow?.path, 'src/maglev/maglev-ir.h');
-  assert.equal(result.reasons['not a Smi']?.path, 'src/deoptimizer/deoptimize-reason.h');
+  assert.equal(result.names.Ldar?.path, 'v8/src/interpreter/bytecodes.h');
+  assert.equal(result.names.Int32AddWithOverflow?.path, 'v8/src/maglev/maglev-ir.h');
+  assert.equal(result.reasons['not a Smi']?.path, 'v8/src/deoptimizer/deoptimize-reason.h');
 });
 
 test('what a script prints is kept apart from its bytecode', async t => {
@@ -58,11 +58,11 @@ test('each bytecode leads to the code that runs it in every tier, and each node 
   if (!result) return;
   const roles = (name: string) => Object.fromEntries((result.roles[name] ?? []).map(r => [r.role, r.path]));
   assert.deepEqual(roles('Add'), {
-    ignition: 'src/interpreter/interpreter-generator.cc',
-    maglev: 'src/maglev/maglev-graph-builder.cc',
-    turbofan: 'src/compiler/bytecode-graph-builder.cc',
+    ignition: 'v8/src/interpreter/interpreter-generator.cc',
+    maglev: 'v8/src/maglev/maglev-graph-builder.cc',
+    turbofan: 'v8/src/compiler/bytecode-graph-builder.cc',
   });
-  assert.deepEqual(roles('Int32AddWithOverflow'), { codegen: 'src/maglev/x64/maglev-ir-x64.cc' });
+  assert.deepEqual(roles('Int32AddWithOverflow'), { codegen: 'v8/src/maglev/x64/maglev-ir-x64.cc' });
 });
 
 test('a script that never ends is stopped', async t => {

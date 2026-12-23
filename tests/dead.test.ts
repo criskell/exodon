@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { SERVER, V8 } from './support/config.ts';
 import { openReader } from './support/reader.ts';
 
-const TIME = 'src/base/platform/time.cc';
+const TIME = 'v8/src/base/platform/time.cc';
 
 async function deadOf(path: string): Promise<[number, number][]> {
   const raw = new Uint8Array(await (await fetch(`${SERVER}/api/file?${new URLSearchParams({ path })}`)).arrayBuffer());
@@ -13,7 +13,7 @@ async function deadOf(path: string): Promise<[number, number][]> {
 }
 
 const lineOf = (path: string, text: string) =>
-  readFileSync(`${V8}/${path}`, 'utf8')
+  readFileSync(`${V8}/${path.replace(/^v8\//, '')}`, 'utf8')
     .split('\n')
     .findIndex(l => l.includes(text)) + 1;
 const inside = (dead: [number, number][], line: number) => dead.some(([a, b]) => a <= line && line <= b);
@@ -28,7 +28,7 @@ test('branches no build compiles are listed as dead, and the ones it does are no
 });
 
 test('a file no build compiles has nothing marked dead', async () => {
-  assert.deepEqual(await deadOf('src/base/platform/platform-freebsd.cc'), []);
+  assert.deepEqual(await deadOf('v8/src/base/platform/platform-freebsd.cc'), []);
 });
 
 test('the reader dims what no build compiles and the header jumps between those parts', async t => {

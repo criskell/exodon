@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { openReader } from './support/reader.ts';
 
-const MAP = 'src/objects/map-inl.h';
+const MAP = 'v8/src/objects/map-inl.h';
 
 test('shift and click lists the uses, grouped by file, and a use opens its line', async t => {
   const reader = await openReader(t, `/${MAP}`);
@@ -45,7 +45,7 @@ test('a function has no hierarchy section', async t => {
 });
 
 test('the uses of a field split into writes and reads', async t => {
-  const HEAP = 'src/heap/heap.h';
+  const HEAP = 'v8/src/heap/heap.h';
   const reader = await openReader(t, `/${HEAP}`);
   const { page } = reader;
   page.setDefaultTimeout(15000);

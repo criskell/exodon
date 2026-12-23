@@ -23,7 +23,7 @@ test('file reaches build files outside src', async () => {
   const hits = await search({ q: 'V8_ENABLE_WEBASSEMBLY file:^BUILD.gn$' });
   assert.deepEqual(
     hits.files.map(f => f.path),
-    ['BUILD.gn'],
+    ['v8/BUILD.gn'],
   );
 });
 
@@ -52,13 +52,13 @@ test('only definitions finds the body', async () => {
   const defs = await search({ q: NAME, only: 'defs' });
   assert.deepEqual(
     defs.files.map(f => f.path),
-    ['src/maglev/maglev-graph-builder.cc'],
+    ['v8/src/maglev/maglev-graph-builder.cc'],
   );
   assert.match(lines(defs)[0], /MaglevGraphBuilder::TryBuildPolymorphicPropertyAccess/);
 });
 
 test('only comments and only code split the matches', async () => {
-  const params = { q: 'deopt', path: 'src/maglev/maglev-graph-builder.cc' };
+  const params = { q: 'deopt', path: 'v8/src/maglev/maglev-graph-builder.cc' };
   const [all, comments, code] = await Promise.all([search(params), search({ ...params, only: 'comments' }), search({ ...params, only: 'code' })]);
   assert.ok(comments.total > 0 && code.total > 0);
   assert.ok(lines(comments).every(line => line.includes('//') || line.startsWith('*') || line.startsWith('/*')));
@@ -66,8 +66,8 @@ test('only comments and only code split the matches', async () => {
 });
 
 test('within keeps the matches inside functions with that name', async () => {
-  const hits = await search({ q: 'EmitUnconditionalDeopt', path: 'src/maglev/', within: 'Visit' });
-  const everywhere = await search({ q: 'EmitUnconditionalDeopt', path: 'src/maglev/' });
+  const hits = await search({ q: 'EmitUnconditionalDeopt', path: 'v8/src/maglev/', within: 'Visit' });
+  const everywhere = await search({ q: 'EmitUnconditionalDeopt', path: 'v8/src/maglev/' });
   assert.ok(hits.total > 0 && hits.total < everywhere.total);
 });
 

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { openReader } from './support/reader.ts';
 
 test('history mode names the commit of each line and links its review', async t => {
-  const reader = await openReader(t, '/src/objects/map.h#L400');
+  const reader = await openReader(t, '/v8/src/objects/map.h#L400');
   const { page } = reader;
   page.setDefaultTimeout(20000);
   await page.keyboard.press('h');

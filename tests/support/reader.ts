@@ -10,7 +10,7 @@ import { DESKTOP, LAUNCH, SERVER, V8 } from './config.ts';
 const browser = await chromium.launch(LAUNCH);
 after(() => browser.close());
 
-export const readSource = (path: string) => readFile(join(V8, path), 'utf8');
+export const readSource = (path: string) => readFile(join(V8, path.replace(/^v8\//, '')), 'utf8');
 
 export async function lineIn(path: string, text: string) {
   const source = await readSource(path);
