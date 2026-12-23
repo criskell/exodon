@@ -136,7 +136,7 @@ async fn file(State(apps): State<Apps>, Query(q): Query<FileQuery>) -> Response 
     if !q.rev.is_empty() {
         let (history, relative) = (project.history.clone(), relative.to_string());
         return blocking(move || match history::at(&history, &relative, &q.rev) {
-            Ok(src) => binary(payload(&index, &src, lexer::lang_of(&relative), &OldMeta { rev: &q.rev })),
+            Ok(src) => binary(payload(&index, &src, lexer::lang_of(&relative), &FileMeta { rev: &q.rev, ..FileMeta::default() })),
             Err(e) => (StatusCode::NOT_FOUND, e).into_response(),
         })
         .await;
@@ -151,14 +151,9 @@ fn binary(bytes: Vec<u8>) -> Response {
     ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response()
 }
 
-#[derive(Serialize)]
-struct OldMeta<'a> {
-    rev: &'a str,
-}
-
 type Outlined<'a> = (&'a str, &'a str, &'a str, u32, u32, u8);
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 struct FileMeta<'a> {
     outline: Vec<Outlined<'a>>,
     companions: Vec<(&'static str, Located<String>)>,
@@ -167,6 +162,8 @@ struct FileMeta<'a> {
     layer: &'a str,
     dead: Vec<(u32, u32)>,
     torque: Vec<(u32, Located<String>, u32)>,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    rev: &'a str,
 }
 
 fn dead_lines(index: &Index, f: &index::File) -> Vec<(u32, u32)> {
@@ -193,6 +190,7 @@ fn file_payload(index: &Index, i: u32) -> Vec<u8> {
         layer: &f.layer,
         dead: dead_lines(index, f),
         torque: torque::file_origins(index, &f.path).into_iter().map(|(line, path, tq)| (line, index.located(path), tq)).collect(),
+        rev: "",
     };
     payload(index, index.src(f), f.lang, &meta)
 }
@@ -411,12 +409,15 @@ async fn run_js(State(apps): State<Apps>, Json(q): Json<RunQuery>) -> Response {
 }
 
 async fn family(State(apps): State<Apps>, Query(mut place): Query<search::Where>) -> Response {
-    let Some(project) = apps.locate_where(&mut place) else { return Json(Value::Null).into_response() };
-    let index = project.index.load();
-    let Some(f) = search::family(&index, &place) else { return Json(Value::Null).into_response() };
-    let derived: Vec<_> = f.derived.iter().map(|(depth, s)| serde_json::json!({ "depth": depth, "class": sym_out(&index, s) })).collect();
-    let bases: Vec<_> = f.bases.iter().map(|s| sym_out(&index, s)).collect();
-    Json(serde_json::json!({ "class": sym_out(&index, f.class), "bases": bases, "derived": derived, "more": f.more })).into_response()
+    let home = apps.locate_where(&mut place);
+    for project in apps.candidates(home) {
+        let index = project.index.load();
+        let Some(f) = search::family(&index, &place) else { continue };
+        let derived: Vec<_> = f.derived.iter().map(|(depth, s)| serde_json::json!({ "depth": depth, "class": sym_out(&index, s) })).collect();
+        let bases: Vec<_> = f.bases.iter().map(|s| sym_out(&index, s)).collect();
+        return Json(serde_json::json!({ "class": sym_out(&index, f.class), "bases": bases, "derived": derived, "more": f.more })).into_response();
+    }
+    Json(Value::Null).into_response()
 }
 
 async fn refs(State(apps): State<Apps>, Query(mut place): Query<search::Where>) -> Response {
