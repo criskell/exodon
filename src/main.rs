@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use workspace::Workspace;
 
-const USAGE: &str = "uso: exodon <clone do v8> [clone do linux] [porta]\n     exodon index <clone do v8> [pasta]\n     exodon templates <clone do v8> [pasta]";
+const USAGE: &str = "usage: exodon <v8 clone> [linux clone] [port]\n       exodon index <v8 clone> [folder]\n       exodon templates <v8 clone> [folder]";
 
 type IndexCommand = fn(&Path, &str) -> Res<()>;
 

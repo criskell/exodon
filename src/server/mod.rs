@@ -55,7 +55,7 @@ pub async fn serve(apps: Apps, port: u16) -> Res<()> {
         .route("/_/{asset}", get(page::asset))
         .fallback(page::page)
         .with_state(apps);
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.map_err(|e| format!("porta {port}: {e}"))?;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.map_err(|e| format!("port {port}: {e}"))?;
     eprintln!("http://localhost:{port}");
     let listener = listener.tap_io(|s| {
         let _ = s.set_nodelay(true);

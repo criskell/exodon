@@ -58,14 +58,14 @@ macro_rules! api {
                 let file = CString::new(path.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
                 let lib = unsafe { dlopen(file.as_ptr(), 2) };
                 if lib.is_null() {
-                    return Err(format!("não consegui abrir {}", path.display()));
+                    return Err(format!("could not open {}", path.display()));
                 }
                 Ok(Clang {
                     $($name: unsafe {
                         let name = CString::new(stringify!($name)).unwrap();
                         let f = dlsym(lib, name.as_ptr());
                         if f.is_null() {
-                            return Err(format!("{} não tem {}", path.display(), stringify!($name)));
+                            return Err(format!("{} has no {}", path.display(), stringify!($name)));
                         }
                         std::mem::transmute::<Ptr, unsafe extern "C" fn($($arg),*) $(-> $ret)?>(f)
                     },)*
@@ -129,7 +129,7 @@ impl Clang {
             let mut unit = std::ptr::null_mut();
             let options = KEEP_GOING | PREPROCESSING_RECORD;
             let code = (self.clang_parseTranslationUnit2)(index, name.as_ptr(), argv.as_ptr(), argv.len() as c_int, std::ptr::null(), 0, options, &mut unit);
-            let out = if unit.is_null() { Err(format!("{file}: o Clang falhou com o código {code}")) } else { Ok(work((self.clang_getTranslationUnitCursor)(unit), self.errors(unit))) };
+            let out = if unit.is_null() { Err(format!("{file}: Clang failed with code {code}")) } else { Ok(work((self.clang_getTranslationUnitCursor)(unit), self.errors(unit))) };
             if !unit.is_null() {
                 (self.clang_disposeTranslationUnit)(unit);
             }

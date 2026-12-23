@@ -374,7 +374,7 @@ pub fn build(repo: &Path, out: &Path, units: Vec<Unit>) -> Res<()> {
     let mut known = fs::read(&target).ok().and_then(|b| Links::decode(&b)).unwrap_or_default();
     let done: FxHashSet<(String, u64)> = known.units.iter().cloned().collect();
     let units: Vec<Unit> = units.into_iter().filter(|u| !done.contains(&(u.path.clone(), hash(&u.path)))).collect();
-    eprintln!("instâncias de template: {} arquivos para ler", units.len());
+    eprintln!("template instances: {} files to read", units.len());
     if units.is_empty() {
         return Ok(());
     }
@@ -405,7 +405,7 @@ pub fn build(repo: &Path, out: &Path, units: Vec<Unit>) -> Res<()> {
                             continue;
                         }
                     };
-                    eprintln!("{}/{} {} {} ligações {:.1?}", i + 1, units.len(), unit.path, found.len(), started.elapsed());
+                    eprintln!("{}/{} {} {} links {:.1?}", i + 1, units.len(), unit.path, found.len(), started.elapsed());
                     let mut state = state.lock().unwrap();
                     let (known, file_ids, merged, done) = &mut *state;
                     for (from, at, to, to_at, count) in found {
@@ -432,7 +432,7 @@ pub fn build(repo: &Path, out: &Path, units: Vec<Unit>) -> Res<()> {
     let mut state = state.into_inner().unwrap();
     save(&mut state)?;
     let known = state.0;
-    eprintln!("{} ligações de templates, {} arquivos com falha, em {:.0?}", known.links.len(), failed.into_inner(), started.elapsed());
+    eprintln!("{} template links, {} files failed, in {:.0?}", known.links.len(), failed.into_inner(), started.elapsed());
     Ok(())
 }
 

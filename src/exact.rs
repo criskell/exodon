@@ -168,7 +168,7 @@ impl Exact {
             }
         }
         exact.named = named;
-        eprintln!("índice exato: {current} arquivos em {:?}", started.elapsed());
+        eprintln!("exact index: {current} files in {:?}", started.elapsed());
         exact
     }
 
@@ -827,7 +827,7 @@ fn build_dirs(repo: &Path) -> Res<Vec<PathBuf>> {
     });
     let own = found.iter().filter(|p| p.extension().is_some_and(|e| e == "index")).count();
     found.truncate(own.max(1));
-    if found.is_empty() { Err("nenhum build em out/; compile o V8 uma vez com o gn e o ninja".into()) } else { Ok(found) }
+    if found.is_empty() { Err("no build in out/; build V8 once with gn and ninja".into()) } else { Ok(found) }
 }
 
 fn ninja(repo: &Path) -> PathBuf {
@@ -853,17 +853,17 @@ fn generate(repo: &Path, out: &Path) -> Res<()> {
     let done = run(&[&["-k", "0", "-j", &jobs], &targets[..]].concat())?;
     let text = String::from_utf8_lossy(&done.stdout);
     let last = text.lines().last().unwrap_or_default();
-    eprintln!("{}: {} arquivos gerados conferidos em {:.1?}", out.display(), targets.len(), started.elapsed());
-    if done.status.success() { Ok(()) } else { Err(format!("ninja em {}: {last}", out.display())) }
+    eprintln!("{}: {} generated files checked in {:.1?}", out.display(), targets.len(), started.elapsed());
+    if done.status.success() { Ok(()) } else { Err(format!("ninja in {}: {last}", out.display())) }
 }
 
 fn units(repo: &Path, out: &Path, wanted: &str) -> Res<Vec<Unit>> {
     let dump = Command::new(ninja(repo)).arg("-C").arg(out).args(["-t", "compdb", "cxx"]).output().map_err(|e| format!("ninja: {e}"))?;
     if !dump.status.success() || dump.stdout.is_empty() {
-        return Err(format!("ninja -t compdb em {}: {}", out.display(), String::from_utf8_lossy(&dump.stderr).trim()));
+        return Err(format!("ninja -t compdb in {}: {}", out.display(), String::from_utf8_lossy(&dump.stderr).trim()));
     }
     let list: Vec<Compile> = serde_json::from_slice(&dump.stdout).map_err(|e| format!("ninja -t compdb: {e}"))?;
-    let resources = fs::read_dir(repo.join("third_party/llvm-build/Release+Asserts/lib/clang")).ok().and_then(|mut d| d.next()?.ok()).ok_or("o Clang do V8 não está em third_party/llvm-build")?.path();
+    let resources = fs::read_dir(repo.join("third_party/llvm-build/Release+Asserts/lib/clang")).ok().and_then(|mut d| d.next()?.ok()).ok_or("V8's Clang is not in third_party/llvm-build")?.path();
     let mut seen = FxHashSet::default();
     let mut units = vec![];
     for c in list {
@@ -961,7 +961,7 @@ pub fn build(repo: &Path, wanted: &str) -> Res<()> {
             let (done, again) = merged.lock().unwrap().plan(n);
             units.retain(|u| again.contains(&u.path) || covered.insert(u.path.clone()) && !done.contains(&u.path));
             let salt = if n == 0 { 0 } else { fnv(out.file_name().unwrap_or_default().as_encoded_bytes()) };
-            eprintln!("{}: {} de {all} arquivos para ler", out.display(), units.len());
+            eprintln!("{}: {} of {all} files to read", out.display(), units.len());
             failed += read_units(&clang, repo, out, salt, n, &units, &Mutex::new(done), &merged, &partial);
             if wanted == "src/" {
                 merged.lock().unwrap().close(n);
@@ -969,7 +969,7 @@ pub fn build(repo: &Path, wanted: &str) -> Res<()> {
         }
         match torque.map(|t| t.join().unwrap()) {
             Some(Ok(read)) => {
-                eprintln!("Torque: {} arquivos, {} nomes", read.len(), read.iter().map(|s| s.links.len()).sum::<usize>());
+                eprintln!("Torque: {} files, {} names", read.len(), read.iter().map(|s| s.links.len()).sum::<usize>());
                 merged.lock().unwrap().add_scripts(read);
             }
             Some(Err(e)) => eprintln!("Torque: {e}"),
@@ -978,14 +978,14 @@ pub fn build(repo: &Path, wanted: &str) -> Res<()> {
         Ok(())
     })?;
     if covered.is_empty() && scripts.is_empty() {
-        return Err(format!("nenhum arquivo compilado começa com {wanted}"));
+        return Err(format!("no compiled file starts with {wanted}"));
     }
     let exact = merged.into_inner().unwrap().finished();
     let written = fs::write(&partial, exact.encode()).and_then(|_| fs::rename(&partial, &target));
     written.map_err(|e| format!("{}: {e}", target.display()))?;
 
     let refs: usize = exact.files.iter().map(|f| f.refs.len()).sum();
-    eprintln!("{refs} nomes, {} símbolos, {failed} arquivos com falha, em {:.0?}: {}", exact.symbols.len(), started.elapsed(), target.display());
+    eprintln!("{refs} names, {} symbols, {failed} files failed, in {:.0?}: {}", exact.symbols.len(), started.elapsed(), target.display());
     instances_of(repo, &builds, wanted)
 }
 
@@ -1026,7 +1026,7 @@ fn read_units(clang: &Clang, repo: &Path, out: &Path, salt: u64, build: usize, u
                         let _ = fs::write(partial, merged.finished().encode());
                     }
                     drop(merged);
-                    let note = if errors > 0 { format!(", {errors} erros") } else { String::new() };
+                    let note = if errors > 0 { format!(", {errors} errors") } else { String::new() };
                     eprintln!("{}/{} {} {:.1?}{note}", i + 1, units.len(), unit.path, started.elapsed());
                 }
                 Err(e) => {

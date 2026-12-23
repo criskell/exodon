@@ -154,7 +154,7 @@ impl Index {
         ix.exact = Exact::load(&ix, stored);
         ix.links = Links::load(repo, |p, h| Exact::is_current(&ix, p, h));
         ix.entries = kind.entries(&ix);
-        eprintln!("{} arquivos, {} símbolos, {} referências em {:?}", ix.files.len(), ix.syms.len(), ix.posts.len(), t.elapsed());
+        eprintln!("{} files, {} symbols, {} references in {:?}", ix.files.len(), ix.syms.len(), ix.posts.len(), t.elapsed());
         Ok(ix)
     }
 
@@ -330,13 +330,13 @@ impl Index {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("não consegui rodar o ctags (instale o Universal Ctags): {e}"))?;
+            .map_err(|e| format!("could not run ctags (install Universal Ctags): {e}"))?;
         let mut stdin = child.stdin.take().unwrap();
         let writer = std::thread::spawn(move || stdin.write_all(list.as_bytes()));
         let out = child.wait_with_output().map_err(|e| format!("ctags: {e}"))?;
         let _ = writer.join();
         if !out.status.success() {
-            return Err("o ctags falhou; é preciso o Universal Ctags".into());
+            return Err("ctags failed; Universal Ctags is required".into());
         }
         let text = String::from_utf8_lossy(&out.stdout);
         Ok(text.lines().filter_map(|l| self.parse_tag(l)).collect())
@@ -405,7 +405,7 @@ fn load(kind: Kind, repo: &Path, headers: &[String]) -> Res<(Vec<u8>, Vec<File>)
     paths.dedup();
     let total: usize = paths.iter().map(|p| p.1).sum();
     if total > u32::MAX as usize {
-        return Err("o repositório passa de 4 GB de código".into());
+        return Err("the repository has more than 4 GB of code".into());
     }
     let mut blob = vec![0u8; total];
     let mut slots = Vec::with_capacity(paths.len());

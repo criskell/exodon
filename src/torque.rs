@@ -217,7 +217,7 @@ pub fn read(repo: &Path, server: &Path) -> Res<Vec<Script>> {
     });
     let _ = child.wait();
     if answered < questions.len() {
-        return Err(format!("o servidor do Torque parou depois de {answered} de {} nomes", questions.len()));
+        return Err(format!("the Torque server stopped after {answered} of {} names", questions.len()));
     }
     mend(&mut scripts);
     let targets: FxHashSet<(u32, u32)> = scripts.iter().flat_map(|s| s.links.iter().map(|l| (l.1, l.2))).collect();

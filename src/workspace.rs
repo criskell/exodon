@@ -27,7 +27,7 @@ impl Project {
         }
         match Index::build(&self.repo) {
             Ok(fresh) => self.index.store(Arc::new(fresh)),
-            Err(e) => eprintln!("não consegui reindexar {}: {e}", self.name()),
+            Err(e) => eprintln!("could not reindex {}: {e}", self.name()),
         }
     }
 }
@@ -41,7 +41,7 @@ impl Workspace {
         let mut projects: Vec<Project> = vec![];
         for (repo, index) in repos.iter().zip(build_all(repos)?) {
             if projects.iter().any(|p| p.kind == index.kind) {
-                return Err(format!("{} foi aberto duas vezes", index.kind.name()));
+                return Err(format!("{} was opened twice", index.kind.name()));
             }
             if index.kind == Kind::V8 {
                 run::start(repo.clone());

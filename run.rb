@@ -31,32 +31,32 @@ end
 
 def wait_until_ready(pid)
   until ready?
-    abort "exodon parou; veja #{LOG}" unless Process.waitpid(pid, Process::WNOHANG).nil?
+    abort "exodon exited; see #{LOG}" unless Process.waitpid(pid, Process::WNOHANG).nil?
     sleep 1
   end
 end
 
 def start
-  abort "exodon já está rodando em #{URL}" if running_pid
+  abort "exodon is already running at #{URL}" if running_pid
   step('pnpm', 'install', '--silent', dir: File.join(ROOT, 'web'))
   step('node', 'build.js', dir: File.join(ROOT, 'web'))
   step('cargo', 'build', '--release')
   FileUtils.mkdir_p(STATE)
   pid = spawn({ 'XDG_CACHE_HOME' => CACHE }, File.join(ROOT, 'target', 'release', 'exodon'), V8, LINUX, PORT, chdir: ROOT, out: LOG, err: LOG, pgroup: true)
   File.write(PID, pid)
-  puts 'indexando o V8 e o Linux…'
+  puts 'indexing V8 and Linux…'
   wait_until_ready(pid)
   Process.detach(pid)
-  puts "exodon no ar em #{URL}"
+  puts "exodon is up at #{URL}"
 end
 
 def stop
   pid = running_pid
-  abort 'exodon não está rodando' unless pid
+  abort 'exodon is not running' unless pid
   Process.kill('TERM', -Process.getpgid(pid))
   sleep 0.2 while running_pid
   File.delete(PID)
-  puts 'exodon desligado'
+  puts 'exodon stopped'
 end
 
 case ARGV.first
@@ -65,5 +65,5 @@ when 'stop' then stop
 when 'restart'
   stop if running_pid
   start
-else abort 'uso: ./run.rb [start|stop|restart]'
+else abort 'usage: ./run.rb [start|stop|restart]'
 end
