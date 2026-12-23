@@ -1,6 +1,7 @@
 import { type Project, PROJECTS, type ProjectName } from '../project.ts';
 import { booted } from '../boot.ts';
-import { JOURNEYS, STAGES_OF, TIERS_OF } from '../data/stages.ts';
+import { COPY } from '../data/copy.ts';
+import { type Journey, JOURNEYS, STAGES_OF, TIERS_OF } from '../data/stages.ts';
 import { getJSON } from '../model/api.ts';
 import { loaded } from '../model/source.ts';
 import { Excerpt } from '../reader/Excerpt.tsx';
@@ -11,19 +12,12 @@ import { $, baseName, dirName, urlOf } from '../ui/dom.ts';
 import { symbolURL } from '../ui/format.ts';
 import { page, swap } from '../ui/page.ts';
 
-const LEADS: Record<ProjectName, string> = {
-  v8: 'Uma expressão de JavaScript passa pelo parser, pelo Ignition e pelos compiladores do V8. Escolha uma e leia o trecho real de cada etapa.',
-  linux: 'Uma chamada de sistema sai do programa, passa pela tabela do x86 e atravessa as camadas do kernel. Escolha uma e leia o trecho real de cada etapa.',
-};
-
 const journeysOf = (project: ProjectName) => JOURNEYS.filter(j => j[2] === project);
-const projectOfJourney = (name: string): ProjectName => JOURNEYS.find(j => j[1] === name)?.[2] ?? 'v8';
 const journeyKey = (project: ProjectName) => `journey.${project}`;
 
-export async function journey(name: string): Promise<Node> {
+export async function journey([, name, project]: Journey): Promise<Node> {
   const s = await getJSON<SymbolInfo>('symbol', { name });
-  const project = projectOfJourney(name),
-    tiers = TIERS_OF[project];
+  const tiers = TIERS_OF[project];
   const steps = (s.trail?.steps || []).filter(x => x.label in tiers).slice(project === 'v8' ? 2 : 0);
   const files = await Promise.all(steps.map(x => loaded(x.path)));
   return (
@@ -32,17 +26,18 @@ export async function journey(name: string): Promise<Node> {
         <Excerpt file={files[i]} line={x.line} most={9} title={x.label} note={tiers[x.label]} />
       ))}
       <p class="lead">
-        {project === 'linux' ? 'A syscall aqui é ' : 'O bytecode aqui é '}
+        {COPY[project].subject}
         <a href={symbolURL(name)}>{name}</a>. A página dele mostra o caminho completo e os usos.
       </p>
     </>
   );
 }
 
-async function pick(project: ProjectName, name: string, button: HTMLElement) {
+async function pick(chosenJourney: Journey, button: HTMLElement) {
+  const [, name, project] = chosenJourney;
   sessionStorage.setItem(journeyKey(project), name);
   const visit = visiting(),
-    body = await journey(name);
+    body = await journey(chosenJourney);
   const chosen = () => !stale(visit) && sessionStorage.getItem(journeyKey(project)) === name;
   if (!chosen()) return;
   swap(() => {
@@ -90,13 +85,13 @@ const ProjectHome = ({ project, code, name, body }: { project: ProjectName; code
         <span id="expression">{code}</span>
         <i class="caret" />
       </h1>
-      <p class="lead">{LEADS[project]}</p>
+      <p class="lead">{COPY[project].home}</p>
       <ul id="menu">
-        {journeysOf(project).map(([js, n]) => (
+        {journeysOf(project).map(item => (
           <li>
-            <button type="button" data-journey={n} aria-pressed={n === name} onClick={e => pick(project, n, e.currentTarget)}>
-              <strong>{js}</strong>
-              <span>{n}</span>
+            <button type="button" data-journey={item[1]} aria-pressed={item[1] === name} onClick={e => pick(item, e.currentTarget)}>
+              <strong>{item[0]}</strong>
+              <span>{item[1]}</span>
             </button>
           </li>
         ))}
@@ -168,8 +163,9 @@ export async function home(top?: number) {
 export async function projectHome(project: ProjectName, top?: number) {
   const visit = begin();
   const list = journeysOf(project);
-  const [code, name] = list.find(j => j[1] === sessionStorage.getItem(journeyKey(project))) ?? list[0];
-  const [body] = await Promise.all([journey(name), booted]);
+  const chosen = list.find(j => j[1] === sessionStorage.getItem(journeyKey(project))) ?? list[0];
+  const [code, name] = chosen;
+  const [body] = await Promise.all([journey(chosen), booted]);
   if (stale(visit)) return;
   return swap(() => {
     if (stale(visit)) return;

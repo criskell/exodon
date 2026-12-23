@@ -1,4 +1,4 @@
-import { ownerOf, PROJECTS } from '../project.ts';
+import { isIndexPage, ownerOf, PROJECTS } from '../project.ts';
 import { RAIL_OF } from '../data/stages.ts';
 import { within } from '../model/files.ts';
 import { here, repo, sideOpen, theme } from '../state.ts';
@@ -33,7 +33,7 @@ export function drawSide() {
   }
   const stages = [...$('stages').children] as HTMLElement[],
     all = $('all-bytecodes');
-  const on = stages.find(b => (rail.dir ? b.dataset.dir === rail.dir : within(path, b.dataset.dir ?? ''))) || (/^(bytecodes|syscalls)$/.test(path) ? all : null);
+  const on = stages.find(b => (rail.dir ? b.dataset.dir === rail.dir : within(path, b.dataset.dir ?? ''))) || (isIndexPage(path) ? all : null);
   for (const b of [...stages, all]) {
     b.classList.toggle('here', b === on);
     if (b === on) b.setAttribute('aria-current', 'true');

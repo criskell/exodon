@@ -1,3 +1,4 @@
+import { isIndexPage, isLabPage } from '../project.ts';
 import { listing } from '../pages/folder.tsx';
 import { entitle, markPlace } from '../reader/Header.tsx';
 import { drawMap } from '../reader/map.ts';
@@ -33,16 +34,14 @@ export function swap(change: () => unknown, kind = motion.next || 'go'): Promise
 
 export const motion = { next: '', shown: false };
 
-const pageIcon = (title: string) =>
-  location.pathname.startsWith('/search')
-    ? icon('lens')
-    : /^\/(bytecodes|syscalls)$/.test(location.pathname)
-      ? icon('bytes')
-      : location.pathname === '/run'
-        ? icon('play')
-        : location.pathname.startsWith('/symbol')
-          ? icon('cube')
-          : placeIcon(title);
+function pageIcon(title: string) {
+  const path = location.pathname.slice(1);
+  if (path === 'search') return icon('lens');
+  if (isIndexPage(path)) return icon('bytes');
+  if (isLabPage(path)) return icon('play');
+  if (path.startsWith('symbol/')) return icon('cube');
+  return placeIcon(title);
+}
 
 export function page(
   body: Node,

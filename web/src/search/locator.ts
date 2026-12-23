@@ -5,7 +5,7 @@ import { dirs, repo } from '../state.ts';
 import type { Choice, Place, SourceFile, Sym } from '../types.ts';
 import { baseName, dirName, urlOf } from '../ui/dom.ts';
 import { FOLDER_ICONS, icon } from '../ui/icons.tsx';
-import { symbolIcon } from './search.tsx';
+import { symbolIcon } from './choices.tsx';
 
 export const CITED = /([\w./+-]+\.(?:cc|cpp|c|h|tq|js|mjs|py|gn|gni|md))(?::|#L|\(|\s+(?:linha\s+|line\s+|L)?)(\d+)(?:-L?(\d+))?/;
 export function locator(q: string): Place | null {

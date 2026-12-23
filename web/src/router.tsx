@@ -1,4 +1,4 @@
-import { isProjectName } from './project.ts';
+import { isIndexPage, isLabPage, isPage, isProjectName } from './project.ts';
 import { drawRev } from './reader/rev.tsx';
 import { booted } from './boot.ts';
 import { load } from './model/source.ts';
@@ -119,8 +119,8 @@ export function route(state?: Visited | null): unknown {
   if (!path) return home(top);
   if (isProjectName(path)) return projectHome(path, top);
   if (path === 'search') return openSearch(params, top);
-  if (path === 'bytecodes' || path === 'syscalls') return bytecodes(top);
-  if (path === 'run' || path === 'lab') return lab(top);
+  if (isIndexPage(path)) return bytecodes(top);
+  if (isLabPage(path)) return lab(top);
   if (path.startsWith('symbol/')) return symbol(path.slice(7), params, top);
   if (path.endsWith('/')) return directory(path.slice(0, -1), top);
   const rev = params.rev && /^[0-9a-f]{7,40}$/i.test(params.rev) ? params.rev : '';
@@ -129,8 +129,6 @@ export function route(state?: Visited | null): unknown {
   return go(path, range ? +range[1] : 0, { replace: true, top, end: range?.[2] ? +range[2] : 0, response, rev });
 }
 export let saveTimer = 0;
-
-export const isPage = (path: string) => !path || isProjectName(path) || /^(search|bytecodes|syscalls|run|lab|symbol\/.*|.*\/)$/.test(path);
 
 export function listenToNavigation() {
   addEventListener('popstate', e => {

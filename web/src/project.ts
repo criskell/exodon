@@ -38,13 +38,11 @@ export const PROJECTS: Record<ProjectName, Project> = {
 };
 
 const NAMES: readonly ProjectName[] = ['v8', 'linux'];
-const PAGE_OWNERS = new Map<string, ProjectName>([
-  ['bytecodes', 'v8'],
-  ['run', 'v8'],
-  ['lab', 'v8'],
-  ['syscalls', 'linux'],
-]);
+const LAB_PAGES = ['run', 'lab'];
+const PAGE_OWNERS = new Map<string, ProjectName>([...NAMES.map(name => [PROJECTS[name].indexPage, name] as const), ...LAB_PAGES.map(page => [page, 'v8'] as const)]);
 
+export const isIndexPage = (path: string) => NAMES.some(name => PROJECTS[name].indexPage === path);
+export const isLabPage = (path: string) => LAB_PAGES.includes(path);
 export const isProjectName = (name: string): name is ProjectName => NAMES.some(known => known === name);
 const firstPart = (path: string) => path.split('/', 1)[0];
 
@@ -65,6 +63,13 @@ export const ownerOf = (path: string): ProjectName | undefined => {
 };
 
 export const current = () => PROJECTS[ownerOf(decodeURIComponent(location.pathname).slice(1)) ?? 'v8'];
+
+export function pathInLink(text: string) {
+  const path = /(?:\/blob\/[^/]+\/|\+\/[^:]+:(?:v8\/)?)([\w./+-]+)/.exec(text)?.[1];
+  return path && under(text.includes(PROJECTS.linux.github) ? 'linux' : 'v8', path);
+}
+
+export const isPage = (path: string) => !path || path === 'search' || isProjectName(path) || PAGE_OWNERS.has(path) || path.startsWith('symbol/') || path.endsWith('/');
 
 const within = (dirs: string[], path: string) => dirs.some(dir => inner(path).startsWith(dir));
 export const isTestPath = (path: string) => within(projectOf(path).tests, path);

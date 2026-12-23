@@ -1,9 +1,9 @@
+import { COPY } from '../data/copy.ts';
 import { measure } from '../reader/code.ts';
 import { isProjectName, type ProjectName } from '../project.ts';
 import { repo } from '../state.ts';
 
 export const SHADES: Record<string, string[]> = { dark: ['#16306f', '#1f4bb8', '#2f6bff', '#6fa6ff', '#b8d6ff', '#f2f8ff'], light: ['#d3e0fb', '#a9c3fa', '#7ba4f8', '#4a80f6', '#1c59f5', '#0b2f94'] };
-const FALLBACK_WORDS: Record<ProjectName, string> = { v8: 'Ldar Star Add Return ', linux: 'read write openat mmap clone ' };
 const build = (name: ProjectName) => {
   const TUBE = 0.2,
     SIDES = 40,
@@ -80,7 +80,7 @@ export function defineArt() {
           gy = 0;
         const text = (name: ProjectName) => {
           const list = repo.entries[name];
-          return list.length ? `${list.map(b => b[0].replace(/^sys_/, '')).join(' ')} ` : FALLBACK_WORDS[name];
+          return list.length ? `${list.map(b => b[0].replace(/^sys_/, '')).join(' ')} ` : COPY[name].artWords;
         };
         const draw = (ms: number) => {
           raf = seen && !still ? requestAnimationFrame(draw) : 0;
