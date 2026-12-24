@@ -7,6 +7,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+pub const READER: &str = "2";
 pub const SERVER: &str = "torque-language-server";
 pub const GENERATED: &str = "/gen/torque-generated/";
 const LINK: &[u8] = b"crsrc.org/c/v8/";

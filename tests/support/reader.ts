@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, type TestContext } from 'node:test';
 import { chromium, type Page } from 'playwright-core';
-import type {} from '../../web/src/debug.ts';
 import type { Def } from '../../web/src/types.ts';
 import { DESKTOP, LAUNCH, SERVER, V8 } from './config.ts';
 

@@ -117,7 +117,7 @@ pub(super) async fn symbols(State(apps): State<Apps>, Query(q): Query<search::Qu
         let indexes: Vec<_> = apps.projects().iter().map(|p| p.index.load_full()).collect();
         let ranked: Vec<Vec<SymOut>> = indexes.par_iter().map(|index| search::symbols(index, &q.q, MAX_SYMBOLS).into_iter().map(|s| sym_out(index, s)).collect()).collect();
         let mut merged = interleave(ranked);
-        merged.sort_by_key(|s| s.name != q.q.trim());
+        merged.sort_by_key(|s| !s.name.eq_ignore_ascii_case(q.q.trim()));
         merged.truncate(MAX_SYMBOLS);
         Json(merged).into_response()
     })

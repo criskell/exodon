@@ -952,7 +952,10 @@ pub fn build(repo: &Path, wanted: &str) -> Res<()> {
     }
     let scripts: Vec<String> = torque::sources(repo).into_iter().filter(|p| p.starts_with(wanted) || p.starts_with("third_party/")).collect();
     let fresh = merged.lock().unwrap().plan(0).0;
-    let torque_changed = std::env::var_os("EXODON_TORQUE").is_some() || scripts.iter().any(|p| !fresh.contains(p));
+    let reader = target.with_extension("torque");
+    let outdated = fs::read_to_string(&reader).ok().as_deref() != Some(torque::READER);
+    let torque_changed = outdated || scripts.iter().any(|p| !fresh.contains(p));
+    let mut torque_read = false;
     std::thread::scope(|s| -> Res<()> {
         let torque = torque_changed.then(|| s.spawn(|| torque::read(repo, &builds[0].join(torque::SERVER))));
         for (n, out) in builds.iter().enumerate() {
@@ -971,6 +974,7 @@ pub fn build(repo: &Path, wanted: &str) -> Res<()> {
             Some(Ok(read)) => {
                 eprintln!("Torque: {} files, {} names", read.len(), read.iter().map(|s| s.links.len()).sum::<usize>());
                 merged.lock().unwrap().add_scripts(read);
+                torque_read = true;
             }
             Some(Err(e)) => eprintln!("Torque: {e}"),
             None => {}
@@ -983,6 +987,9 @@ pub fn build(repo: &Path, wanted: &str) -> Res<()> {
     let exact = merged.into_inner().unwrap().finished();
     let written = fs::write(&partial, exact.encode()).and_then(|_| fs::rename(&partial, &target));
     written.map_err(|e| format!("{}: {e}", target.display()))?;
+    if torque_read {
+        fs::write(&reader, torque::READER).map_err(|e| format!("{}: {e}", reader.display()))?;
+    }
 
     let refs: usize = exact.files.iter().map(|f| f.refs.len()).sum();
     eprintln!("{refs} names, {} symbols, {failed} files failed, in {:.0?}: {}", exact.symbols.len(), started.elapsed(), target.display());
