@@ -72,7 +72,7 @@ export async function go(path: string, line = 0, { replace = false, top, end, re
   const change = () => {
     if (stale(visit)) return;
     if (view.file !== file) {
-      $('page').hidden = $('find').hidden = true;
+      $('page').hidden = $('find').hidden = $('jump').hidden = true;
       $('file').hidden = false;
       view.word = '';
       drawHeader(file);

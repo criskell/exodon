@@ -1,6 +1,5 @@
 import { inner, projectOf } from '../project.ts';
 import { visit } from '../router.tsx';
-import { ask } from '../search/ask.ts';
 import { enclosing, head, headOf, progress, reading, view } from '../state.ts';
 import type { SourceFile } from '../types.ts';
 import { $, baseName, urlOf } from '../ui/dom.ts';
@@ -9,6 +8,7 @@ import { placeIcon } from '../ui/icons.tsx';
 import { type Child, mount, raw } from '../ui/jsx-runtime.ts';
 import { batch, signal } from '../ui/signal.ts';
 import { blaming, toggleBlame } from './blame.tsx';
+import { openJump } from './jump.ts';
 import { toggleLog } from './log.tsx';
 import { DEAD, LINE, scrollToLine, topLine, torqueAt, yOf } from './code.ts';
 import { allFolded, foldsOf, toggleAll, unfoldTo } from './fold.ts';
@@ -256,7 +256,7 @@ export const Header = () => (
         {trail}
       </nav>
     </div>
-    <button type="button" id="percent" title="Ir para uma linha (:)" onClick={() => ask(':')}>
+    <button type="button" id="percent" title="Ir para uma linha (digite o número)" onClick={() => openJump()}>
       {progress}
     </button>
     <div id="tools">{tools}</div>

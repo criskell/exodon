@@ -5,6 +5,7 @@ import { listenToFind } from './find.ts';
 import { listenForLinks } from './follow.ts';
 import { listenToFolds } from './fold.ts';
 import { mountHeader } from './Header.tsx';
+import { listenToJump } from './jump.ts';
 import { listenToLog } from './log.tsx';
 import { listenToMap } from './map.ts';
 import { listenToOutline } from './outline.ts';
@@ -22,4 +23,5 @@ export function startReader() {
   listenToCalls();
   listenToLog();
   listenToFind();
+  listenToJump();
 }

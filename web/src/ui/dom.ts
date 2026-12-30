@@ -38,6 +38,9 @@ interface Elements {
   'rev-bar': HTMLDivElement;
   log: HTMLElement;
   find: HTMLFormElement;
+  jump: HTMLFormElement;
+  'jump-input': HTMLInputElement;
+  'jump-at': HTMLSpanElement;
   'find-input': HTMLInputElement;
   'find-count': HTMLSpanElement;
   'find-prev': HTMLButtonElement;

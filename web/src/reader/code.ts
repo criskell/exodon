@@ -2,6 +2,7 @@ import { goLine } from '../router.tsx';
 import { reading, view } from '../state.ts';
 import type { SourceFile, Spot, Sym } from '../types.ts';
 import { $, baseName, closest, escapeHTML, urlOf } from '../ui/dom.ts';
+import { count } from '../ui/format.ts';
 import { BLAME, blameOf, wantBlame } from './blame.tsx';
 import { foldsOf, lineAtRow, markFolded, rowCount, rowOf, runsOf, unfoldTo } from './fold.ts';
 import { markPlace } from './Header.tsx';
@@ -239,7 +240,7 @@ function foldsIn(file: SourceFile, b: number, first: number, last: number) {
     if (!fold) continue;
     const folded = file.folded!.has(n),
       size = fold.end - fold.from + 1,
-      label = `${folded ? 'Expandir' : 'Recolher'} ${size} linhas (F)`;
+      label = `${folded ? 'Expandir' : 'Recolher'} ${count(size, 'linha', 'linhas')} (F)`;
     arrows += `<button type="button" class="fold" tabindex="-1" data-fold="${n}" aria-expanded="${!folded}" aria-label="${label}" title="${label}" style="top:${topIn(b, n)}px">${FOLD}</button>`;
   }
   for (const gap of file.gaps ?? []) {
@@ -247,7 +248,7 @@ function foldsIn(file: SourceFile, b: number, first: number, last: number) {
     if (line < first || line > last) continue;
     const fold = [...file.folded!].map(n => folds.get(n)!).find(f => f.from === gap.from)!,
       s = lineText(file, line);
-    rests += `<button type="button" class="rest" tabindex="-1" data-fold="${fold.line}" title="Expandir (F)" style="top:${topIn(b, line)}px;left:${(columns(s, s.length) + 1) * view.char}px">${(gap.end - gap.from + 1).toLocaleString('pt-BR')} linhas</button>`;
+    rests += `<button type="button" class="rest" tabindex="-1" data-fold="${fold.line}" title="Expandir (F)" style="top:${topIn(b, line)}px;left:${(columns(s, s.length) + 1) * view.char}px">${count(gap.end - gap.from + 1, 'linha', 'linhas')}</button>`;
   }
   return { arrows, rests };
 }
@@ -256,10 +257,10 @@ export function draw() {
   const { file } = view;
   if (!file || code.hidden) return;
   const at = scrolled(),
-    count = Math.ceil(rowCount(file) / BLOCK),
+    total = Math.ceil(rowCount(file) / BLOCK),
     size = BLOCK * LINE;
   const from = Math.max(0, Math.floor(at / size - 0.6));
-  const to = Math.min(count - 1, Math.floor((at + innerHeight) / size + 0.6));
+  const to = Math.min(total - 1, Math.floor((at + innerHeight) / size + 0.6));
   if (!view.selecting && getSelection()?.isCollapsed !== false) {
     for (const [b, el] of blocks)
       if (b < from - 1 || b > to + 1) {

@@ -19,7 +19,7 @@ export interface Fold {
   line: number;
   from: number;
   end: number;
-  group: boolean;
+  kind: 'body' | 'group' | 'part';
 }
 
 export interface SourceFile {

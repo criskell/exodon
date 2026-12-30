@@ -4,6 +4,7 @@ import { hideCard } from './reader/card.tsx';
 import { canvas, repaintMarks } from './reader/code.ts';
 import { toggleAll, toggleHere } from './reader/fold.ts';
 import { closeFind, openFind } from './reader/find.ts';
+import { openJump } from './reader/jump.ts';
 import { copyPlace } from './reader/Header.tsx';
 import { toggleLog } from './reader/log.tsx';
 import { closeRefs, openRefs, refsOpen } from './reader/refs.tsx';
@@ -18,7 +19,8 @@ export const KEYS: [title: string, rows: [keys: string, what: string][]][] = [
     'Ir para',
     [
       ['/', 'Buscar arquivo, símbolo ou texto'],
-      [':', 'Linha deste arquivo'],
+      ['1 … 9', 'Linha deste arquivo: é só digitar o número'],
+      [': Ctrl G', 'Linha deste arquivo'],
       ['@', 'Função deste arquivo'],
     ],
   ],
@@ -27,7 +29,7 @@ export const KEYS: [title: string, rows: [keys: string, what: string][]][] = [
     [
       ['[ ]', 'Função anterior e próxima'],
       ['O', 'Trocar entre .cc e .h'],
-      ['F', 'Recolher ou expandir a função atual'],
+      ['F', 'Recolher ou expandir o bloco ou a função atual'],
       ['Shift F', 'Recolher ou expandir todas as funções'],
       ['Ctrl F', 'Buscar neste arquivo'],
       ['Y', 'Copiar caminho e linha'],
@@ -94,7 +96,9 @@ export function listenToKeys() {
     if ($('keys').open) return;
     if (key === '?' && !mod && !typing) return act(() => $('keys').showModal());
     if (key === 'y' && !mod && !e.altKey && !typing && view.file) return act(copyPlace);
-    if (mod && key === 'g') return act(() => ask(':'));
+    if (mod && key === 'g') return act(() => (view.file ? openJump() : ask(':')));
+    if (/^\d$/.test(key) && !mod && !e.altKey && !typing && view.file) return act(() => openJump(key));
+    if (key === ':' && !mod && !typing && view.file) return act(() => openJump());
     if ((key === ':' || key === '@') && !mod && !typing) return act(() => ask(key));
     if ((key === '[' || key === ']') && !mod && !typing && view.file) return act(() => stepFunction(key === ']' ? 1 : -1));
     if (mod && key === 'b') return act(toggleSide);

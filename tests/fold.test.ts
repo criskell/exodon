@@ -81,8 +81,47 @@ test('the opening brace is found after constructor initializers', async t => {
   const wrong = await page.evaluate(() => {
     const file = view.file!;
     return [...file.folds!.values()]
-      .filter(f => !f.group && !/\{\s*(\/\/.*)?\\?$/.test(lineText(file, f.from - 1)) && !/^\s*\{/.test(lineText(file, f.from)))
+      .filter(f => f.kind === 'body' && !/\{\s*(\/\/.*)?\\?$/.test(lineText(file, f.from - 1)) && !/^\s*\{/.test(lineText(file, f.from)))
       .map(f => `${f.line}: ${lineText(file, f.from - 1)}`);
   });
   assert.deepEqual(wrong, []);
+});
+
+const partsOf = (page: Awaited<ReturnType<typeof openVisit>>['page']) =>
+  page.evaluate(() => {
+    const file = view.file!;
+    return [...file.folds!.values()]
+      .filter(f => f.kind === 'part')
+      .map(f => ({ head: lineText(file, f.line), last: lineText(file, f.end), next: lineText(file, f.end + 1), size: f.end - f.from + 1 }));
+  });
+
+test('blocks, conditional branches and long comments fold on their own', async t => {
+  const { page } = await openReader(t, '/v8/src/base/platform/time.cc');
+  const parts = await partsOf(page);
+  assert.ok(parts.some(p => /^\s*if \(.*\{$/.test(p.head) && /^\s*\}$/.test(p.last)));
+  assert.ok(parts.some(p => p.head.startsWith('// ')));
+  const branches = parts.filter(p => /^#\s*(if|el)/.test(p.head));
+  assert.ok(branches.length > 10);
+  assert.deepEqual(
+    branches.filter(p => !/^#\s*(el|endif)/.test(p.next)),
+    [],
+  );
+  const elses = parts.filter(p => /^\s*\} else/.test(p.next));
+  assert.ok(elses.length > 0);
+});
+
+test('an #if branch folds from the gutter and keeps its #else', async t => {
+  const { page } = await openReader(t, '/v8/src/base/platform/time.cc');
+  const fold = await page.evaluate(() => [...view.file!.folds!.values()].find(f => lineText(view.file!, f.line).startsWith('#if') && lineText(view.file!, f.end + 1).startsWith('#el'))!);
+  await page.evaluate(([path, line]) => go(path as string, line as number), ['v8/src/base/platform/time.cc', fold.line] as const);
+  await page.click(arrow(fold.line));
+  assert.equal(await page.evaluate(f => rowOf(view.file!, f.end + 1) - rowOf(view.file!, f.line), fold), 1);
+});
+
+test('F folds the innermost block around the marked line', async t => {
+  const { page } = await openReader(t, `/${BUILDER}`);
+  const fold = await page.evaluate(() => [...view.file!.folds!.values()].find(f => f.kind === 'part' && /^\s+if \(/.test(lineText(view.file!, f.line)))!);
+  await page.evaluate(([path, line]) => go(path as string, line as number), [BUILDER, fold.from] as const);
+  await page.keyboard.press('f');
+  await page.waitForSelector(`${arrow(fold.line)}[aria-expanded="false"]`);
 });

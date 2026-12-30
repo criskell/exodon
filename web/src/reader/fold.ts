@@ -4,6 +4,7 @@ import type { Fold, SourceFile, Sym } from '../types.ts';
 import { closest } from '../ui/dom.ts';
 import { signal } from '../ui/signal.ts';
 import { BLOCK, code, firstToken, lineAt, lineStart, lineText, refold, topLine, yOf } from './code.ts';
+import { partsOf } from './parts.ts';
 
 const GROUPS = /^((torque )?(class|struct|enum|union|shape|namespace)|macro)$/;
 
@@ -52,14 +53,20 @@ function braceLine(file: SourceFile, s: Sym) {
 
 export function foldsOf(file: SourceFile): Map<number, Fold> {
   if (file.folds) return file.folds;
-  const folds = new Map<number, Fold>();
+  const folds = new Map<number, Fold>(),
+    openers = new Set<number>();
   for (const s of file.outline) {
     if (s.end <= s.line || (folds.get(s.line)?.end ?? 0) >= s.end) continue;
     const macro = s.kind === 'macro',
       brace = macro ? s.line : braceLine(file, s);
     if (!brace) continue;
+    if (!macro) openers.add(brace);
     const from = !macro && brace > s.line && lineText(file, brace).trim() === '{' ? brace : brace + 1;
-    if (s.end > from || (macro && s.end === from)) folds.set(s.line, { line: s.line, from, end: s.end, group: GROUPS.test(s.kind) });
+    if (s.end > from || (macro && s.end === from)) folds.set(s.line, { line: s.line, from, end: s.end, kind: GROUPS.test(s.kind) ? 'group' : 'body' });
+  }
+  for (const { line, from, end, opener } of partsOf(file)) {
+    const known = folds.get(line);
+    if (!openers.has(opener) && (!known || (known.kind === 'part' && known.end < end))) folds.set(line, { line, from, end, kind: 'part' });
   }
   file.folds = folds;
   file.folded = new Set(remembered(file).filter(n => folds.has(n)));
@@ -81,8 +88,8 @@ function remember(file: SourceFile) {
 
 const bodies = (file: SourceFile) => {
   const all = [...foldsOf(file).values()],
-    own = all.filter(f => !f.group);
-  return own.length ? own : all;
+    only = (kind: Fold['kind']) => all.filter(f => f.kind === kind);
+  return [only('body'), only('group'), all].find(some => some.length) ?? [];
 };
 
 function hide(file: SourceFile) {

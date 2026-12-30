@@ -511,9 +511,9 @@
     if (child === null || child === void 0 || child === false || child === true) return out;
     if (Array.isArray(child)) for (const c of child) nodesOf(c, out);
     else if (live(child)) {
-      const start = document.createComment(""), end = document.createComment("");
+      const start2 = document.createComment(""), end = document.createComment("");
       let first = [], initial = true;
-      bind(start, () => {
+      bind(start2, () => {
         const nodes = nodesOf(read(child));
         if (initial) {
           initial = false;
@@ -522,10 +522,10 @@
         }
         const parent = end.parentNode;
         if (!parent) return;
-        while (start.nextSibling && start.nextSibling !== end) start.nextSibling.remove();
+        while (start2.nextSibling && start2.nextSibling !== end) start2.nextSibling.remove();
         for (const n of nodes) parent.insertBefore(n, end);
       });
-      out.push(start, ...first, end);
+      out.push(start2, ...first, end);
     } else out.push(child instanceof Node ? child : document.createTextNode(String(child)));
     return out;
   }
@@ -1179,10 +1179,10 @@
   var teaches = (path) => isTorque(path) || CPP_FILE.test(path) || path.startsWith("v8/third_party/libc++/");
   var lessonOf = (path, word) => isTorque(path) ? TORQUE[word] : LESSONS[word];
   function tokenAt(file, offset) {
-    const t = firstToken(file, offset) * 2, start = file.tokens[t];
-    if (t >= file.tokens.length || start > offset) return null;
-    const end = start + (file.tokens[t + 1] >>> 4);
-    return offset < end ? { start, end, cls: file.tokens[t + 1] & 15 } : null;
+    const t = firstToken(file, offset) * 2, start2 = file.tokens[t];
+    if (t >= file.tokens.length || start2 > offset) return null;
+    const end = start2 + (file.tokens[t + 1] >>> 4);
+    return offset < end ? { start: start2, end, cls: file.tokens[t + 1] & 15 } : null;
   }
   var taught = (key, col, len) => LESSONS[key] ? { lesson: LESSONS[key], col, len } : null;
   function lambdaAt(s, i) {
@@ -1248,6 +1248,90 @@
     /* @__PURE__ */ jsx("p", { children: /* @__PURE__ */ jsx("a", { href: lesson3.ref, target: "_blank", rel: "noreferrer", children: lesson3.ref.includes("cppreference") ? "cppreference" : "v8.dev" }) })
   ] });
 
+  // src/reader/parts.ts
+  var DIRECTIVE = /^#\s*(?:(if)|(el)|(endif))/;
+  var ENDS_ALONE = /^[)\]};,\s]*(\/\/.*|\/\*.*)?\\?$/;
+  var NOT_A_HEADER = /^\s*(#|\/\/|$)|([;{}:,(]|\*\/|\\)\s*$/;
+  var LEFT = 123;
+  var RIGHT = 125;
+  function partsOf(file) {
+    const { text, tokens, lines } = file, parts = [], conditions = [];
+    let line = 1, open2 = null, branch = 0, branches = 0, run = null;
+    const lineTo = (offset) => {
+      while (line < lines.length && lines[line] <= offset) line++;
+      return line;
+    };
+    const add = (first, from, end, opener = 0) => {
+      if (end >= from) parts.push({ line: first, from, end, opener });
+    };
+    const endRun = () => {
+      if (run && run.last - run.first > 1) add(run.first, run.first + 1, run.last);
+      run = null;
+    };
+    const close = (at3) => {
+      const from = open2;
+      if (!from) return;
+      open2 = from.outer;
+      const last2 = lineTo(at3);
+      if (from.branch !== branch || last2 < from.line + 2) return;
+      const rest = text.slice(at3 + 1, lines[last2] ?? text.length).trimEnd(), end = ENDS_ALONE.test(rest) ? last2 : last2 - 1, alone = lineText(file, from.line).trim() === "{" && from.line > 1 && !NOT_A_HEADER.test(lineText(file, from.line - 1));
+      if (alone) add(from.line - 1, from.line, end, from.line);
+      else add(from.line, from.line + 1, end, from.line);
+    };
+    const scan = (from, to) => {
+      for (let i = from; i < to; i++) {
+        const c = text.charCodeAt(i);
+        if (c === LEFT) open2 = { line: lineTo(i), branch, outer: open2 };
+        else if (c === RIGHT) close(i);
+      }
+    };
+    const direct = (word, at3) => {
+      if (word[1]) {
+        conditions.push({ line: at3, before: open2, after: null, split: false, branch });
+        branch = ++branches;
+        return;
+      }
+      const condition = conditions.at(-1);
+      if (!condition) return;
+      add(condition.line, condition.line + 1, at3 - 1);
+      if (word[2]) {
+        if (!condition.split) condition.after = open2;
+        condition.split = true;
+        condition.line = at3;
+        open2 = condition.before;
+        branch = ++branches;
+        return;
+      }
+      conditions.pop();
+      if (condition.split) open2 = condition.after;
+      branch = condition.branch;
+    };
+    const note = (from, to) => {
+      const first = lineTo(from);
+      if (text.slice(lines[first - 1], from).trim()) return endRun();
+      const last2 = lineTo(to - 1), single = first === last2;
+      if (run?.single && single && first === run.last + 1) run.last = last2;
+      else {
+        endRun();
+        run = { first, last: last2, single };
+      }
+    };
+    let at2 = 0;
+    for (let i = 0; i < tokens.length; i += 2) {
+      const from = tokens[i], to = from + (tokens[i + 1] >>> 4), kind = tokens[i + 1] & 15;
+      scan(at2, from);
+      if (kind === 3) note(from, to);
+      else if (kind === 5) {
+        const word = DIRECTIVE.exec(text.slice(from, Math.min(to, from + 24)));
+        if (word) direct(word, lineTo(from));
+      }
+      at2 = to;
+    }
+    scan(at2, text.length);
+    endRun();
+    return parts;
+  }
+
   // src/reader/fold.ts
   var GROUPS = /^((torque )?(class|struct|enum|union|shape|namespace)|macro)$/;
   var allFolded = signal(false);
@@ -1285,13 +1369,18 @@
   }
   function foldsOf(file) {
     if (file.folds) return file.folds;
-    const folds = /* @__PURE__ */ new Map();
+    const folds = /* @__PURE__ */ new Map(), openers = /* @__PURE__ */ new Set();
     for (const s of file.outline) {
       if (s.end <= s.line || (folds.get(s.line)?.end ?? 0) >= s.end) continue;
       const macro = s.kind === "macro", brace = macro ? s.line : braceLine(file, s);
       if (!brace) continue;
+      if (!macro) openers.add(brace);
       const from = !macro && brace > s.line && lineText(file, brace).trim() === "{" ? brace : brace + 1;
-      if (s.end > from || macro && s.end === from) folds.set(s.line, { line: s.line, from, end: s.end, group: GROUPS.test(s.kind) });
+      if (s.end > from || macro && s.end === from) folds.set(s.line, { line: s.line, from, end: s.end, kind: GROUPS.test(s.kind) ? "group" : "body" });
+    }
+    for (const { line, from, end, opener } of partsOf(file)) {
+      const known3 = folds.get(line);
+      if (!openers.has(opener) && (!known3 || known3.kind === "part" && known3.end < end)) folds.set(line, { line, from, end, kind: "part" });
     }
     file.folds = folds;
     file.folded = new Set(remembered(file).filter((n) => folds.has(n)));
@@ -1309,8 +1398,8 @@
     }
   }
   var bodies = (file) => {
-    const all = [...foldsOf(file).values()], own = all.filter((f) => !f.group);
-    return own.length ? own : all;
+    const all = [...foldsOf(file).values()], only = (kind) => all.filter((f) => f.kind === kind);
+    return [only("body"), only("group"), all].find((some) => some.length) ?? [];
   };
   function hide(file) {
     const gaps = [];
@@ -2126,8 +2215,8 @@ ${f.path}:${f.line}`, children: [
       const at2 = locate(e);
       if (!at2) return;
       if (at2.gutter) {
-        const start = e.shiftKey && view.range ? view.range[0] : at2.line;
-        return go(reading().path, Math.min(start, at2.line), { end: Math.max(start, at2.line), top: scrollY });
+        const start2 = e.shiftKey && view.range ? view.range[0] : at2.line;
+        return go(reading().path, Math.min(start2, at2.line), { end: Math.max(start2, at2.line), top: scrollY });
       }
       if (e.shiftKey && at2.link && at2.name !== void 0) return openRefs({ ...at2, name: at2.name }, reading().path);
       const p = !at2.include ? pointAt(e) : null, taught2 = p && lessonAt(p.file, p.line, p.s, p.i);
@@ -3354,9 +3443,9 @@ ${essentialOf(x).what}` : "")
       while (list[0].length > size2 && list.every((name) => name[size2] === list[0][size2])) size2++;
       const next = Map.groupBy(list, (name) => name.slice(0, size2 + 1));
       await Promise.all(
-        [...next].map(async ([start, group]) => {
-          const r2 = await ask3(start);
-          return r2.total <= r2.shown || start.length > 24 || group.every((name) => name === start) ? keep(r2) : split(start, group);
+        [...next].map(async ([start2, group]) => {
+          const r2 = await ask3(start2);
+          return r2.total <= r2.shown || start2.length > 24 || group.every((name) => name === start2) ? keep(r2) : split(start2, group);
         })
       );
     };
@@ -3373,14 +3462,14 @@ ${essentialOf(x).what}` : "")
     const work = Promise.all([
       gather(
         names,
-        (start) => getJSON("search", { q: `#include "${plain(`${inner(dir)}/${start}`)}[^/"]*"`, re: true, case: true, path: "v8" }),
+        (start2) => getJSON("search", { q: `#include "${plain(`${inner(dir)}/${start2}`)}[^/"]*"`, re: true, case: true, path: "v8" }),
         (r) => {
           for (const f of r.files) for (const h of f.hits) add(uses, `v8/${/"([^"]+)"/.exec(h[3])?.[1] || ""}`, 1);
         }
       ),
       gather(
         names,
-        (start) => getJSON("search", { q: "^\\}", re: true, path: `${dir}/${start}` }),
+        (start2) => getJSON("search", { q: "^\\}", re: true, path: `${dir}/${start2}` }),
         (r) => {
           for (const f of r.files) if (dirName(f.path) === `${dir}/`) add(bodies2, f.path, f.hits.length);
         }
@@ -3409,6 +3498,160 @@ ${essentialOf(x).what}` : "")
       return families.map((x) => [stemOf(x.path).toLowerCase(), x]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map((x) => x[1]);
     const top = new Map(families.map((x) => [x, Math.max(...x.files.map((f) => weightOf(f[1])))]));
     return families.map((x, i) => ({ ...x, essential: top.get(x) > 50, rank: top.get(x), i })).sort((a, b) => a.rank === void 0 || b.rank === void 0 ? 0 : b.rank - a.rank || a.i - b.i);
+  }
+
+  // src/reader/map.ts
+  var grown = 0;
+  var growMap = () => {
+    grown = calm.matches ? 0 : performance.now();
+  };
+  var mapInk = null;
+  var mapAsked = 0;
+  var mapLine = (x) => Math.min(reading().lines.length, 1 + Math.floor(x / $("map").clientWidth * reading().lines.length));
+  var functionAt = (line) => view.file?.entries?.findLast((s) => s.line <= line && s.end >= line && s.end > s.line);
+  function drawMap() {
+    if (!mapAsked) mapAsked = requestAnimationFrame(paintMap);
+  }
+  function paintMap() {
+    mapAsked = 0;
+    const { file } = view, canvas2 = $("map");
+    canvas2.hidden = !file;
+    if (!file || !canvas2.clientWidth) return;
+    const w = canvas2.clientWidth, h = canvas2.clientHeight, q = Math.min(devicePixelRatio, 2), n = file.lines.length;
+    if (canvas2.width !== Math.round(w * q)) {
+      canvas2.width = w * q;
+      canvas2.height = h * q;
+    }
+    const bars = Math.min(n, Math.floor(w / 3)), step2 = w / bars;
+    if (file.shape?.length !== bars) {
+      file.shape = new Float32Array(bars);
+      for (let i = 0; i < bars; i++) {
+        const from = Math.floor(i * n / bars), to = Math.max(from + 1, Math.floor((i + 1) * n / bars));
+        let sum = 0;
+        for (let l = from; l < to; l++) sum += Math.min(80, (file.lines[l + 1] ?? file.text.length) - file.lines[l] - 1);
+        file.shape[i] = Math.max(0, sum) / (to - from) / 80;
+      }
+      const shape = file.shape, sorted2 = shape.slice().sort(), low = sorted2[bars * 0.03 | 0], span = sorted2[bars * 0.98 | 0] - low || 1;
+      file.shape = shape.map((v) => 0.08 + 0.92 * Math.min(1, Math.max(0, (v - low) / span)));
+    }
+    if (!mapInk) {
+      const css = getComputedStyle(document.documentElement);
+      mapInk = ["--edge", "--blue", "--accent", "--head", "--row", "--string"].map((v) => css.getPropertyValue(v).trim());
+    }
+    const g = canvas2.getContext("2d"), [rest, own, seen, name, band, hit] = mapInk;
+    const top = Math.max(0, scrolled() / LINE), first = lineAtRow(file, Math.floor(top)) - 1 + top % 1, last2 = lineAtRow(file, Math.floor(top + (innerHeight - HEAD) / LINE)) - 1, now = functionAt(enclosing.peek()?.line ?? 0);
+    g.setTransform(q, 0, 0, q, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const age = grown ? performance.now() - grown : 1e4;
+    if (age > 700) grown = 0;
+    g.fillStyle = band;
+    g.fillRect(first / n * w, 0, Math.max(3, (Math.min(n, last2) - first) / n * w), h);
+    for (let i = 0; i < bars; i++) {
+      const line = i * n / bars, next = (i + 1) * n / bars, ease = Math.min(1, Math.max(0, (age - i / bars * 280) / 400)), tall = Math.max(1, file.shape[i] * (h - 2) * (1 - (1 - ease) ** 3));
+      g.fillStyle = next > first && line < last2 ? seen : now && next >= now.line && line < now.end ? own : rest;
+      g.globalAlpha = file.dead.length && isDead(file, Math.floor((line + next) / 2) + 1) ? 0.28 : 1;
+      g.fillRect(i * step2, h - tall, Math.max(1, step2 - 1), tall);
+    }
+    g.globalAlpha = 1;
+    g.fillStyle = name;
+    if (now) g.fillRect((now.line - 1) / n * w, 0, 1.5, h);
+    if (view.found.length) {
+      g.fillStyle = hit;
+      let last3 = -9;
+      view.foundLines ||= view.found.map((f) => lineAt(file, f[0]));
+      for (const line of view.foundLines) {
+        const x = (line - 1) / n * w;
+        if (x - last3 >= 2) g.fillRect(last3 = x, 0, 2, 9);
+      }
+    }
+    if (grown) drawMap();
+  }
+  var scrub = (e) => {
+    const line = mapLine(e.offsetX);
+    scrollTo(0, Math.max(0, view.origin + yOf(line) - HEAD - (innerHeight - HEAD) * 0.3));
+  };
+  function listenToMap() {
+    new MutationObserver(() => {
+      mapInk = null;
+      drawMap();
+    }).observe(document.documentElement, { attributeFilter: ["data-theme"] });
+    new ResizeObserver(() => drawMap()).observe($("map"));
+    $("map").addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      $("map").setPointerCapture(e.pointerId);
+      scrub(e);
+    });
+    $("map").addEventListener("pointermove", (e) => {
+      if ($("map").hasPointerCapture(e.pointerId)) scrub(e);
+      const line = mapLine(Math.max(0, e.offsetX)), at2 = functionAt(line), tip = $("tip");
+      tip.hidden = false;
+      tip.innerHTML = `<b>${escapeHTML(at2?.name || "")}</b>${line.toLocaleString("pt-BR")}`;
+      tip.style.left = `${Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, e.clientX - tip.offsetWidth / 2))}px`;
+    });
+    $("map").addEventListener("pointerleave", () => {
+      $("tip").hidden = true;
+    });
+  }
+
+  // src/reader/find.ts
+  function updateFind(step2 = 0) {
+    const total = view.found.length;
+    if (total) {
+      const file = reading();
+      if (step2) view.foundNow = (view.foundNow + step2 + total) % total;
+      else {
+        const from = lineStart(file, Math.min(file.lines.length, topLine()));
+        view.foundNow = Math.max(
+          0,
+          view.found.findIndex((f) => f[0] >= from)
+        );
+      }
+      const at2 = view.found[view.foundNow][0], n = lineAt(file, at2);
+      reveal(n, at2 - lineStart(file, n));
+    }
+    drawMap();
+    $("find-count").textContent = $("find-input").value ? total ? `${view.foundNow + 1} de ${total}` : "Nada" : "";
+    repaintMarks();
+  }
+  var placeFind = () => {
+    $("find").style.right = `${Math.max(12, innerWidth - $("column").getBoundingClientRect().right + 12)}px`;
+  };
+  function openFind() {
+    const selected = getSelection()?.toString() ?? "";
+    $("find").hidden = false;
+    placeFind();
+    if (selected && !selected.includes("\n")) $("find-input").value = selected;
+    $("find-input").select();
+    findAll($("find-input").value);
+    updateFind();
+  }
+  function closeFind() {
+    $("find").hidden = true;
+    findAll("");
+    drawMap();
+    repaintMarks();
+    code.focus({ preventScroll: true });
+  }
+  function listenToFind() {
+    addEventListener("resize", () => {
+      if (!$("find").hidden) placeFind();
+    });
+    $("find-input").addEventListener("input", () => {
+      findAll($("find-input").value);
+      updateFind();
+    });
+    $("find-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        updateFind(e.shiftKey ? -1 : 1);
+      }
+    });
+    $("find").addEventListener("submit", (e) => {
+      e.preventDefault();
+      updateFind(1);
+    });
+    $("find-prev").onclick = () => updateFind(-1);
+    $("find-close").onclick = closeFind;
   }
 
   // src/reader/outline.ts
@@ -3459,20 +3702,62 @@ ${essentialOf(x).what}` : "")
     $("outline-filter").addEventListener("input", drawOutline);
   }
 
-  // src/search/ask.ts
-  function ask2(text) {
-    hideCard();
-    if (!sideOpen.value) toggleSide();
-    $("q").value = text;
-    $("q").focus();
-    $("q").setSelectionRange(text.length, text.length);
-    $("q").dispatchEvent(new Event("input"));
+  // src/reader/jump.ts
+  var start = null;
+  function lineAsked(asked5, from, total) {
+    const m = /^\s*([+-]?)(\d+)(?:\s*[-:]\s*(\d*))?\s*$/.exec(asked5);
+    if (!m) return null;
+    const within3 = (n) => Math.min(total, Math.max(1, n)), line = within3(m[1] ? from + +(m[1] + m[2]) : +m[2]);
+    return [line, asked5.includes(":") || !m[3] ? line : Math.max(line, within3(+m[3]))];
   }
-  function stepFunction(by) {
-    const file = reading(), list = entriesOf(file).filter((s) => s.end > s.line && !/class|struct|enum|shape/.test(s.kind));
-    const now = view.range?.[0] || enclosing.peek()?.line || 0;
-    const next = by > 0 ? list.find((s) => s.line > now) : list.findLast((s) => s.line < now);
-    if (next) go(file.path, next.line, { replace: true });
+  var asked4 = () => start && lineAsked($("jump-input").value, start.line, reading().lines.length);
+  function preview() {
+    if (!start) return;
+    const range = asked4(), total = reading().lines.length.toLocaleString("pt-BR");
+    $("jump-at").textContent = range && functionAt(range[0])?.name || `de ${total}`;
+    view.range = range ?? start.range;
+    if (range) scrollToLine(yOf(range[0]) - (innerHeight - HEAD) * 0.3);
+    else scrollTo(0, start.top);
+    repaintMarks();
+  }
+  function openJump(text = "") {
+    hideCard();
+    if (!$("find").hidden) closeFind();
+    entriesOf(reading());
+    start ??= { top: scrollY, line: view.range?.[0] ?? topLine(), range: view.range };
+    const input = $("jump-input");
+    $("jump").hidden = false;
+    $("jump").style.right = `${Math.max(12, innerWidth - $("column").getBoundingClientRect().right + 12)}px`;
+    input.value = text;
+    input.focus();
+    preview();
+  }
+  function finish(back2) {
+    const from = start;
+    if (!from) return;
+    start = null;
+    $("jump").hidden = true;
+    view.range = from.range;
+    if (back2) scrollTo(0, from.top);
+    repaintMarks();
+  }
+  function listenToJump() {
+    $("jump-input").addEventListener("input", preview);
+    $("jump-input").addEventListener("blur", () => finish(false));
+    $("jump-input").addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      finish(true);
+      code.focus({ preventScroll: true });
+    });
+    $("jump").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const range = asked4();
+      finish(true);
+      if (range) go(reading().path, range[0], { end: range[1] });
+      else code.focus({ preventScroll: true });
+    });
   }
 
   // src/reader/Header.tsx
@@ -3647,7 +3932,7 @@ ${essentialOf(x).what}` : "")
       ] }),
       /* @__PURE__ */ jsx("nav", { id: "crumbs", "aria-label": "Caminho", children: trail })
     ] }),
-    /* @__PURE__ */ jsx("button", { type: "button", id: "percent", title: "Ir para uma linha (:)", onClick: () => ask2(":"), children: progress }),
+    /* @__PURE__ */ jsx("button", { type: "button", id: "percent", title: "Ir para uma linha (digite o número)", onClick: () => openJump(), children: progress }),
     /* @__PURE__ */ jsx("div", { id: "tools", children: tools })
   ] });
   function mountHeader() {
@@ -3680,11 +3965,11 @@ ${essentialOf(x).what}` : "")
     return [q, (hits.length ? hits : loose).sort((a, b) => b[0] - a[0])];
   }
   async function matchFiles(name) {
-    const [q, hits] = rankFiles(name), asked4 = $("q").value.trim();
+    const [q, hits] = rankFiles(name), asked5 = $("q").value.trim();
     const work = Promise.all([...new Set(hits.slice(0, 300).map(([, path]) => dirName(path).slice(0, -1)))].slice(0, 8).map(weigh));
     if (!await soon(work, 150))
       work.then(() => {
-        if (location.pathname === "/search" && $("q").value.trim() === asked4) runSearch(results.chosen);
+        if (location.pathname === "/search" && $("q").value.trim() === asked5) runSearch(results.chosen);
       });
     const full = ([n, path]) => n + (stemOf(path).toLowerCase() === q || baseName(path).toLowerCase() === q ? 400 : 0) + (essentials.has(path) ? 160 : Math.max(-2, weights.get(path) ?? 0) * 8);
     return hits.map((x) => [full(x), x[1]]).sort((a, b) => b[0] - a[0]).map(([, path]) => path);
@@ -3832,14 +4117,14 @@ ${essentialOf(x).what}` : "")
     const file = await loaded(path).catch(() => null);
     if (!file || turn !== peeked || !host.isConnected) return;
     const total = file.lines.length, line = Math.min(+(range?.[1] ?? 1) || 1, total), end = Math.min(+(range?.[2] ?? line) || line, total);
-    const start = range ? line - 8 : (entriesOf(file).find((s) => s.kind !== "macro")?.line || 1) - 3;
-    const from = Math.max(1, Math.min(start, total - 26)), to = Math.min(total, from + 26);
+    const start2 = range ? line - 8 : (entriesOf(file).find((s) => s.kind !== "macro")?.line || 1) - 3;
+    const from = Math.max(1, Math.min(start2, total - 26)), to = Math.min(total, from + 26);
     const at2 = range && entriesOf(file).findLast((s) => s.line <= line && s.end >= line && s.end > s.line);
     host.innerHTML = `<p><b>${escapeHTML(at2?.name || baseName(path))}</b><span>${!range ? count(total, "linha", "linhas") : `${+range[1] > total ? "o arquivo termina na linha" : "linha"} ${line.toLocaleString("pt-BR")} de ${total.toLocaleString("pt-BR")}`}</span></p><pre>${Array.from(
       { length: to - from + 1 },
       (_, i) => {
-        const n = from + i, start2 = lineStart(file, n);
-        return `<a href="${urlOf(path, n)}"${range && n >= line && n <= end ? ' class="aim"' : ""}><span>${n}</span>${paint(file, start2, start2 + lineText(file, n).length)}</a>`;
+        const n = from + i, start3 = lineStart(file, n);
+        return `<a href="${urlOf(path, n)}"${range && n >= line && n <= end ? ' class="aim"' : ""}><span>${n}</span>${paint(file, start3, start3 + lineText(file, n).length)}</a>`;
       }
     ).join("")}</pre>`;
   }
@@ -3937,6 +4222,22 @@ ${essentialOf(x).what}` : "")
     /* @__PURE__ */ jsx("div", { id: "lines" })
   ] });
 
+  // src/search/ask.ts
+  function ask2(text) {
+    hideCard();
+    if (!sideOpen.value) toggleSide();
+    $("q").value = text;
+    $("q").focus();
+    $("q").setSelectionRange(text.length, text.length);
+    $("q").dispatchEvent(new Event("input"));
+  }
+  function stepFunction(by) {
+    const file = reading(), list = entriesOf(file).filter((s) => s.end > s.line && !/class|struct|enum|shape/.test(s.kind));
+    const now = view.range?.[0] || enclosing.peek()?.line || 0;
+    const next = by > 0 ? list.find((s) => s.line > now) : list.findLast((s) => s.line < now);
+    if (next) go(file.path, next.line, { replace: true });
+  }
+
   // src/search/Start.tsx
   var TIPS = (sample) => [
     [`${sample}:120`, "abre o arquivo na linha"],
@@ -4015,17 +4316,17 @@ ${essentialOf(x).what}` : "")
     searchAbort?.abort();
     const { signal: signal2 } = searchAbort = new AbortController();
     const found = () => $("found");
-    const asked4 = searchParams(), typed = typedFilters(asked4.q.trim());
-    const p = { ...asked4, q: typed.q, only: typed.only || asked4.only, within: typed.within || asked4.within }, q = p.q;
+    const asked5 = searchParams(), typed = typedFilters(asked5.q.trim());
+    const p = { ...asked5, q: typed.q, only: typed.only || asked5.only, within: typed.within || asked5.within }, q = p.q;
     if (typed.only) showOnly2(typed.only);
-    markSyntax(asked4.q);
+    markSyntax(asked5.q);
     $("s-within")?.setAttribute("placeholder", typed.within ? `in:${typed.within}` : "Dentro de função…");
     tools.value = null;
     const entitle2 = (text2) => {
       $("asked").textContent = title.value = text2;
     };
     entitle2(q || "Procurar");
-    history.replaceState(history.state, "", `/search?${query(asked4)}`);
+    history.replaceState(history.state, "", `/search?${query(asked5)}`);
     const linked2 = pathInLink(q);
     const only = (body, look) => {
       found().classList.toggle("peeking", !!look);
@@ -4305,99 +4606,6 @@ ${essentialOf(x).what}` : "")
       ] });
       if (top) scrollTo(0, top);
       revealInTree(path);
-    });
-  }
-
-  // src/reader/map.ts
-  var grown = 0;
-  var growMap = () => {
-    grown = calm.matches ? 0 : performance.now();
-  };
-  var mapInk = null;
-  var mapAsked = 0;
-  var mapLine = (x) => Math.min(reading().lines.length, 1 + Math.floor(x / $("map").clientWidth * reading().lines.length));
-  var functionAt = (line) => view.file?.entries?.findLast((s) => s.line <= line && s.end >= line && s.end > s.line);
-  function drawMap() {
-    if (!mapAsked) mapAsked = requestAnimationFrame(paintMap);
-  }
-  function paintMap() {
-    mapAsked = 0;
-    const { file } = view, canvas2 = $("map");
-    canvas2.hidden = !file;
-    if (!file || !canvas2.clientWidth) return;
-    const w = canvas2.clientWidth, h = canvas2.clientHeight, q = Math.min(devicePixelRatio, 2), n = file.lines.length;
-    if (canvas2.width !== Math.round(w * q)) {
-      canvas2.width = w * q;
-      canvas2.height = h * q;
-    }
-    const bars = Math.min(n, Math.floor(w / 3)), step2 = w / bars;
-    if (file.shape?.length !== bars) {
-      file.shape = new Float32Array(bars);
-      for (let i = 0; i < bars; i++) {
-        const from = Math.floor(i * n / bars), to = Math.max(from + 1, Math.floor((i + 1) * n / bars));
-        let sum = 0;
-        for (let l = from; l < to; l++) sum += Math.min(80, (file.lines[l + 1] ?? file.text.length) - file.lines[l] - 1);
-        file.shape[i] = Math.max(0, sum) / (to - from) / 80;
-      }
-      const shape = file.shape, sorted2 = shape.slice().sort(), low = sorted2[bars * 0.03 | 0], span = sorted2[bars * 0.98 | 0] - low || 1;
-      file.shape = shape.map((v) => 0.08 + 0.92 * Math.min(1, Math.max(0, (v - low) / span)));
-    }
-    if (!mapInk) {
-      const css = getComputedStyle(document.documentElement);
-      mapInk = ["--edge", "--blue", "--accent", "--head", "--row", "--string"].map((v) => css.getPropertyValue(v).trim());
-    }
-    const g = canvas2.getContext("2d"), [rest, own, seen, name, band, hit] = mapInk;
-    const top = Math.max(0, scrolled() / LINE), first = lineAtRow(file, Math.floor(top)) - 1 + top % 1, last2 = lineAtRow(file, Math.floor(top + (innerHeight - HEAD) / LINE)) - 1, now = functionAt(enclosing.peek()?.line ?? 0);
-    g.setTransform(q, 0, 0, q, 0, 0);
-    g.clearRect(0, 0, w, h);
-    const age = grown ? performance.now() - grown : 1e4;
-    if (age > 700) grown = 0;
-    g.fillStyle = band;
-    g.fillRect(first / n * w, 0, Math.max(3, (Math.min(n, last2) - first) / n * w), h);
-    for (let i = 0; i < bars; i++) {
-      const line = i * n / bars, next = (i + 1) * n / bars, ease = Math.min(1, Math.max(0, (age - i / bars * 280) / 400)), tall = Math.max(1, file.shape[i] * (h - 2) * (1 - (1 - ease) ** 3));
-      g.fillStyle = next > first && line < last2 ? seen : now && next >= now.line && line < now.end ? own : rest;
-      g.globalAlpha = file.dead.length && isDead(file, Math.floor((line + next) / 2) + 1) ? 0.28 : 1;
-      g.fillRect(i * step2, h - tall, Math.max(1, step2 - 1), tall);
-    }
-    g.globalAlpha = 1;
-    g.fillStyle = name;
-    if (now) g.fillRect((now.line - 1) / n * w, 0, 1.5, h);
-    if (view.found.length) {
-      g.fillStyle = hit;
-      let last3 = -9;
-      view.foundLines ||= view.found.map((f) => lineAt(file, f[0]));
-      for (const line of view.foundLines) {
-        const x = (line - 1) / n * w;
-        if (x - last3 >= 2) g.fillRect(last3 = x, 0, 2, 9);
-      }
-    }
-    if (grown) drawMap();
-  }
-  var scrub = (e) => {
-    const line = mapLine(e.offsetX);
-    scrollTo(0, Math.max(0, view.origin + yOf(line) - HEAD - (innerHeight - HEAD) * 0.3));
-  };
-  function listenToMap() {
-    new MutationObserver(() => {
-      mapInk = null;
-      drawMap();
-    }).observe(document.documentElement, { attributeFilter: ["data-theme"] });
-    new ResizeObserver(() => drawMap()).observe($("map"));
-    $("map").addEventListener("pointerdown", (e) => {
-      if (e.button) return;
-      $("map").setPointerCapture(e.pointerId);
-      scrub(e);
-    });
-    $("map").addEventListener("pointermove", (e) => {
-      if ($("map").hasPointerCapture(e.pointerId)) scrub(e);
-      const line = mapLine(Math.max(0, e.offsetX)), at2 = functionAt(line), tip = $("tip");
-      tip.hidden = false;
-      tip.innerHTML = `<b>${escapeHTML(at2?.name || "")}</b>${line.toLocaleString("pt-BR")}`;
-      tip.style.left = `${Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, e.clientX - tip.offsetWidth / 2))}px`;
-    });
-    $("map").addEventListener("pointerleave", () => {
-      $("tip").hidden = true;
     });
   }
 
@@ -5109,11 +5317,11 @@ print(count(10000000));
     return { id, op, args, inputs, deopt: "", at: "" };
   }
   function parseGraph(text) {
-    const start = text.indexOf("\nGraph\n");
-    if (start < 0) return null;
+    const start2 = text.indexOf("\nGraph\n");
+    if (start2 < 0) return null;
     const graph = { constants: [], blocks: [] };
     let block = null, eager = null, last2 = null;
-    for (const raw2 of text.slice(start + 7).split("\n")) {
+    for (const raw2 of text.slice(start2 + 7).split("\n")) {
       const line = raw2.replace(DRAWING, "").trim();
       if (!line || line.startsWith("0x") || line.startsWith("with ") || line.startsWith("- ")) continue;
       if (line.startsWith("-----")) break;
@@ -5769,7 +5977,7 @@ print(count(10000000));
     const change = () => {
       if (stale(visit2)) return;
       if (view.file !== file) {
-        $("page").hidden = $("find").hidden = true;
+        $("page").hidden = $("find").hidden = $("jump").hidden = true;
         $("file").hidden = false;
         view.word = "";
         drawHeader(file);
@@ -6040,23 +6248,23 @@ ${text}</pre>${over}</div>`;
     for (let n = first; n <= last2; n++) {
       const fold = folds.get(n);
       if (!fold) continue;
-      const folded = file.folded.has(n), size2 = fold.end - fold.from + 1, label2 = `${folded ? "Expandir" : "Recolher"} ${size2} linhas (F)`;
+      const folded = file.folded.has(n), size2 = fold.end - fold.from + 1, label2 = `${folded ? "Expandir" : "Recolher"} ${count(size2, "linha", "linhas")} (F)`;
       arrows += `<button type="button" class="fold" tabindex="-1" data-fold="${n}" aria-expanded="${!folded}" aria-label="${label2}" title="${label2}" style="top:${topIn(b, n)}px">${FOLD}</button>`;
     }
     for (const gap of file.gaps ?? []) {
       const line = gap.from - 1;
       if (line < first || line > last2) continue;
       const fold = [...file.folded].map((n) => folds.get(n)).find((f) => f.from === gap.from), s = lineText(file, line);
-      rests += `<button type="button" class="rest" tabindex="-1" data-fold="${fold.line}" title="Expandir (F)" style="top:${topIn(b, line)}px;left:${(columns(s, s.length) + 1) * view.char}px">${(gap.end - gap.from + 1).toLocaleString("pt-BR")} linhas</button>`;
+      rests += `<button type="button" class="rest" tabindex="-1" data-fold="${fold.line}" title="Expandir (F)" style="top:${topIn(b, line)}px;left:${(columns(s, s.length) + 1) * view.char}px">${count(gap.end - gap.from + 1, "linha", "linhas")}</button>`;
     }
     return { arrows, rests };
   }
   function draw2() {
     const { file } = view;
     if (!file || code.hidden) return;
-    const at2 = scrolled(), count2 = Math.ceil(rowCount(file) / BLOCK), size2 = BLOCK * LINE;
+    const at2 = scrolled(), total = Math.ceil(rowCount(file) / BLOCK), size2 = BLOCK * LINE;
     const from = Math.max(0, Math.floor(at2 / size2 - 0.6));
-    const to = Math.min(count2 - 1, Math.floor((at2 + innerHeight) / size2 + 0.6));
+    const to = Math.min(total - 1, Math.floor((at2 + innerHeight) / size2 + 0.6));
     if (!view.selecting && getSelection()?.isCollapsed !== false) {
       for (const [b, el] of blocks)
         if (b < from - 1 || b > to + 1) {
@@ -6336,74 +6544,14 @@ ${text}</pre>${over}</div>`;
     Object.assign(window, exposed());
   }
 
-  // src/reader/find.ts
-  function updateFind(step2 = 0) {
-    const total = view.found.length;
-    if (total) {
-      const file = reading();
-      if (step2) view.foundNow = (view.foundNow + step2 + total) % total;
-      else {
-        const from = lineStart(file, Math.min(file.lines.length, topLine()));
-        view.foundNow = Math.max(
-          0,
-          view.found.findIndex((f) => f[0] >= from)
-        );
-      }
-      const at2 = view.found[view.foundNow][0], n = lineAt(file, at2);
-      reveal(n, at2 - lineStart(file, n));
-    }
-    drawMap();
-    $("find-count").textContent = $("find-input").value ? total ? `${view.foundNow + 1} de ${total}` : "Nada" : "";
-    repaintMarks();
-  }
-  var placeFind = () => {
-    $("find").style.right = `${Math.max(12, innerWidth - $("column").getBoundingClientRect().right + 12)}px`;
-  };
-  function openFind() {
-    const selected = getSelection()?.toString() ?? "";
-    $("find").hidden = false;
-    placeFind();
-    if (selected && !selected.includes("\n")) $("find-input").value = selected;
-    $("find-input").select();
-    findAll($("find-input").value);
-    updateFind();
-  }
-  function closeFind() {
-    $("find").hidden = true;
-    findAll("");
-    drawMap();
-    repaintMarks();
-    code.focus({ preventScroll: true });
-  }
-  function listenToFind() {
-    addEventListener("resize", () => {
-      if (!$("find").hidden) placeFind();
-    });
-    $("find-input").addEventListener("input", () => {
-      findAll($("find-input").value);
-      updateFind();
-    });
-    $("find-input").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        updateFind(e.shiftKey ? -1 : 1);
-      }
-    });
-    $("find").addEventListener("submit", (e) => {
-      e.preventDefault();
-      updateFind(1);
-    });
-    $("find-prev").onclick = () => updateFind(-1);
-    $("find-close").onclick = closeFind;
-  }
-
   // src/keys.tsx
   var KEYS = [
     [
       "Ir para",
       [
         ["/", "Buscar arquivo, símbolo ou texto"],
-        [":", "Linha deste arquivo"],
+        ["1 … 9", "Linha deste arquivo: é só digitar o número"],
+        [": Ctrl G", "Linha deste arquivo"],
         ["@", "Função deste arquivo"]
       ]
     ],
@@ -6412,7 +6560,7 @@ ${text}</pre>${over}</div>`;
       [
         ["[ ]", "Função anterior e próxima"],
         ["O", "Trocar entre .cc e .h"],
-        ["F", "Recolher ou expandir a função atual"],
+        ["F", "Recolher ou expandir o bloco ou a função atual"],
         ["Shift F", "Recolher ou expandir todas as funções"],
         ["Ctrl F", "Buscar neste arquivo"],
         ["Y", "Copiar caminho e linha"],
@@ -6463,7 +6611,9 @@ ${text}</pre>${over}</div>`;
       if ($("keys").open) return;
       if (key === "?" && !mod && !typing) return act(() => $("keys").showModal());
       if (key === "y" && !mod && !e.altKey && !typing && view.file) return act(copyPlace);
-      if (mod && key === "g") return act(() => ask2(":"));
+      if (mod && key === "g") return act(() => view.file ? openJump() : ask2(":"));
+      if (/^\d$/.test(key) && !mod && !e.altKey && !typing && view.file) return act(() => openJump(key));
+      if (key === ":" && !mod && !typing && view.file) return act(() => openJump());
       if ((key === ":" || key === "@") && !mod && !typing) return act(() => ask2(key));
       if ((key === "[" || key === "]") && !mod && !typing && view.file) return act(() => stepFunction(key === "]" ? 1 : -1));
       if (mod && key === "b") return act(toggleSide);
@@ -6663,6 +6813,7 @@ ${text}</pre>${over}</div>`;
     listenToCalls();
     listenToLog();
     listenToFind();
+    listenToJump();
   }
 
   // src/sidebar/Side.tsx

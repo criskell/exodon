@@ -87,24 +87,6 @@ test('a pasted compiler error leads to its line', async t => {
   assert.equal(await chosenLink(page), '/v8/src/ic/ic.cc#L120');
 });
 
-test('colon and Ctrl G jump to a line of the open file, never past its end', async t => {
-  const reader = await openReader(t, '/v8/src/ic/ic.cc');
-  const { page } = reader;
-  await page.keyboard.press(':');
-  await page.keyboard.type('120');
-  await page.waitForSelector('#peek .aim');
-  await page.keyboard.press('Enter');
-  await reader.waitForFile('v8/src/ic/ic.cc');
-  assert.equal(await reader.location(), '/v8/src/ic/ic.cc#L120');
-
-  await page.keyboard.press('Control+g');
-  await page.keyboard.type('99999999');
-  await page.waitForSelector('#peek .aim');
-  await page.keyboard.press('Enter');
-  await reader.waitForFile('v8/src/ic/ic.cc');
-  assert.equal(await reader.location(), `/v8/src/ic/ic.cc#L${await page.evaluate(() => view.file!.lines.length)}`);
-});
-
 test('at sign finds a function inside a file', async t => {
   const { page } = await openReader(t, '/v8/src/ic/ic.cc');
   await page.keyboard.press('@');

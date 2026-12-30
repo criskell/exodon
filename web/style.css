@@ -2345,6 +2345,7 @@ mark {
 }
 
 #card,
+#jump,
 #find {
   position: fixed;
   z-index: 7;
@@ -2366,6 +2367,38 @@ mark {
   height: 42px;
   padding: 0 6px 0 14px;
   font: 14px var(--sans);
+}
+#jump {
+  position: fixed;
+  z-index: 7;
+  top: calc(var(--top) + 12px);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 42px;
+  padding: 0 12px 0 14px;
+  border: 1px solid var(--edge);
+  background: var(--panel);
+  font: 14px var(--sans);
+}
+#jump[hidden] {
+  display: none;
+}
+#jump-input {
+  width: 120px;
+  font-variant-numeric: tabular-nums;
+}
+#jump-at {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--dim);
+}
+#jump kbd {
+  font: 12px var(--sans);
+  color: var(--faint);
 }
 #find-input {
   width: 200px;
