@@ -10,7 +10,8 @@ import { type Child, mount, raw } from '../ui/jsx-runtime.ts';
 import { batch, signal } from '../ui/signal.ts';
 import { blaming, toggleBlame } from './blame.tsx';
 import { toggleLog } from './log.tsx';
-import { DEAD, LINE, scrolled, scrollToLine, torqueAt } from './code.ts';
+import { DEAD, LINE, scrollToLine, topLine, torqueAt, yOf } from './code.ts';
+import { allFolded, foldsOf, toggleAll, unfoldTo } from './fold.ts';
 
 type Range = [number, number] | null;
 
@@ -97,6 +98,21 @@ const History = () => (
   />
 );
 
+const FOLD_ALL = '<svg viewBox="0 0 16 16"><path d="M2.5 8h11M5.5 2.5 8 5l2.5-2.5M5.5 13.5 8 11l2.5 2.5"/></svg>';
+const UNFOLD_ALL = '<svg viewBox="0 0 16 16"><path d="M2.5 8h11M5.5 5 8 2.5 10.5 5M5.5 11 8 13.5l2.5-2.5"/></svg>';
+
+const FoldAll = () => (
+  <button
+    type="button"
+    id="fold-all"
+    title="Recolher ou expandir todas as funções (Shift F)"
+    aria-label="Recolher todas as funções"
+    aria-pressed={() => String(allFolded.value)}
+    onClick={toggleAll}
+    html={() => (allFolded.value ? UNFOLD_ALL : FOLD_ALL)}
+  />
+);
+
 const Log = () => (
   <button
     type="button"
@@ -108,7 +124,7 @@ const Log = () => (
 );
 
 function openTorque(file: SourceFile) {
-  const line = view.range?.[0] ?? Math.max(1, Math.floor(scrolled() / LINE) + 1),
+  const line = view.range?.[0] ?? topLine(),
     origin = torqueAt(file, line);
   if (origin) visit(urlOf(origin[1], origin[2]));
 }
@@ -122,9 +138,11 @@ const TorqueOpen = ({ file }: { file: SourceFile }) => (
 const AHEAD = 3;
 
 function nextDead(file: SourceFile) {
-  const top = Math.floor(scrolled() / LINE) + 1 + AHEAD,
+  const top = topLine() + AHEAD,
     range = file.dead.find(([a]) => a > top) ?? file.dead[0];
-  if (range) scrollToLine((range[0] - 1 - AHEAD) * LINE);
+  if (!range) return;
+  unfoldTo(range[0]);
+  scrollToLine(yOf(range[0]) - AHEAD * LINE);
 }
 
 const DeadLines = ({ file }: { file: SourceFile }) => {
@@ -214,6 +232,7 @@ export function drawHeader(file: SourceFile) {
       <>
         {file.dead.length > 0 && <DeadLines file={file} />}
         {file.torque.length > 0 && <TorqueOpen file={file} />}
+        {foldsOf(file).size > 0 && <FoldAll />}
         {!file.rev && <History />}
         <Log />
         <Copy />

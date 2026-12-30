@@ -7,7 +7,7 @@ import { $, baseName, closest, escapeHTML, urlOf } from '../ui/dom.ts';
 import { symbolURL } from '../ui/format.ts';
 import { CommitCard, commitAt } from './blame.tsx';
 import { openCalls } from './calls.tsx';
-import { code, columns, extent, HEAD, LINE, lineText, locate, pointAt, repaintMarks, snippet } from './code.ts';
+import { code, columns, extent, HEAD, LINE, lineText, locate, pointAt, repaintMarks, snippet, yOf } from './code.ts';
 import { columnOf, follow } from './follow.ts';
 import { LessonCard, lessonAt, lessonOf, teaches } from './lesson.tsx';
 import { openLineage, openRefs, refsOf } from './refs.tsx';
@@ -142,7 +142,7 @@ function showLesson(lesson: Lesson, key: string, r: Rect) {
 
 const columnRect = (line: number, col: number): Rect => {
   const r = code.getBoundingClientRect(),
-    y = r.top + (line - 1) * LINE;
+    y = r.top + yOf(line);
   return { left: r.left + view.gutter + columns(lineText(reading(), line), col) * view.char - code.scrollLeft, top: y, bottom: y + LINE };
 };
 

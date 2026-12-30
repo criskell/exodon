@@ -1,7 +1,8 @@
 import { enclosing, reading, view } from '../state.ts';
 import { $, escapeHTML } from '../ui/dom.ts';
 import { calm } from '../ui/page.ts';
-import { HEAD, LINE, isDead, lineAt, scrolled } from './code.ts';
+import { HEAD, LINE, isDead, lineAt, scrolled, yOf } from './code.ts';
+import { lineAtRow } from './fold.ts';
 
 let grown = 0;
 export const growMap = () => {
@@ -52,8 +53,9 @@ export function paintMap() {
   }
   const g = canvas.getContext('2d')!,
     [rest, own, seen, name, band, hit] = mapInk;
-  const first = Math.max(0, scrolled() / LINE),
-    last = first + (innerHeight - HEAD) / LINE,
+  const top = Math.max(0, scrolled() / LINE),
+    first = lineAtRow(file, Math.floor(top)) - 1 + (top % 1),
+    last = lineAtRow(file, Math.floor(top + (innerHeight - HEAD) / LINE)) - 1,
     now = functionAt(enclosing.peek()?.line ?? 0);
   g.setTransform(q, 0, 0, q, 0, 0);
   g.clearRect(0, 0, w, h);
@@ -86,7 +88,7 @@ export function paintMap() {
 }
 export const scrub = (e: PointerEvent) => {
   const line = mapLine(e.offsetX);
-  scrollTo(0, Math.max(0, view.origin + (line - 1) * LINE - HEAD - (innerHeight - HEAD) * 0.3));
+  scrollTo(0, Math.max(0, view.origin + yOf(line) - HEAD - (innerHeight - HEAD) * 0.3));
 };
 
 export function listenToMap() {

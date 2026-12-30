@@ -5,6 +5,7 @@ import type { Entry, SourceFile, Sym } from '../types.ts';
 import { $, escapeHTML } from '../ui/dom.ts';
 import { List } from '../ui/list.ts';
 import { HEAD, LINE, scrolled } from './code.ts';
+import { lineAtRow } from './fold.ts';
 
 export const outline = new List<Entry>(
   $('outline'),
@@ -39,7 +40,7 @@ export function drawOutline() {
 }
 export function followOutline() {
   if (!view.file || $('outline-filter').value) return;
-  const top = (scrolled() + (innerHeight - HEAD) * 0.3) / LINE + 2,
+  const top = lineAtRow(view.file, Math.floor((scrolled() + (innerHeight - HEAD) * 0.3) / LINE) + 1),
     items = outline.items;
   let lo = 0,
     hi = items.length;

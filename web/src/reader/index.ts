@@ -3,6 +3,7 @@ import { listenForCards } from './card.tsx';
 import { listenToCode } from './code.ts';
 import { listenToFind } from './find.ts';
 import { listenForLinks } from './follow.ts';
+import { listenToFolds } from './fold.ts';
 import { mountHeader } from './Header.tsx';
 import { listenToLog } from './log.tsx';
 import { listenToMap } from './map.ts';
@@ -12,6 +13,7 @@ import { listenToRefs } from './refs.tsx';
 export function startReader() {
   mountHeader();
   listenToCode();
+  listenToFolds();
   listenToMap();
   listenToOutline();
   listenForLinks();

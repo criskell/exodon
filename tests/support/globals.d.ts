@@ -18,6 +18,7 @@ declare global {
   var lineAt: Exposed['lineAt'];
   var lineStart: Exposed['lineStart'];
   var isDead: Exposed['isDead'];
+  var rowOf: Exposed['rowOf'];
   var lineText: Exposed['lineText'];
   var go: Exposed['go'];
   var visit: Exposed['visit'];

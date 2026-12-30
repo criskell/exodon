@@ -2,6 +2,7 @@ import { toggleBlame } from './reader/blame.tsx';
 import { openCalls } from './reader/calls.tsx';
 import { hideCard } from './reader/card.tsx';
 import { canvas, repaintMarks } from './reader/code.ts';
+import { toggleAll, toggleHere } from './reader/fold.ts';
 import { closeFind, openFind } from './reader/find.ts';
 import { copyPlace } from './reader/Header.tsx';
 import { toggleLog } from './reader/log.tsx';
@@ -26,6 +27,8 @@ export const KEYS: [title: string, rows: [keys: string, what: string][]][] = [
     [
       ['[ ]', 'Função anterior e próxima'],
       ['O', 'Trocar entre .cc e .h'],
+      ['F', 'Recolher ou expandir a função atual'],
+      ['Shift F', 'Recolher ou expandir todas as funções'],
       ['Ctrl F', 'Buscar neste arquivo'],
       ['Y', 'Copiar caminho e linha'],
       ['H', 'Mostrar o histórico de cada linha'],
@@ -102,6 +105,7 @@ export function listenToKeys() {
         getSelection()?.selectAllChildren(canvas);
       });
     if (key === 'h' && !mod && !e.altKey && !typing && view.file) return act(toggleBlame);
+    if (key === 'f' && !mod && !e.altKey && !typing && view.file) return act(e.shiftKey ? toggleAll : toggleHere);
     if (key === 'l' && !mod && !e.altKey && !typing && view.file) return act(toggleLog);
     if (key === 'c' && !mod && !e.altKey && !typing && view.file && view.link) {
       const at = view.link;

@@ -3,7 +3,7 @@ import { go } from '../router.tsx';
 import { view } from '../state.ts';
 import type { Change, SourceFile } from '../types.ts';
 import { $, urlOf } from '../ui/dom.ts';
-import { LINE, scrolled } from './code.ts';
+import { topLine } from './code.ts';
 import { ago } from './log.tsx';
 
 const DAY = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -22,7 +22,7 @@ async function find(path: string, rev: string) {
   return null;
 }
 
-const currentLine = () => view.range?.[0] ?? Math.max(1, Math.floor(scrolled() / LINE) + 1);
+const currentLine = () => view.range?.[0] ?? topLine();
 
 export function drawRev(file: SourceFile) {
   const bar = $('rev-bar');

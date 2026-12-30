@@ -1,6 +1,6 @@
 import { reading, view } from '../state.ts';
 import { $ } from '../ui/dom.ts';
-import { code, findAll, LINE, lineAt, lineStart, repaintMarks, reveal, scrolled } from './code.ts';
+import { code, findAll, lineAt, lineStart, repaintMarks, reveal, topLine } from './code.ts';
 import { drawMap } from './map.ts';
 
 export function updateFind(step = 0) {
@@ -9,7 +9,7 @@ export function updateFind(step = 0) {
     const file = reading();
     if (step) view.foundNow = (view.foundNow + step + total) % total;
     else {
-      const from = lineStart(file, Math.min(file.lines.length, Math.max(1, Math.floor(scrolled() / LINE) + 1)));
+      const from = lineStart(file, Math.min(file.lines.length, topLine()));
       view.foundNow = Math.max(
         0,
         view.found.findIndex(f => f[0] >= from),

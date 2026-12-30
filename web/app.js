@@ -1248,6 +1248,162 @@
     /* @__PURE__ */ jsx("p", { children: /* @__PURE__ */ jsx("a", { href: lesson3.ref, target: "_blank", rel: "noreferrer", children: lesson3.ref.includes("cppreference") ? "cppreference" : "v8.dev" }) })
   ] });
 
+  // src/reader/fold.ts
+  var GROUPS = /^((torque )?(class|struct|enum|union|shape|namespace)|macro)$/;
+  var allFolded = signal(false);
+  function braceLine(file, s) {
+    const { text, tokens } = file, stop = lineStart(file, s.end + 1), initializers = !GROUPS.test(s.kind) && !file.path.endsWith(".tq");
+    let token = firstToken(file, lineStart(file, s.line)) * 2, parens = 0, braces = 0, listed = false, closed = false, first = 0, before = "";
+    for (let i = lineStart(file, s.line); i < stop; i++) {
+      while (token < tokens.length && tokens[token] + (tokens[token + 1] >>> 4) <= i) token += 2;
+      const kind = tokens[token + 1] & 15;
+      if (token < tokens.length && tokens[token] <= i && (kind === 2 || kind === 3)) {
+        i = tokens[token] + (tokens[token + 1] >>> 4) - 1;
+        continue;
+      }
+      const c = text[i];
+      if (/\s/.test(c)) continue;
+      if (c === "(") parens++;
+      else if (c === ")") {
+        parens--;
+        closed = true;
+      } else if (c === "}" && braces) braces--;
+      else if (c === ":" && !parens && !braces && closed && initializers) {
+        if (text[i + 1] === ":") i++;
+        else listed = true;
+      } else if (c === "{") {
+        if (braces) braces++;
+        else if (!parens) {
+          first ||= i + 1;
+          if (!listed || !/[\w>]/.test(before)) return lineAt(file, i);
+          braces = 1;
+        }
+      }
+      before = c;
+    }
+    return first && lineAt(file, first - 1);
+  }
+  function foldsOf(file) {
+    if (file.folds) return file.folds;
+    const folds = /* @__PURE__ */ new Map();
+    for (const s of file.outline) {
+      if (s.end <= s.line || (folds.get(s.line)?.end ?? 0) >= s.end) continue;
+      const macro = s.kind === "macro", brace = macro ? s.line : braceLine(file, s);
+      if (!brace) continue;
+      const from = !macro && brace > s.line && lineText(file, brace).trim() === "{" ? brace : brace + 1;
+      if (s.end > from || macro && s.end === from) folds.set(s.line, { line: s.line, from, end: s.end, group: GROUPS.test(s.kind) });
+    }
+    file.folds = folds;
+    file.folded = new Set(remembered(file).filter((n) => folds.has(n)));
+    hide(file);
+    return folds;
+  }
+  var keyOf = (file) => `fold:${file.path}${file.rev ? `@${file.rev}` : ""}`;
+  var remembered = (file) => JSON.parse(sessionStorage.getItem(keyOf(file)) ?? "[]");
+  function remember(file) {
+    try {
+      if (file.folded?.size) sessionStorage.setItem(keyOf(file), JSON.stringify([...file.folded]));
+      else sessionStorage.removeItem(keyOf(file));
+    } catch {
+      sessionStorage.clear();
+    }
+  }
+  var bodies = (file) => {
+    const all = [...foldsOf(file).values()], own = all.filter((f) => !f.group);
+    return own.length ? own : all;
+  };
+  function hide(file) {
+    const gaps = [];
+    let before = 0;
+    for (const { from, end } of [...file.folded].map((n) => file.folds.get(n)).sort((a, b) => a.from - b.from || b.end - a.end)) {
+      const last2 = gaps.at(-1);
+      if (last2 && from <= last2.end) {
+        before += Math.max(0, end - last2.end);
+        last2.end = Math.max(last2.end, end);
+        continue;
+      }
+      gaps.push({ from, end, before });
+      before += end - from + 1;
+    }
+    file.gaps = gaps;
+  }
+  function markFolded(file) {
+    const all = bodies(file);
+    allFolded.value = all.length > 0 && all.every((f) => file.folded.has(f.line));
+  }
+  function gapsUntil(file, passed) {
+    const gaps = file.gaps ?? [];
+    let lo = 0, hi = gaps.length;
+    while (lo < hi) {
+      const mid = lo + hi >> 1;
+      if (passed(gaps[mid])) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  var gapBefore = (file, passed) => file.gaps?.[gapsUntil(file, passed) - 1];
+  var hiddenBy = (gap) => gap ? gap.before + gap.end - gap.from + 1 : 0;
+  function rowOf(file, line) {
+    const gap = gapBefore(file, (g) => g.from <= line);
+    return gap && line <= gap.end ? gap.from - 2 - gap.before : line - 1 - hiddenBy(gap);
+  }
+  var lineAtRow = (file, row) => row + 1 + hiddenBy(gapBefore(file, (g) => g.from - 1 - g.before <= row));
+  var rowCount = (file) => file.lines.length - hiddenBy(file.gaps?.at(-1));
+  var isHidden = (file, line) => line <= (gapBefore(file, (g) => g.from <= line)?.end ?? 0);
+  function runsOf(file, block) {
+    const runs = [], stop = Math.min(rowCount(file), (block + 1) * BLOCK);
+    for (let row = block * BLOCK; row < stop; ) {
+      const first = lineAtRow(file, row), gap = file.gaps?.[gapsUntil(file, (g) => g.from <= first)], last2 = Math.min(first + stop - row - 1, gap ? gap.from - 1 : file.lines.length);
+      runs.push([first, last2]);
+      row += last2 - first + 1;
+    }
+    return runs;
+  }
+  function apply(file) {
+    hide(file);
+    remember(file);
+    markFolded(file);
+    refold();
+  }
+  function toggleFold(line) {
+    const file = reading(), folded = file.folded;
+    if (!foldsOf(file).has(line)) return;
+    if (!folded.delete(line)) folded.add(line);
+    apply(file);
+  }
+  function unfoldTo(line) {
+    const file = reading();
+    if (!isHidden(file, line)) return;
+    for (const n of file.folded) {
+      const fold = file.folds.get(n);
+      if (line >= fold.from && line <= fold.end) file.folded.delete(n);
+    }
+    apply(file);
+  }
+  function toggleAll() {
+    const file = reading(), all = bodies(file), top = topLine(), away = yOf(top) - (scrollY - view.origin);
+    if (!all.length) return;
+    if (allFolded.peek()) file.folded.clear();
+    else for (const f of all) file.folded.add(f.line);
+    apply(file);
+    if (top > 1) scrollTo(0, view.origin + yOf(top) - away);
+  }
+  function toggleHere() {
+    const file = reading(), marked2 = view.range?.[0], shown2 = marked2 && Math.abs(yOf(marked2) + view.origin - scrollY - innerHeight / 2) < innerHeight / 2, line = shown2 ? marked2 : enclosing.peek()?.line ?? topLine();
+    const fold = [...foldsOf(file).values()].filter((f) => f.line <= line && f.end >= line).sort((a, b) => b.line - a.line)[0];
+    if (!fold) return;
+    toggleFold(fold.line);
+    go(file.path, fold.line, { replace: true });
+  }
+  function listenToFolds() {
+    code.addEventListener("click", (e) => {
+      const at2 = closest(e, "[data-fold]");
+      if (!at2) return;
+      toggleFold(+at2.dataset.fold);
+      code.focus({ preventScroll: true });
+    });
+  }
+
   // src/reader/blame.tsx
   var BLAME = 232;
   var CHUNK = 200;
@@ -1265,7 +1421,7 @@
     return k;
   };
   var commitAt = (path, line) => known.get(path)?.lines.get(line);
-  function blameHTML(file, first, last2) {
+  function blameHTML(file, first, last2, above = first - 1) {
     const lines = known.get(file.path)?.lines, now = Date.now() / 1e3;
     let html = "";
     for (let n = first; n <= last2; n++) {
@@ -1275,18 +1431,18 @@
         continue;
       }
       const age = Math.min(1, Math.max(0, (now - c.time) / YEARS)).toFixed(2);
-      html += lines.get(n - 1) === c ? `<i data-l="${n}" class="same" style="--age:${age}"></i>` : `<i data-l="${n}" style="--age:${age}"><b>${escapeHTML(c.author)}</b><time>${monthOf(c)}</time></i>`;
+      html += lines.get(n === first ? above : n - 1) === c ? `<i data-l="${n}" class="same" style="--age:${age}"></i>` : `<i data-l="${n}" style="--age:${age}"><b>${escapeHTML(c.author)}</b><time>${monthOf(c)}</time></i>`;
     }
     return html;
   }
+  var blameOf = (file, block) => runsOf(file, block).map(([first, last2]) => blameHTML(file, first, last2, lineAtRow(file, rowOf(file, first) - 1))).join("");
   function repaint(path, from, to) {
     const file = view.file;
     if (!file || file.path !== path || !view.blame) return;
     for (const [b, el] of blocks) {
-      const first = b * BLOCK + 1, last2 = Math.min(file.lines.length, first + BLOCK - 1);
-      if (last2 < from || first > to + 1) continue;
+      if (!runsOf(file, b).some(([first, last2]) => last2 >= from && first <= to + 1)) continue;
       const column = el.querySelector(".blame");
-      if (column) column.innerHTML = blameHTML(file, first, last2);
+      if (column) column.innerHTML = blameOf(file, b);
     }
   }
   async function ask(file, chunk) {
@@ -1302,9 +1458,11 @@
   }
   function wantBlame(file, fromBlock, toBlock) {
     const k = knownOf(file.path);
-    const first = Math.max(0, Math.floor(fromBlock * BLOCK / CHUNK) - 1);
-    const last2 = Math.min(Math.floor((file.lines.length - 1) / CHUNK), Math.floor((toBlock + 1) * BLOCK / CHUNK) + 1);
-    for (let c = first; c <= last2; c++) if (!k.asked.has(c)) ask(file, c);
+    for (let b = fromBlock; b <= toBlock; b++)
+      for (const [from, to] of runsOf(file, b)) {
+        const first = Math.max(0, Math.floor((from - 1) / CHUNK) - 1), last2 = Math.min(Math.floor((file.lines.length - 1) / CHUNK), Math.floor((to - 1) / CHUNK) + 1);
+        for (let c = first; c <= last2; c++) if (!k.asked.has(c)) ask(file, c);
+      }
   }
   function toggleBlame() {
     blaming.value = !blaming.peek();
@@ -1800,7 +1958,7 @@ ${f.path}:${f.line}`, children: [
     placeCard(r);
   }
   var columnRect = (line, col) => {
-    const r = code.getBoundingClientRect(), y = r.top + (line - 1) * LINE;
+    const r = code.getBoundingClientRect(), y = r.top + yOf(line);
     return { left: r.left + view.gutter + columns(lineText(reading(), line), col) * view.char - code.scrollLeft, top: y, bottom: y + LINE };
   };
   var lessonInExcerpt = (el) => {
@@ -1932,7 +2090,7 @@ ${f.path}:${f.line}`, children: [
       open(target2, "_blank");
       return;
     }
-    remember();
+    remember2();
     history.pushState(null, "", target2);
     await route();
     if (!view.file || at2.include) return;
@@ -1964,7 +2122,7 @@ ${f.path}:${f.line}`, children: [
       if (!press) return;
       const moved = Math.abs(e.clientX - press.x) + Math.abs(e.clientY - press.y) > 4;
       press = null;
-      if (moved || !(e.target instanceof Node) || !code.contains(e.target) || closest(e, "a") || getSelection()?.isCollapsed === false) return;
+      if (moved || !(e.target instanceof Node) || !code.contains(e.target) || closest(e, "a, [data-fold]") || getSelection()?.isCollapsed === false) return;
       const at2 = locate(e);
       if (!at2) return;
       if (at2.gutter) {
@@ -2385,7 +2543,7 @@ ${f.path}:${f.line}`, children: [
     }
     return null;
   }
-  var currentLine = () => view.range?.[0] ?? Math.max(1, Math.floor(scrolled() / LINE) + 1);
+  var currentLine = () => view.range?.[0] ?? topLine();
   function drawRev(file) {
     const bar = $("rev-bar");
     if (!file.rev) {
@@ -3209,7 +3367,7 @@ ${essentialOf(x).what}` : "")
     if (known3) return known3;
     const files = repo.dirs?.get(dir)?.files;
     if (!files || !/^v8\/(src|include)(\/|$)/.test(dir)) return Promise.resolve();
-    const names = files.map(baseName), uses = /* @__PURE__ */ new Map(), bodies = /* @__PURE__ */ new Map();
+    const names = files.map(baseName), uses = /* @__PURE__ */ new Map(), bodies2 = /* @__PURE__ */ new Map();
     const add = (map, path, n) => map.set(stemOf(path), (map.get(stemOf(path)) || 0) + n);
     const plain = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const work = Promise.all([
@@ -3224,13 +3382,13 @@ ${essentialOf(x).what}` : "")
         names,
         (start) => getJSON("search", { q: "^\\}", re: true, path: `${dir}/${start}` }),
         (r) => {
-          for (const f of r.files) if (dirName(f.path) === `${dir}/`) add(bodies, f.path, f.hits.length);
+          for (const f of r.files) if (dirName(f.path) === `${dir}/`) add(bodies2, f.path, f.hits.length);
         }
       )
     ]).then(() => {
       for (const path of files) {
         const stem = stemOf(path);
-        weights.set(path, HOUSEKEEPING.test(baseName(path)) ? -1 : Math.log2(1 + (uses.get(stem) || 0)) + Math.log2(1 + (bodies.get(stem) || 0)));
+        weights.set(path, HOUSEKEEPING.test(baseName(path)) ? -1 : Math.log2(1 + (uses.get(stem) || 0)) + Math.log2(1 + (bodies2.get(stem) || 0)));
       }
       if (byName()) return;
       if (opened.has(dir)) drawTree();
@@ -3285,7 +3443,7 @@ ${essentialOf(x).what}` : "")
   }
   function followOutline() {
     if (!view.file || $("outline-filter").value) return;
-    const top = (scrolled() + (innerHeight - HEAD) * 0.3) / LINE + 2, items = outline.items;
+    const top = lineAtRow(view.file, Math.floor((scrolled() + (innerHeight - HEAD) * 0.3) / LINE) + 1), items = outline.items;
     let lo = 0, hi = items.length;
     while (lo < hi) {
       const mid = lo + hi >> 1;
@@ -3385,6 +3543,20 @@ ${essentialOf(x).what}` : "")
       html: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>Histórico'
     }
   );
+  var FOLD_ALL = '<svg viewBox="0 0 16 16"><path d="M2.5 8h11M5.5 2.5 8 5l2.5-2.5M5.5 13.5 8 11l2.5 2.5"/></svg>';
+  var UNFOLD_ALL = '<svg viewBox="0 0 16 16"><path d="M2.5 8h11M5.5 5 8 2.5 10.5 5M5.5 11 8 13.5l2.5-2.5"/></svg>';
+  var FoldAll = () => /* @__PURE__ */ jsx(
+    "button",
+    {
+      type: "button",
+      id: "fold-all",
+      title: "Recolher ou expandir todas as funções (Shift F)",
+      "aria-label": "Recolher todas as funções",
+      "aria-pressed": () => String(allFolded.value),
+      onClick: toggleAll,
+      html: () => allFolded.value ? UNFOLD_ALL : FOLD_ALL
+    }
+  );
   var Log = () => /* @__PURE__ */ jsx(
     "button",
     {
@@ -3396,14 +3568,16 @@ ${essentialOf(x).what}` : "")
     }
   );
   function openTorque(file) {
-    const line = view.range?.[0] ?? Math.max(1, Math.floor(scrolled() / LINE) + 1), origin = torqueAt2(file, line);
+    const line = view.range?.[0] ?? topLine(), origin = torqueAt2(file, line);
     if (origin) visit(urlOf(origin[1], origin[2]));
   }
   var TorqueOpen = ({ file }) => /* @__PURE__ */ jsx("button", { type: "button", id: "torque-open", title: "Este arquivo é gerado pelo Torque: abrir a origem da linha atual", onClick: () => openTorque(file), children: "Abrir no .tq" });
   var AHEAD = 3;
   function nextDead(file) {
-    const top = Math.floor(scrolled() / LINE) + 1 + AHEAD, range = file.dead.find(([a]) => a > top) ?? file.dead[0];
-    if (range) scrollToLine((range[0] - 1 - AHEAD) * LINE);
+    const top = topLine() + AHEAD, range = file.dead.find(([a]) => a > top) ?? file.dead[0];
+    if (!range) return;
+    unfoldTo(range[0]);
+    scrollToLine(yOf(range[0]) - AHEAD * LINE);
   }
   var DeadLines = ({ file }) => {
     const n = file.dead.reduce((sum, [a, b]) => sum + b - a + 1, 0);
@@ -3454,6 +3628,7 @@ ${essentialOf(x).what}` : "")
       tools: /* @__PURE__ */ jsxs(Fragment, { children: [
         file.dead.length > 0 && /* @__PURE__ */ jsx(DeadLines, { file }),
         file.torque.length > 0 && /* @__PURE__ */ jsx(TorqueOpen, { file }),
+        foldsOf(file).size > 0 && /* @__PURE__ */ jsx(FoldAll, {}),
         !file.rev && /* @__PURE__ */ jsx(History, {}),
         /* @__PURE__ */ jsx(Log, {}),
         /* @__PURE__ */ jsx(Copy, {}),
@@ -3985,7 +4160,7 @@ ${essentialOf(x).what}` : "")
     });
     $("q").addEventListener("input", () => {
       if (location.pathname !== "/search") {
-        remember();
+        remember2();
         history.pushState(null, "", "/search");
         results.searching = true;
         drawSearch({});
@@ -4172,7 +4347,7 @@ ${essentialOf(x).what}` : "")
       mapInk = ["--edge", "--blue", "--accent", "--head", "--row", "--string"].map((v) => css.getPropertyValue(v).trim());
     }
     const g = canvas2.getContext("2d"), [rest, own, seen, name, band, hit] = mapInk;
-    const first = Math.max(0, scrolled() / LINE), last2 = first + (innerHeight - HEAD) / LINE, now = functionAt(enclosing.peek()?.line ?? 0);
+    const top = Math.max(0, scrolled() / LINE), first = lineAtRow(file, Math.floor(top)) - 1 + top % 1, last2 = lineAtRow(file, Math.floor(top + (innerHeight - HEAD) / LINE)) - 1, now = functionAt(enclosing.peek()?.line ?? 0);
     g.setTransform(q, 0, 0, q, 0, 0);
     g.clearRect(0, 0, w, h);
     const age = grown ? performance.now() - grown : 1e4;
@@ -4201,7 +4376,7 @@ ${essentialOf(x).what}` : "")
   }
   var scrub = (e) => {
     const line = mapLine(e.offsetX);
-    scrollTo(0, Math.max(0, view.origin + (line - 1) * LINE - HEAD - (innerHeight - HEAD) * 0.3));
+    scrollTo(0, Math.max(0, view.origin + yOf(line) - HEAD - (innerHeight - HEAD) * 0.3));
   };
   function listenToMap() {
     new MutationObserver(() => {
@@ -5562,13 +5737,13 @@ print(count(10000000));
   }
 
   // src/router.tsx
-  function remember() {
+  function remember2() {
     history.replaceState({ ...history.state, top: scrollY }, "");
   }
   async function go(path, line = 0, { replace = false, top, end, response, col, rev } = {}) {
     hideCard();
     const visit2 = begin();
-    if (!replace) remember();
+    if (!replace) remember2();
     let file;
     try {
       rev = rev ?? (view.file?.path === path ? view.file.rev : void 0) ?? "";
@@ -5621,7 +5796,7 @@ print(count(10000000));
   var recent = () => JSON.parse(localStorage.recent || "[]");
   var goLine = (line) => go(reading().path, line);
   function visit(url) {
-    remember();
+    remember2();
     history.pushState(null, "", url);
     route();
   }
@@ -5658,7 +5833,7 @@ print(count(10000000));
       "scroll",
       () => {
         clearTimeout(saveTimer);
-        saveTimer = window.setTimeout(remember, 200);
+        saveTimer = window.setTimeout(remember2, 200);
         hideCard();
         followOutline();
         drawProgress();
@@ -5690,6 +5865,8 @@ print(count(10000000));
   var blocks = /* @__PURE__ */ new Map();
   var scrolled = () => scrollY + HEAD - view.origin;
   var scrollToLine = (y) => scrollTo(0, Math.max(0, view.origin + y - HEAD));
+  var yOf = (line) => rowOf(reading(), line) * LINE;
+  var topLine = () => lineAtRow(reading(), Math.max(0, Math.floor(scrolled() / LINE)));
   function measure() {
     const probe = document.createElement("canvas").getContext("2d");
     probe.font = '14px "Geist Mono"';
@@ -5754,24 +5931,30 @@ print(count(10000000));
     }
     return i;
   }
-  function box(first, line, col, len, cls) {
+  function box(block, line, col, len, cls) {
     const s = lineText(reading(), line);
     const a = columns(s, col), b = columns(s, Math.min(s.length, col + len));
-    return `<u class="${cls}" style="top:${(line - first) * LINE}px;left:${a * view.char}px;width:${(b - a) * view.char}px"></u>`;
+    return `<u class="${cls}" style="top:${topIn(block, line)}px;left:${a * view.char}px;width:${(b - a) * view.char}px"></u>`;
   }
+  var topIn = (b, line) => (rowOf(reading(), line) - b * BLOCK) * LINE;
   var isWord = (c) => c !== void 0 && /[\w$]/.test(c);
   function paintMarks(b, el) {
-    const file = reading(), { word, range, found, foundNow, link } = view;
-    const first = b * BLOCK + 1, from = lineStart(file, first), to = lineStart(file, first + BLOCK);
+    const file = reading();
+    let html = "";
+    for (const [first, last2] of runsOf(file, b)) html += marksIn(b, first, last2);
+    el.marks.innerHTML = html;
+  }
+  function marksIn(b, first, last2) {
+    const file = reading(), { word, range, found, foundNow, link } = view, from = lineStart(file, first), to = lineStart(file, last2 + 1);
     let html = "";
     if (range) {
-      for (let n = Math.max(first, range[0]); n <= Math.min(first + BLOCK - 1, range[1]); n++) html += `<u class="line" style="top:${(n - first) * LINE}px"></u>`;
+      for (let n = Math.max(first, range[0]); n <= Math.min(last2, range[1]); n++) html += `<u class="line" style="top:${topIn(b, n)}px"></u>`;
     }
     if (word) {
       for (let i = file.text.indexOf(word, from); i >= 0 && i < to; i = file.text.indexOf(word, i + word.length)) {
         if (isWord(file.text[i - 1]) || isWord(file.text[i + word.length])) continue;
         const n = lineAt(file, i);
-        html += box(first, n, i - lineStart(file, n), word.length, "");
+        html += box(b, n, i - lineStart(file, n), word.length, "");
       }
     }
     if (found.length) {
@@ -5783,11 +5966,11 @@ print(count(10000000));
       }
       for (; lo < found.length && found[lo][0] < to; lo++) {
         const n = lineAt(file, found[lo][0]);
-        html += box(first, n, found[lo][0] - lineStart(file, n), found[lo][1], lo === foundNow ? "now" : "found");
+        html += box(b, n, found[lo][0] - lineStart(file, n), found[lo][1], lo === foundNow ? "now" : "found");
       }
     }
-    if (link && link.line >= first && link.line < first + BLOCK) html += box(first, link.line, link.col ?? 0, link.name.length, "link");
-    el.marks.innerHTML = html;
+    if (link && link.line >= first && link.line <= last2) html += box(b, link.line, link.col ?? 0, link.name.length, "link");
+    return html;
   }
   function repaintMarks() {
     markPlace();
@@ -5815,35 +5998,63 @@ print(count(10000000));
     }
     return file.torque[Math.max(0, found)] ?? null;
   }
-  function torqueMarks(file, first, last2) {
+  function torqueMarks(file, b, first, last2) {
     let html = "";
     for (const [line, path, tq] of file.torque) {
       if (line < first) continue;
       if (line > last2) break;
-      html += `<a class="tq-mark" href="${urlOf(path, tq)}" title="de ${baseName(path)}:${tq}" style="top:${(line - first) * LINE}px"></a>`;
+      html += `<a class="tq-mark" href="${urlOf(path, tq)}" title="de ${baseName(path)}:${tq}" style="top:${topIn(b, line)}px"></a>`;
     }
     return html;
   }
   function makeBlock(b) {
-    const file = reading(), first = b * BLOCK + 1, last2 = Math.min(file.lines.length, first + BLOCK - 1);
-    let numbers = "";
-    for (let n = first; n <= last2; n++) numbers += `${n}
+    const file = reading(), rows = Math.min(rowCount(file) - b * BLOCK, BLOCK), side = view.blame && !file.rev ? BLAME : 0;
+    let numbers = "", text = "", gutter = "", over = "";
+    for (const [first, last2] of runsOf(file, b)) {
+      for (let n = first; n <= last2; n++) numbers += `${n}
 `;
+      text += paint(file, lineStart(file, first), lineStart(file, last2 + 1));
+      if (file.torque.length) gutter += torqueMarks(file, b, first, last2);
+      for (const [from, to] of deadIn(file, first, last2)) {
+        const place3 = `style="top:${topIn(b, from)}px;height:${(to - from + 1) * LINE}px"`;
+        gutter += `<b class="dead-bar" title="${DEAD}" ${place3}></b>`;
+        over += `<s class="dead" ${place3}></s>`;
+      }
+      const { arrows, rests } = foldsIn(file, b, first, last2);
+      gutter += arrows;
+      over += rests;
+    }
     const el = document.createElement("div");
     el.className = "block";
-    el.style.cssText = `top:${b * BLOCK * LINE}px;width:100%;height:${(last2 - first + 1) * LINE}px`;
-    const side = view.blame && !file.rev ? BLAME : 0;
-    const dead = deadIn(file, first, last2);
-    el.innerHTML = `${side ? `<div class="blame" style="width:${side}px">${blameHTML(file, first, last2)}</div>` : ""}<pre class="gut" style="width:${view.gutter - side}px;left:${side}px">${file.torque.length ? torqueMarks(file, first, last2) : ""}${dead.map(([a, b2]) => `<b class="dead-bar" title="${DEAD}" style="top:${(a - first) * LINE}px;height:${(b2 - a + 1) * LINE}px"></b>`).join("")}${numbers}</pre><div class="body"><div></div><pre>
-${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.map(([a, b2]) => `<s class="dead" style="top:${(a - first) * LINE}px;height:${(b2 - a + 1) * LINE}px"></s>`).join("")}</div>`;
+    el.style.cssText = `top:${b * BLOCK * LINE}px;width:100%;height:${rows * LINE}px`;
+    el.innerHTML = `${side ? `<div class="blame" style="width:${side}px">${blameOf(file, b)}</div>` : ""}<pre class="gut" style="width:${view.gutter - side}px;left:${side}px">${gutter}${numbers}</pre><div class="body"><div></div><pre>
+${text}</pre>${over}</div>`;
     el.marks = el.lastElementChild.firstElementChild;
     paintMarks(b, el);
     return el;
   }
+  var FOLD = '<svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>';
+  function foldsIn(file, b, first, last2) {
+    let arrows = "", rests = "";
+    const folds = foldsOf(file);
+    for (let n = first; n <= last2; n++) {
+      const fold = folds.get(n);
+      if (!fold) continue;
+      const folded = file.folded.has(n), size2 = fold.end - fold.from + 1, label2 = `${folded ? "Expandir" : "Recolher"} ${size2} linhas (F)`;
+      arrows += `<button type="button" class="fold" tabindex="-1" data-fold="${n}" aria-expanded="${!folded}" aria-label="${label2}" title="${label2}" style="top:${topIn(b, n)}px">${FOLD}</button>`;
+    }
+    for (const gap of file.gaps ?? []) {
+      const line = gap.from - 1;
+      if (line < first || line > last2) continue;
+      const fold = [...file.folded].map((n) => folds.get(n)).find((f) => f.from === gap.from), s = lineText(file, line);
+      rests += `<button type="button" class="rest" tabindex="-1" data-fold="${fold.line}" title="Expandir (F)" style="top:${topIn(b, line)}px;left:${(columns(s, s.length) + 1) * view.char}px">${(gap.end - gap.from + 1).toLocaleString("pt-BR")} linhas</button>`;
+    }
+    return { arrows, rests };
+  }
   function draw2() {
     const { file } = view;
     if (!file || code.hidden) return;
-    const at2 = scrolled(), count2 = Math.ceil(file.lines.length / BLOCK), size2 = BLOCK * LINE;
+    const at2 = scrolled(), count2 = Math.ceil(rowCount(file) / BLOCK), size2 = BLOCK * LINE;
     const from = Math.max(0, Math.floor(at2 / size2 - 0.6));
     const to = Math.min(count2 - 1, Math.floor((at2 + innerHeight) / size2 + 0.6));
     if (!view.selecting && getSelection()?.isCollapsed !== false) {
@@ -5874,7 +6085,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
   function drawSticky() {
     const file = reading(), rows = [];
     for (let depth2 = 0; depth2 < 3; depth2++) {
-      const top = Math.floor(scrolled() / LINE) + 1 + depth2;
+      const top = lineAtRow(file, Math.floor(scrolled() / LINE) + depth2);
       const next = (file.scopes ?? []).filter((s) => s.line < top && s.end > top + 1)[depth2];
       if (!next) break;
       rows.push(next);
@@ -5893,12 +6104,18 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
     for (const el of blocks.values()) el.remove();
     blocks.clear();
     stickyKey = "";
+    canvas.style.height = `calc(${rowCount(file) * LINE}px + 35vh)`;
     canvas.style.width = `max(100%, ${view.gutter + (file.widest + 4) * view.char}px)`;
   }
   function regutter() {
     if (!view.file) return;
     layout2(view.file);
     draw2();
+  }
+  function refold() {
+    view.link = null;
+    regutter();
+    drawMap();
   }
   function show(file, top) {
     view.file = file;
@@ -5908,16 +6125,18 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
     view.link = null;
     view.range = null;
     file.scopes ||= file.outline.filter(isScope).filter((s, i, all) => !i || all[i - 1].line !== s.line);
+    foldsOf(file);
+    markFolded(file);
     getSelection()?.removeAllRanges();
     layout2(file);
-    canvas.style.height = `calc(${file.lines.length * LINE}px + 35vh)`;
     code.scrollLeft = 0;
     view.origin = code.getBoundingClientRect().top + scrollY;
     scrollTo(0, top || 0);
     draw2();
   }
   function reveal(line, col = 0) {
-    const y = (line - 1) * LINE, at2 = scrolled(), h = innerHeight - HEAD;
+    unfoldTo(line);
+    const y = yOf(line), at2 = scrolled(), h = innerHeight - HEAD;
     if (y < at2 + 90 || y > at2 + h - 90) scrollToLine(y - h * 0.3);
     const x = col * view.char + view.gutter;
     if (x > code.scrollLeft + code.clientWidth - 40 || x < code.scrollLeft + view.gutter) code.scrollLeft = x < code.clientWidth - 40 ? 0 : x - code.clientWidth / 2;
@@ -5925,7 +6144,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
   }
   function pointAt(e) {
     const { file } = view, r = code.getBoundingClientRect();
-    const x = e.clientX - r.left, line = Math.floor((e.clientY - r.top) / LINE) + 1;
+    const x = e.clientX - r.left, line = file ? lineAtRow(file, Math.floor((e.clientY - r.top) / LINE)) : 0;
     if (!file || x < view.gutter || line < 1 || line > file.lines.length) return null;
     const s = lineText(file, line);
     return { file, line, s, i: charAtColumn(s, Math.floor((x + code.scrollLeft - view.gutter) / view.char)) };
@@ -5933,7 +6152,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
   function locate(e) {
     const { file } = view, r = code.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
-    const line = Math.floor(y / LINE) + 1;
+    const line = file ? lineAtRow(file, Math.floor(y / LINE)) : 0;
     if (!file || line < 1 || line > file.lines.length) return null;
     if (x < view.gutter) return { line, gutter: true };
     const s = lineText(file, line), i = charAtColumn(s, Math.floor((x + code.scrollLeft - view.gutter) / view.char));
@@ -5970,7 +6189,15 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
     if (!pre?.contains(node)) return -1;
     r.setStart(pre, 0);
     r.setEnd(node, offset);
-    return lineStart(reading(), Math.round(parseFloat(el.style.top) / LINE) + 1) + r.toString().length;
+    const file = reading();
+    let left = r.toString().length, end = 0;
+    for (const [first, last2] of runsOf(file, Math.round(parseFloat(el.style.top) / LINE / BLOCK))) {
+      const from = lineStart(file, first);
+      end = lineStart(file, last2 + 1);
+      if (left < end - from) return from + left;
+      left -= end - from;
+    }
+    return end;
   }
   function snippet(file, line, end, most) {
     let first = line, last2 = line;
@@ -6096,6 +6323,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
     lineStart,
     lineText,
     isDead,
+    rowOf,
     go,
     visit,
     route,
@@ -6115,7 +6343,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
       const file = reading();
       if (step2) view.foundNow = (view.foundNow + step2 + total) % total;
       else {
-        const from = lineStart(file, Math.min(file.lines.length, Math.max(1, Math.floor(scrolled() / LINE) + 1)));
+        const from = lineStart(file, Math.min(file.lines.length, topLine()));
         view.foundNow = Math.max(
           0,
           view.found.findIndex((f) => f[0] >= from)
@@ -6184,6 +6412,8 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
       [
         ["[ ]", "Função anterior e próxima"],
         ["O", "Trocar entre .cc e .h"],
+        ["F", "Recolher ou expandir a função atual"],
+        ["Shift F", "Recolher ou expandir todas as funções"],
         ["Ctrl F", "Buscar neste arquivo"],
         ["Y", "Copiar caminho e linha"],
         ["H", "Mostrar o histórico de cada linha"],
@@ -6244,6 +6474,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
           getSelection()?.selectAllChildren(canvas);
         });
       if (key === "h" && !mod && !e.altKey && !typing && view.file) return act(toggleBlame);
+      if (key === "f" && !mod && !e.altKey && !typing && view.file) return act(e.shiftKey ? toggleAll : toggleHere);
       if (key === "l" && !mod && !e.altKey && !typing && view.file) return act(toggleLog);
       if (key === "c" && !mod && !e.altKey && !typing && view.file && view.link) {
         const at2 = view.link;
@@ -6423,6 +6654,7 @@ ${paint(file, lineStart(file, first), lineStart(file, last2 + 1))}</pre>${dead.m
   function startReader() {
     mountHeader();
     listenToCode();
+    listenToFolds();
     listenToMap();
     listenToOutline();
     listenForLinks();

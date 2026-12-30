@@ -5,6 +5,7 @@ import { essentials, weights } from './model/relevance.ts';
 import { home } from './pages/home.tsx';
 import { symbol } from './pages/symbol.tsx';
 import { blocks, code, draw, isDead, LINE, lineAt, lineStart, lineText } from './reader/code.ts';
+import { rowOf } from './reader/fold.ts';
 import { go, route, visit } from './router.tsx';
 import { opened, ROW, tree } from './sidebar/tree.ts';
 import { marked, repo, view } from './state.ts';
@@ -41,6 +42,7 @@ const exposed = () => ({
   lineStart,
   lineText,
   isDead,
+  rowOf,
   go,
   visit,
   route,

@@ -123,7 +123,7 @@ export function listenForLinks() {
     if (!press) return;
     const moved = Math.abs(e.clientX - press.x) + Math.abs(e.clientY - press.y) > 4;
     press = null;
-    if (moved || !(e.target instanceof Node) || !code.contains(e.target) || closest(e, 'a') || getSelection()?.isCollapsed === false) return;
+    if (moved || !(e.target instanceof Node) || !code.contains(e.target) || closest(e, 'a, [data-fold]') || getSelection()?.isCollapsed === false) return;
     const at = locate(e);
     if (!at) return;
     if (at.gutter) {

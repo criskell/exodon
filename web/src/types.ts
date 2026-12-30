@@ -15,6 +15,13 @@ export interface Entry extends Sym {
   owner: string;
 }
 
+export interface Fold {
+  line: number;
+  from: number;
+  end: number;
+  group: boolean;
+}
+
 export interface SourceFile {
   path: string;
   text: string;
@@ -30,6 +37,9 @@ export interface SourceFile {
   entries?: Entry[];
   scopes?: Sym[];
   shape?: Float32Array;
+  folds?: Map<number, Fold>;
+  folded?: Set<number>;
+  gaps?: { from: number; end: number; before: number }[];
   dead: [from: number, to: number][];
   rev?: string;
   torque: [line: number, path: string, tq: number][];
