@@ -4,7 +4,7 @@ use crate::project::Kind;
 use crate::run;
 use crate::search::Where;
 use arc_swap::ArcSwap;
-use rayon::prelude::*;
+use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -25,7 +25,7 @@ impl Project {
         if !moved {
             return;
         }
-        match Index::build(&self.repo) {
+        match quiet_pool().and_then(|pool| pool.install(|| Index::build(&self.repo))) {
             Ok(fresh) => self.index.store(Arc::new(fresh)),
             Err(e) => eprintln!("could not reindex {}: {e}", self.name()),
         }
@@ -108,7 +108,7 @@ impl Workspace {
     }
 
     pub fn reindex_moved(&self) {
-        self.projects.par_iter().for_each(Project::reindex_if_moved);
+        self.projects.iter().for_each(Project::reindex_if_moved);
     }
 }
 
@@ -119,7 +119,24 @@ fn github_url(project: &Project, path: &str) -> Option<String> {
 }
 
 fn build_all(repos: &[PathBuf]) -> Res<Vec<Index>> {
-    repos.par_iter().map(|repo| Index::build(repo)).collect()
+    let pool = quiet_pool()?;
+    repos.iter().map(|repo| pool.install(|| Index::build(repo))).collect()
+}
+
+unsafe extern "C" {
+    fn nice(by: i32) -> i32;
+}
+
+const QUIET: i32 = 10;
+
+fn quiet_pool() -> Res<ThreadPool> {
+    ThreadPoolBuilder::new()
+        .num_threads((rayon::current_num_threads() / 2).max(1))
+        .start_handler(|_| {
+            unsafe { nice(QUIET) };
+        })
+        .build()
+        .map_err(|e| format!("could not start the indexing threads: {e}"))
 }
 
 pub fn canonical(repo: &str) -> Res<PathBuf> {

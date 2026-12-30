@@ -40,9 +40,9 @@ def start
   abort "exodon is already running at #{URL}" if running_pid
   step('pnpm', 'install', '--silent', dir: File.join(ROOT, 'web'))
   step('node', 'build.js', dir: File.join(ROOT, 'web'))
-  step('cargo', 'build', '--release')
+  step('nice', '-n', '10', 'cargo', 'build', '--release')
   FileUtils.mkdir_p(STATE)
-  pid = spawn({ 'XDG_CACHE_HOME' => CACHE }, File.join(ROOT, 'target', 'release', 'exodon'), V8, LINUX, PORT, chdir: ROOT, out: LOG, err: LOG, pgroup: true)
+  pid = spawn({ 'XDG_CACHE_HOME' => CACHE, 'EXODON_WEB' => File.join(ROOT, 'web') }, File.join(ROOT, 'target', 'release', 'exodon'), V8, LINUX, PORT, chdir: ROOT, out: LOG, err: LOG, pgroup: true)
   File.write(PID, pid)
   puts 'indexing V8 and Linux…'
   wait_until_ready(pid)
